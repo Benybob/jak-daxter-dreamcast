@@ -170,6 +170,8 @@ def main():
     parser.add_argument('--walk', help='X,Z: steer Jak toward this point (metres) after the goto')
     parser.add_argument('--trace', action='append', default=[], metavar='SYMBOL[:OFFSET]',
                         help='write this word to trace.txt at every new game frame')
+    parser.add_argument('--audio', action='store_true',
+                        help="capture what Flycast plays to sdlaudio.raw (SDL's disk driver: 16-bit stereo 44.1 kHz)")
     parser.add_argument('--dump', nargs=2, action='append', default=[], metavar=('SYMBOL', 'BYTES'))
     parser.add_argument('--gdi', action='store_true', help='rebuild build/play-gdi first')
     parser.add_argument('--ip-template', type=Path, default=HERE.parents[2] / 'kos-source/utils/makeip/rsrc/templates/ip.tmpl')
@@ -221,13 +223,20 @@ def main():
         startup.wShowWindow = 0
     command = [str(exe), '-config', 'config:UseReios=yes', *flycast_profile.config(),
                '-config', 'config:Debug.SerialConsoleEnabled=no', '-config', 'config:LuaFileName=trip.lua',
-               '-config', 'audio:backend=null', '-config', 'log:LogToFile=yes', str(gdi)]
+               '-config', 'audio:backend=' + ('sdl2' if args.audio else 'null'), '-config', 'log:LogToFile=yes', str(gdi)]
+    env = dict(os.environ, SDL_AUDIODRIVER='disk', SDL_AUDIO_DRIVER='disk') if args.audio else None
+    # SDL's disk driver at its own real-time pace: with SDL_DISKAUDIODELAY=0 it
+    # writes as fast as it can, 26 GB in one 7-minute run.
     done = out / 'done.txt'
     with (out / 'frontend.log').open('w') as log:
-        process = subprocess.Popen(command, cwd=out, stdout=log, stderr=subprocess.STDOUT, startupinfo=startup)
+        process = subprocess.Popen(command, cwd=out, env=env, stdout=log, stderr=subprocess.STDOUT, startupinfo=startup)
         try:
             deadline = time.monotonic() + args.timeout
+            raw_path = out / 'sdlaudio.raw'
             while process.poll() is None and time.monotonic() < deadline and not done.is_file():
+                if args.audio and raw_path.is_file() and raw_path.stat().st_size > (1 << 30):
+                    print('audio capture passed 1 GB: stopped', file=sys.stderr)
+                    break
                 time.sleep(0.5)
             time.sleep(1)
         finally:
@@ -255,6 +264,17 @@ def main():
     if peak.is_file():
         (out / 'slab_peak.txt').write_text(slab_report(peak.read_bytes(), code, 'peak') + '\n')
         print('peak map in', out / 'slab_peak.txt')
+    raw = out / 'sdlaudio.raw'
+    if args.audio and raw.is_file() and raw.stat().st_size < (1 << 30):
+        import array
+        frames = loud = peak = 0
+        with raw.open('rb') as f:
+            while block := f.read(1 << 20):
+                pcm = array.array('h', block[:len(block) // 4 * 4])[0::2]
+                frames += len(pcm)
+                loud += sum(1 for x in pcm if x > 800 or x < -800)
+                peak = max(peak, max(pcm, default=0), -min(pcm, default=0))
+        print(f'audio: {frames / 44100:.1f} s captured, {loud / 44100:.2f} s above 800, peak {peak}')
     heap = out / 'dc_level_heap_watch.bin'
     if heap.is_file():
         print(heap_report(heap.read_bytes()))

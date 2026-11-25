@@ -20,6 +20,7 @@
 #include "instance_cells.h"
 #include "arena_live_math.h"
 #include "level_models.h"
+#include "level_sfx.h"
 #include "level_player.h"
 #include "level_logic.h"
 #include "level_str.h"
@@ -460,6 +461,10 @@ int dc_level_draw_finish(void){
   CHECK(d.streams>=1u && d.ended>=1u,1,"level a dialogue line streamed and ended");
   CHECK(d.missing,0,"level every dialogue line asked for is on the disc");
   CHECK(d.errors==0u && d.pcm_bytes>0u,1,"level the dialogue played on the AICA stream");}
+ {dc_level_sfx_counts e;dc_level_sfx_summary(&e);
+  CHECK(e.banks_loaded>=2u && e.load_errors==0u && e.missing==0u,1,"level effect banks (common and the level's) load into sound RAM");
+  CHECK(e.channels>0u,1,"level effect channels reserved beside the dialogue stream");
+  CHECK(e.tones>0u,1,"level effects the game played keyed AICA channels");}
  return 1;
 }
 #undef CHECK

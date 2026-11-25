@@ -10,7 +10,7 @@ with what done looks like for each, are in the
 - frame speed (SH-4 lowering)
 - giving memory back from the renderer slab
 - drawing seam ground
-- sound effects and music
+- music, and effects that sound right
 - float arguments into spawned code
 - HUD, menus and saves
 - playing a level through

@@ -26,6 +26,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <malloc.h>
+#include "level_sfx.h"
 #include <string.h>
 
 enum {PORT_PLAYER=0,PORT_LOADER=1,COMMAND_BYTES=0x50,SRPC_PLAY=3,SRPC_PAUSE=4,SRPC_STOP=5,SRPC_CONTINUE=6,
@@ -142,6 +143,7 @@ static void *audio_feed(void *unused){
   (void)unused;
   for(;;){
     thd_sleep(20);
+    dc_level_sfx_tick();
     mutex_lock(&audio_lock);
     if(start_pending && line.active && !line.paused){
       start_pending=0;
@@ -206,6 +208,9 @@ static uint64_t sound_rpc(uint64_t port,uint64_t fno,uint64_t async,uint64_t sen
     uint32_t at=(uint32_t)send+i*COMMAND_BYTES;uint16_t command;
     if(!(cmd=dc_goal_resolve(runtime,at,i+1<n?COMMAND_BYTES:(uint32_t)send_bytes-i*COMMAND_BYTES))){runtime->error=DC_GOAL_OK;break;}
     memcpy(&command,cmd+2,2);
+    /* effects first (level_sfx.c); a spool- play, dialogue ids and the rest come back */
+    if((port==PORT_PLAYER || command==0 || command==2) &&
+       dc_level_sfx_command(command,cmd,i+1<n?COMMAND_BYTES:(uint32_t)send_bytes-i*COMMAND_BYTES))continue;
     if(port==PORT_LOADER && command==SRPC_IRX && send_bytes>=16){
       uint32_t major=2,minor=0;
       memcpy(cmd+4,&major,4);memcpy(cmd+8,&minor,4);
@@ -260,6 +265,7 @@ static void reserve_audio(void){
     dc_level_sound_evidence.heap_free_at_start=(uint32_t)mallinfo().fordblks;
     if(snd_stream_init()<0){++dc_level_sound_evidence.errors;dc_level_sound_evidence.failed_step=1;}
     else if((stream=snd_stream_alloc(audio_data,SND_STREAM_BUFFER_MAX))==SND_STREAM_INVALID){++dc_level_sound_evidence.errors;dc_level_sound_evidence.failed_step=2;}
+    else dc_level_sfx_init();  /* effect channels beside the stream's */
   }
   if(!audio_thread && !(audio_thread=thd_create(1,audio_feed,NULL))){++dc_level_sound_evidence.errors;dc_level_sound_evidence.failed_step=3;}
 }

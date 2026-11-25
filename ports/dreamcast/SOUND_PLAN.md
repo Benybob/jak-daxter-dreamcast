@@ -213,6 +213,10 @@ Fail: major/minor stay 0, or a non-sound channel is written.
 
 ### 4. One effect plays
 
+Done (2026-11-25), with most of 5 and 6, in the level ELFs (`level_sfx.c`,
+`make_sound_bank.py`). See "Sound effects" below.
+
+
 Load the milestone 2 fixture as `common`. A `play` command whose name is in the table arms one AICA channel with the converted bytes, the command's volume, and id `>= 0x10000`.
 
 Pass: the channel bytes equal `convert_vag` of that tone, the id is stored, and a second `play` with an unknown name or id 0 arms nothing.
@@ -274,3 +278,51 @@ Still open: pause stops the KOS stream, which drops the PCM already queued, so a
 - That `crash!` from a failed IRX check aborts the Dreamcast boot. The GOAL call is real (`gsound.gc` 79–82). The runtime's reaction was not re-read for this page.
 - `ReadBankSoundInfo` asserts (`soundcommon.cpp` 14–18), so `reload-info` has no working body in this tree. Not on the first-play path.
 - The retail ISO reader. `InitISOFS` forces `fake_iso` (`iso.cpp` 114–120).
+
+## Sound effects (2026-11-25, AI-assisted)
+
+**Banks.** `make_sound_bank.py` converts each retail `.SBK` into a `.DSB`:
+its sounds, grains, sample table and names, and its samples re-encoded as
+AICA 4-bit ADPCM (`vag_adpcm.encode_aica`), one per distinct sample offset,
+each running to its SPU block's end flag and looping where that block repeats.
+Across the 25 banks the grains are TONE (3,681) and RAND_PLAY (49) and
+nothing else, so those two are all the player knows. A sample longer than an
+AICA channel's 65,534 samples is cut there: 22 samples over 16 banks, at most 2 in a bank.
+
+```
+python ports/dreamcast/make_sound_bank.py iso_data/jak1/SBK/*.SBK --out ports/dreamcast/build/level-disc/SFX
+```
+
+AICA bytes: common 666,848, the largest level banks beach 303,872 and ogre
+302,688, Geyser Rock 94,720. The whole file goes into sound RAM; main RAM
+keeps a CRC-32 of each name (1,844 bytes for common). Its 33,824 bytes of
+tables in the KOS heap stopped the boot ("vf fixture forms link"): the boot's
+heap does not have them.
+
+**Player** (`level_sfx.c`), the overlord's and 989snd's work done on the SH-4:
+- `load-bank` and `unload-bank` read `/cd/SFX/<NAME>.DSB` into sound RAM;
+- `play` finds the name, takes the falloff from the bank unless the command's
+  mask overrides it, works out volume (`CalculateFalloffVolume`, the curves
+  `set-falloff-curve` sets) and pan (`CalculateAngle`), and runs the sound's
+  grains at 240 Hz on the dialogue feed thread: a TONE keys one of 24 reserved
+  AICA channels at its pitch (`sceSdNote2Pitch`: note 60 against the tone's
+  centre, with pitch-mod and bend), with 989snd's `MakeVolume` and the
+  overlord's pan table turned into AICA volume and pan; RAND_PLAY picks a run;
+- `set-ear-trans`, `set-param`, `stop`, `pause`, `continue`,
+  `set-master-volume` (by the SFX's volume group) and `stop-group` (by the
+  play's group bits) follow the game.
+
+Not yet: ADSR envelopes (a voice starts at full level and stops at once),
+instance limits, `set-sound-falloff`, reverb, a click-free ADPCM loop point,
+and music (milestone 7).
+
+**In Flycast** (Geyser Rock, walking toward the origin, 600 frames): 4 banks
+in sound RAM (811,808 bytes), 2,280 play commands, 538 sounds started, 181
+tones keyed, no channel or voice exhausted; about 5 sounds and 10 voices
+playing at a time, 6 to 10 of them looping. The sounds: the island's ambience,
+water lapping, the warp gate's loop, the geyser, Jak's breaths, footsteps on
+grass, sand and stone, jumps (one of three takes), landings, crate jumps and
+grunts. `water-drop` (395 starts) has no grains in the retail bank. A capture
+of Flycast's output (`level_trip.py --audio`) has 75.8 s above 800 of 214 s;
+the same walk with effects off has 3.7 s (the dialogue line). Nobody has
+listened to it yet.
