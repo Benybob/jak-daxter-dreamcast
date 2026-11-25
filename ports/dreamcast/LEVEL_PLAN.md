@@ -2109,3 +2109,44 @@ more terrain reads from the disc while Jak moves. That trade has not been
 measured. The KOS heap has no measured headroom: what else takes it late
 (models, art, cells) should be listed and its peak logged at every level load,
 as the slab's now is.
+
+### The KOS heap watched: two opportunistic users took it to 24 and 36 KB free (Flycast, 2026-11-25)
+
+`level_models.c` keeps `dc_level_heap_watch`: the KOS heap's low water at
+each drawn frame's end, and at each level's renderer setup its free bytes and
+the largest block a malloc can get there (found by halving). `heap_free()` now
+leaves out the 64 KiB `mm_sbrk` keeps below the top of RAM for the kernel
+stack, which it had counted as free; the models' floor goes from 160 to 96 KiB
+of the new figure, the same bytes. `level_trip.py` prints the watch, and
+`--trace SYMBOL[:OFFSET]` writes words to `trace.txt` at every game frame.
+
+```
+python ports/dreamcast/level_trip.py --flycast <flycast.exe> --goal village1-hut --walk 0,0 --trace dc_level_heap_watch:16
+```
+
+At each level's setup the heap has about 204 KB free, its largest block about
+187 KB. Over a run it went lower, in two ways, each a buffer taken because
+there was room and held regardless of what else needed it:
+
+- **The STR reader's bounce buffer.** `read_aligned` (`level_str.c`) took a
+  chunk-sized block (up to 168 KB) so a spooled chunk landed 32-byte aligned
+  for one DMA command, then copied it into the spool heap: Geyser Rock's heap
+  went from 194 KB free to 24 KB for the frame it read, twice in 300 frames.
+  The spool heap's chunk is 16-byte aligned with room past it, so the read
+  now lands 16 bytes up in the destination itself and slides down; the
+  bounce buffer is the fallback when there is no room (`dc_level_str_bounces`:
+  0 on Geyser Rock). The STR evidence is the same as before byte for byte.
+  Geyser Rock's low water: 24,216 to 192,032.
+- **The read-ahead.** `level_prefetch.c` checked its 160 KiB budget after
+  reading a file, so it could hold that and a file more; in Sandover it held
+  148 KB with 41 KB free, and the models' floor refused 669 loads. It now
+  checks the budget first, and reads only when the heap keeps 160 KiB free
+  after it, above the models' floor, so a model wins. Sandover's low water:
+  35,992 to 98,816; model refusals 669 to 350. Staging there falls from 49
+  files (18 used, 28 stale) to 7 (none used); the mean terrain-window stage
+  goes from 2.2 to 2.8 ms and the models' from 9.6 to 10.6 ms (more of them
+  drawn).
+
+Low water walking from each continue point toward the origin: Geyser Rock
+192,032; Spider Cave 204,248 at setup; Citadel 171,520; final boss 166,000;
+Sandover 98,816.

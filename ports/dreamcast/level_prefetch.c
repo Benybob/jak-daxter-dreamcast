@@ -11,18 +11,25 @@
 #include <stdint.h>
 #include <string.h>
 #include "level_prefetch.h"
+uint32_t dc_level_heap_free(void);  /* level_models.c */
 
 enum {SLOTS=24,PATH_BYTES=64,BUDGET=160*1024,STALE_FRAMES=240};
+/* Staging is optional (a file not staged is read when it is opened), so it
+ * leaves the KOS heap this much free, above the models' floor (96 KiB): it
+ * held 148 KB with 41 KB free in Sandover, and models were refused. */
+enum {HEAP_FLOOR=160*1024};
 enum {EMPTY=0,QUEUED,READING,READY};
 typedef struct {char path[PATH_BYTES];unsigned char *data;uint32_t bytes,stamp;int state;} slot;
 static slot slots[SLOTS];
 static mutex_t lock=MUTEX_INITIALIZER;
 static kthread_t *reader;
 static uint32_t staged_bytes,frame;
+/* KOS heap the read-ahead holds: staged files and the one being read */
+volatile uint32_t dc_level_prefetch_held;
 volatile dc_level_prefetch_counts dc_level_prefetch;
 
 static void drop(slot *s){
- if(s->data){free(s->data);staged_bytes-=s->bytes;}
+ if(s->data){free(s->data);staged_bytes-=s->bytes;dc_level_prefetch_held-=s->bytes;}
  memset(s,0,sizeof *s);
 }
 static void *read_ahead(void *unused){
@@ -38,7 +45,11 @@ static void *read_ahead(void *unused){
    size_t total=fs_total(fd);
    /* 32-byte aligned and whole sectors long: fs_iso9660 then reads the file's
     * full sectors as one DMA command, not a command a sector */
-   if(total&&total<=BUDGET&&(data=memalign(32,(total+2047u)&~(size_t)2047u))){
+   uint32_t room;
+   mutex_lock(&lock);room=staged_bytes<=BUDGET?BUDGET-staged_bytes:0u;mutex_unlock(&lock);
+   if(total&&total<=room&&dc_level_heap_free()>=total+HEAP_FLOOR&&
+      (data=memalign(32,(total+2047u)&~(size_t)2047u))){
+    dc_level_prefetch_held+=(uint32_t)total;
     size_t done=0;
     while(done<total){ssize_t n=fs_read(fd,data+done,total-done);if(n<=0)break;done+=(size_t)n;}
     ok=done==total;bytes=(uint32_t)total;
@@ -50,6 +61,7 @@ static void *read_ahead(void *unused){
   if(ok&&staged_bytes+bytes<=BUDGET){s->data=data;s->bytes=bytes;staged_bytes+=bytes;s->state=READY;++dc_level_prefetch.staged;data=NULL;}
   else{memset(s,0,sizeof *s);++dc_level_prefetch.dropped;}
   mutex_unlock(&lock);
+  if(data)dc_level_prefetch_held-=bytes?bytes:0u;
   free(data);
  }
  return NULL;
@@ -81,7 +93,7 @@ int dc_level_prefetch_take(const char *path,unsigned char **data,uint32_t *bytes
   mutex_lock(&lock);
   for(i=0;i<SLOTS;++i)if(slots[i].state!=EMPTY&&!strcmp(slots[i].path,path)){
    if(slots[i].state==READY){
-    *data=slots[i].data;*bytes=slots[i].bytes;staged_bytes-=slots[i].bytes;
+    *data=slots[i].data;*bytes=slots[i].bytes;staged_bytes-=slots[i].bytes;dc_level_prefetch_held-=slots[i].bytes;
     memset(&slots[i],0,sizeof slots[i]);++dc_level_prefetch.taken;
     mutex_unlock(&lock);return 1;
    }

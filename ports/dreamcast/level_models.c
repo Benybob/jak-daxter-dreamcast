@@ -73,9 +73,39 @@ static pvr_dr_state_t dr;  /* direct rendering: vertices written at their store-
 static float V[MAX_JOINTS+1][12];
 static uint32_t have[8];
 
+/* Free KOS heap: the malloc arena's free chunks and what sbrk can still give.
+ * mm_sbrk stops THD_KERNEL_STACK_SIZE (64 KiB) below the top of RAM
+ * (0x8d000000, or 0x8e000000 with 32 MiB), so that much is never the heap's. */
 static uint32_t heap_free(void){
- struct mallinfo mi=mallinfo();uintptr_t top=(uintptr_t)sbrk(0);
- return (uint32_t)mi.fordblks+(top<_arch_mem_top?(uint32_t)(_arch_mem_top-top):0u);  /* 0x8d000000, or 0x8e000000 with 32 MiB */
+ struct mallinfo mi=mallinfo();uintptr_t top=(uintptr_t)sbrk(0),limit=_arch_mem_top-THD_KERNEL_STACK_SIZE;
+ return (uint32_t)mi.fordblks+(top<limit?(uint32_t)(limit-top):0u);
+}
+/* The KOS heap over a run: its low water at each drawn frame's end, and at
+ * each level's renderer setup its free bytes and the largest block a malloc
+ * there can get (found by halving, at loads only).
+ * --dump dc_level_heap_watch 608 */
+enum {HEAP_LOADS=24};
+volatile struct {
+ uint32_t low_free,low_frame,samples,loads,now,pad[3];  /* now: the last sample */
+ struct {uint32_t free,largest,frame;char directory[12];} load[HEAP_LOADS];
+} dc_level_heap_watch={.low_free=0xffffffffu};
+static uint32_t largest_block(uint32_t below){
+ uint32_t lo=0,hi=below;
+ while(hi-lo>1024u){uint32_t mid=lo+(hi-lo)/2u;void *p=memalign(32,mid);if(p){free(p);lo=mid;}else hi=mid;}
+ return lo;
+}
+void dc_level_heap_sample(uint32_t frame){
+ uint32_t f=heap_free();++dc_level_heap_watch.samples;dc_level_heap_watch.now=f;
+ if(f<dc_level_heap_watch.low_free){dc_level_heap_watch.low_free=f;dc_level_heap_watch.low_frame=frame;}
+}
+void dc_level_heap_mark_load(const char *directory,uint32_t frame){
+ uint32_t n=dc_level_heap_watch.loads++,f=heap_free();unsigned i;
+ dc_level_heap_sample(frame);
+ if(n>=HEAP_LOADS)return;
+ dc_level_heap_watch.load[n].free=f;dc_level_heap_watch.load[n].largest=largest_block(f+1024u);
+ dc_level_heap_watch.load[n].frame=frame;
+ for(i=0;i<11u && directory[i];++i)dc_level_heap_watch.load[n].directory[i]=directory[i];
+ dc_level_heap_watch.load[n].directory[i]=0;
 }
 static int list_index(int list){return list==PVR_LIST_OP_POLY?0:list==PVR_LIST_PT_POLY?1:list==PVR_LIST_TR_POLY?2:-1;}
 static int read_exact(void *to,uint32_t bytes,uint32_t *crc){
@@ -128,7 +158,9 @@ static int pow2(uint32_t v){return v>=8u && v<=1024u && !(v&(v-1u));}
 /* The line of the last model load that failed. */
 volatile uint32_t dc_level_model_fail_line;
 /* The name of the last model whose load failed. --dump dc_level_model_fail_name 64 */
-enum {MODEL_HEAP_FLOOR=160u*1024u};
+/* 96 KiB of real heap: heap_free() once counted the 64 KiB kernel stack, and the
+ * floor was 160 KiB of that figure. */
+enum {MODEL_HEAP_FLOOR=96u*1024u};
 volatile uint32_t dc_level_model_floor_refusals;  /* loads refused to keep the KOS heap floor */
 volatile char dc_level_model_fail_name[64];
 volatile uint32_t dc_level_model_bad_binds;  /* models refused for a bind pose far from the bundle's */

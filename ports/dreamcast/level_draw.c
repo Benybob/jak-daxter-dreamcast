@@ -247,6 +247,7 @@ static int initialize(void){
   CHECK(dc_level_models_open(path),1,"level draw model bundle opens from the disc");
   /* particle textures are the game's, not a level's: opened once */
   if(!sprites_opened){snprintf(path,sizeof path,"%s/SPRITES.DSK",root);dc_level_sprites_open(path);sprites_opened=1;}}  /* particles; a disc without it draws none */
+ dc_level_heap_mark_load(root+4,dc_level_draw_metrics.frames);  /* past "/cd/" */
  ready=1;return 1;
 }
 /* The resident level is going (level_dgo_rpc.c names the next one): its
@@ -414,6 +415,7 @@ int dc_level_draw_frame(dc_goal_runtime *rt){
  if(inst.drawn_instances>dc_level_draw_metrics.max_instances)dc_level_draw_metrics.max_instances=inst.drawn_instances;
  if(inst.triangles>dc_level_draw_metrics.max_triangles)dc_level_draw_metrics.max_triangles=inst.triangles;
  dc_level_draw_metrics.slab_high_water=dc_arena_slab_high_water;
+ dc_level_heap_sample(dc_level_draw_metrics.frames);
  ++dc_level_draw_metrics.drawn;return 1;
 }
 int dc_level_draw_finish(void){

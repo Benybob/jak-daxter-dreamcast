@@ -36,6 +36,8 @@ HERE = Path(__file__).resolve().parent
 END_CHORD = 1550  # flycast button mask: A, B, X, Y and Start
 SLAB_MAP = 128
 SLAB_FAIL_BYTES = 32 + SLAB_MAP * 8
+HEAP_LOADS = 24
+HEAP_WATCH_BYTES = 32 + HEAP_LOADS * 24
 
 LUA = r'''
 local OUT=OUTDIR
@@ -44,6 +46,8 @@ local WALK=WALK_POINT
 local function rf(a) return string.unpack('<f',string.pack('<I4',flycast.memory.read32(a))) end
 local GOAL,GOTOF,STOPF,STALL=GOAL_NAME,GOTO_FRAME,STOP_FRAME,STALL_VBLANKS
 local DUMPS=DUMP_LIST
+local TRACES=TRACE_LIST
+local traced=-1
 local went,finished,after,lastf,still=false,false,0,-1,0
 local function save(why)
   for _,d in ipairs(DUMPS) do
@@ -60,6 +64,10 @@ local function vblank()
   local s=flycast.memory.read32(BACKEND+8)
   if s==2 or s==3 then after=after+1; if after==4 then save('done') end; return end
   if f==lastf then still=still+1 else lastf=f; still=0 end
+  if #TRACES>0 and f~=traced then traced=f
+    local t=assert(io.open(OUT..'/trace.txt','a')); local line=tostring(f)
+    for _,a in ipairs(TRACES) do line=line..' '..flycast.memory.read32(a) end
+    t:write(line..string.char(10)); t:close() end
   if f>100 and still>=STALL then save('stall '..f); return end
   if GOAL~='' and f>=GOTOF and not went then
     went=true
@@ -140,6 +148,16 @@ def slab_report(data, code, what='failure'):
     return '\n'.join(lines)
 
 
+def heap_report(data):
+    low, low_frame, samples, loads = struct.unpack_from('<4I', data)
+    lines = [f'KOS heap: low water {low} at frame {low_frame} ({samples} samples)']
+    for i in range(min(loads, HEAP_LOADS)):
+        free, largest, frame = struct.unpack_from('<3I', data, 32 + 24 * i)
+        name = data[32 + 24 * i + 12:32 + 24 * i + 24].split(b'\0')[0].decode('latin-1')
+        lines.append(f'  {name:<10} at frame {frame:5}: free {free:8}, largest block {largest:8}')
+    return '\n'.join(lines)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--flycast', type=Path, required=True)
@@ -150,6 +168,8 @@ def main():
     parser.add_argument('--stop-frame', type=int, default=900)
     parser.add_argument('--stall', type=int, default=3000, help='vblanks without a new game frame')
     parser.add_argument('--walk', help='X,Z: steer Jak toward this point (metres) after the goto')
+    parser.add_argument('--trace', action='append', default=[], metavar='SYMBOL[:OFFSET]',
+                        help='write this word to trace.txt at every new game frame')
     parser.add_argument('--dump', nargs=2, action='append', default=[], metavar=('SYMBOL', 'BYTES'))
     parser.add_argument('--gdi', action='store_true', help='rebuild build/play-gdi first')
     parser.add_argument('--ip-template', type=Path, default=HERE.parents[2] / 'kos-source/utils/makeip/rsrc/templates/ip.tmpl')
@@ -170,6 +190,8 @@ def main():
     for name in ('dc_arena_slab_fail', 'dc_arena_slab_peak'):
         if name in table:
             dumps.append((name, SLAB_FAIL_BYTES))
+    if 'dc_level_heap_watch' in table:
+        dumps.append(('dc_level_heap_watch', HEAP_WATCH_BYTES))
     dumps += [(name, int(size)) for name, size in args.dump]
     for name, _ in dumps:
         if name not in table:
@@ -187,6 +209,7 @@ def main():
            .replace('GOAL_NAME', json.dumps(args.goal)).replace('GOTO_FRAME', str(args.goto_frame))
            .replace('STOP_FRAME', str(args.stop_frame)).replace('STALL_VBLANKS', str(args.stall))
            .replace('END_CHORD', str(END_CHORD))
+           .replace('TRACE_LIST', '{' + ','.join(str(table[t.split(':')[0]][0] + int(t.split(':')[1] if ':' in t else 0)) for t in args.trace) + '}')
            .replace('DUMP_LIST', '{' + ','.join('{%s,%d,%d}' % (json.dumps(n), table[n][0], b) for n, b in dumps) + '}'))
     (out / 'trip.lua').write_text(lua)
     exe = out / 'flycast.exe'
@@ -232,6 +255,9 @@ def main():
     if peak.is_file():
         (out / 'slab_peak.txt').write_text(slab_report(peak.read_bytes(), code, 'peak') + '\n')
         print('peak map in', out / 'slab_peak.txt')
+    heap = out / 'dc_level_heap_watch.bin'
+    if heap.is_file():
+        print(heap_report(heap.read_bytes()))
     return 0 if passed == total and state == 2 else 1
 
 

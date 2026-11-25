@@ -134,15 +134,23 @@ static kthread_t *job_thread;
  * buffer when the KOS heap has one: a spool heap's address is only 16-byte
  * aligned, and fs_iso9660 reads an unaligned destination a sector a command
  * (a 128 KB chunk was 64 of them); aligned, it is one DMA command. */
-static int read_aligned(const char *path,uint32_t offset,unsigned char *dest,uint32_t size){
-  file_t fd=fs_open(path,O_RDONLY);unsigned char *stage;int ok=0;
+/* room: the bytes writable at dest. With the shift to the next 32-byte
+ * boundary to spare, the read lands there and slides down: no KOS heap. The
+ * bounce buffer was a chunk's size (up to 168 KB) for the frame it read, and
+ * took the heap to 24 KB free on Geyser Rock; it is now the fallback. */
+volatile uint32_t dc_level_str_bounces;
+static int read_aligned(const char *path,uint32_t offset,unsigned char *dest,uint32_t size,uint32_t room){
+  file_t fd=fs_open(path,O_RDONLY);unsigned char *stage=NULL,*to;int ok=0;
+  uint32_t shift=(uint32_t)(-(uintptr_t)dest&31u);
   if(fd<0)return 0;
-  stage=memalign(32,(size+2047u)&~2047u);
+  if(shift && size<=room && room-size>=shift)to=dest+shift;
+  else if(shift && (stage=memalign(32,(size+2047u)&~2047u))){to=stage;++dc_level_str_bounces;}
+  else to=dest;
   if(fs_seek(fd,(off_t)offset,SEEK_SET)>=0){
-    unsigned char *to=stage?stage:dest;uint32_t done=0;
+    uint32_t done=0;
     while(done<size){ssize_t n=fs_read(fd,to+done,size-done);if(n<=0)break;done+=(uint32_t)n;}
     ok=done==size;
-    if(ok && stage)memcpy(dest,stage,size);
+    if(ok && to!=dest)memmove(dest,to,size);
   }
   free(stage);fs_close(fd);
   return ok;
@@ -164,7 +172,7 @@ static void *job_reader(void *unused){
       else {
         if(fseek(f,0,SEEK_END) || (bytes=ftell(f))<=0 || (uint32_t)bytes>job.maxlen)error=1;
         fclose(f);
-        if(!error && !read_aligned(path,0,job.dest,(uint32_t)bytes))error=1;
+        if(!error && !read_aligned(path,0,job.dest,(uint32_t)bytes,job.maxlen))error=1;
         if(!error)size=(uint32_t)bytes;
       }
     } else if(!open_str(job.name))error=JOB_MISSING;
@@ -172,7 +180,8 @@ static void *job_reader(void *unused){
       uint32_t heap_end=spool_base+((job.address-spool_base)/SPOOL_BYTES+1u)*SPOOL_BYTES;
       size=str_sizes[job.chunk];
       error=!size?2:size>job.maxlen?3:size>heap_end-job.address?8:0;
-      if(!error && !read_aligned(str_path,str_sectors[job.chunk]*STR_SECTOR,job.dest,size))error=6;
+      if(!error && !read_aligned(str_path,str_sectors[job.chunk]*STR_SECTOR,job.dest,size,
+                                     job.maxlen<heap_end-job.address?job.maxlen:heap_end-job.address))error=6;
     }
     job.size=size;job.error=error;
     job.state=JOB_DONE;

@@ -46,4 +46,7 @@ void dc_level_models_close(void);
 void *dc_level_heap_alloc(size_t bytes);
 uint32_t dc_level_heap_free(void);
 void dc_level_heap_release(void *p);
+/* The heap watch (level_models.c): a drawn frame's end, and a level's renderer set up. */
+void dc_level_heap_sample(uint32_t frame);
+void dc_level_heap_mark_load(const char *directory,uint32_t frame);
 #endif
