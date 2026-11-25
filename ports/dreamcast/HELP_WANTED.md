@@ -8,7 +8,7 @@ with what done looks like for each, are in the
 
 - booting on a real Dreamcast
 - frame speed (SH-4 lowering)
-- Spider Cave's renderer slab
+- giving memory back from the renderer slab
 - drawing seam ground
 - sound effects and music
 - float arguments into spawned code

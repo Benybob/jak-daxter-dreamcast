@@ -1,0 +1,239 @@
+"""Send Jak to a continue point in the play ELF under Flycast and report (AI-assisted), ISC.
+
+    python level_trip.py --flycast <flycast.exe> --goal maincave-start [--gdi] [--dump SYMBOL BYTES]...
+
+The play ELF (jak-dc-level-play.elf) boots on Geyser Rock. At --goto-frame
+the script writes the goal into dc_level_goto, which the ELF reads as a
+continue point to start from. Jak stands there until --stop-frame, when the
+script holds the end chord (A+B+X+Y+Start) and the ELF runs its checks. When
+the checks finish, or the game frame stops advancing for --stall vblanks,
+the script saves each --dump symbol's bytes and stops Flycast.
+
+The report has the checks (passed of total, and the first failure's text),
+the frames drawn, the renderer slab's peak and failures, and, when the slab
+failed, its block map at the first failure with each holder's function
+(dc_arena_slab_fail in arena_slab.c).
+
+--gdi rebuilds build/play-gdi from build/level-disc (high-density area)
+before the run. The console is flycast_profile's (stock unless
+DC_FLYCAST_PROFILE says otherwise). Nothing from the run is kept outside
+--output.
+"""
+import argparse
+import bisect
+import json
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import flycast_profile
+
+HERE = Path(__file__).resolve().parent
+END_CHORD = 1550  # flycast button mask: A, B, X, Y and Start
+SLAB_MAP = 128
+SLAB_FAIL_BYTES = 32 + SLAB_MAP * 8
+
+LUA = r'''
+local OUT=OUTDIR
+local BACKEND,METRICS,GOTO,TRACE=BACKEND_ADDR,METRICS_ADDR,GOTO_ADDR,TRACE_ADDR
+local WALK=WALK_POINT
+local function rf(a) return string.unpack('<f',string.pack('<I4',flycast.memory.read32(a))) end
+local GOAL,GOTOF,STOPF,STALL=GOAL_NAME,GOTO_FRAME,STOP_FRAME,STALL_VBLANKS
+local DUMPS=DUMP_LIST
+local went,finished,after,lastf,still=false,false,0,-1,0
+local function save(why)
+  for _,d in ipairs(DUMPS) do
+    local m=assert(io.open(OUT..'/'..d[1]..'.bin','wb'))
+    for i=0,d[3]-1 do m:write(string.char(flycast.memory.read8(d[2]+i))) end
+    m:close()
+  end
+  local t=assert(io.open(OUT..'/done.txt','w')); t:write(why); t:close()
+  finished=true
+end
+local function vblank()
+  if finished or flycast.memory.read32(BACKEND)~=0x34485347 then return end
+  local f=flycast.memory.read32(METRICS)
+  local s=flycast.memory.read32(BACKEND+8)
+  if s==2 or s==3 then after=after+1; if after==4 then save('done') end; return end
+  if f==lastf then still=still+1 else lastf=f; still=0 end
+  if f>100 and still>=STALL then save('stall '..f); return end
+  if GOAL~='' and f>=GOTOF and not went then
+    went=true
+    for i=2,#GOAL do flycast.memory.write8(GOTO+i-1,GOAL:byte(i)) end
+    flycast.memory.write8(GOTO+#GOAL,0); flycast.memory.write8(GOTO,GOAL:byte(1))
+  end
+  if f>=STOPF then flycast.input.pressButtons(1,END_CHORD) end
+end
+-- --walk: steer Jak toward a point (game units / 4096) with the stick, jumping
+-- every 40 frames, from the frame after the goto until --stop-frame.
+local lastpos,detour,side=nil,0,1
+local function overlay()
+  if finished or WALK==nil or flycast.memory.read32(BACKEND)~=0x34485347 then return end
+  local f=flycast.memory.read32(METRICS)
+  local x,y=0,0
+  if f>=GOTOF+60 and f<STOPF then
+    local jx,jz=rf(TRACE+44)/4096,rf(TRACE+52)/4096
+    local yaw=rf(METRICS+84)
+    local dx,dz=WALK[1]-jx,WALK[2]-jz
+    local d=math.sqrt(dx*dx+dz*dz)
+    if d>3 then
+      if f%20==0 then
+        if lastpos and math.sqrt((jx-lastpos[1])^2+(jz-lastpos[2])^2)<1.0 and f>=detour then detour=f+30; side=-side end
+        lastpos={jx,jz}
+      end
+      if f<detour then dx,dz=-side*dz,side*dx end
+      local fx,fz=-math.sin(yaw),math.cos(yaw)
+      local rx,rz=-math.cos(yaw),-math.sin(yaw)
+      y=math.floor(-32767*(dx*fx+dz*fz)/d); x=math.floor(32767*(dx*rx+dz*rz)/d)
+    end
+    if f%40<4 then flycast.input.pressButtons(1,4) else flycast.input.releaseButtons(1,4) end
+  end
+  flycast.input.setAxis(1,1,x); flycast.input.setAxis(1,2,y)
+end
+flycast_callbacks={vblank=vblank,overlay=overlay}
+'''
+
+
+def symbols(nm, elf):
+    """name -> (address, size) for every sized symbol, and a sorted code index."""
+    table, code = {}, []
+    for line in subprocess.check_output([str(nm), '-S', str(elf)], text=True).splitlines():
+        parts = line.split()
+        if len(parts) == 4:
+            address, size, kind, name = int(parts[0], 16), int(parts[1], 16), parts[2], parts[3]
+            table[name.lstrip('_')] = (address, size)
+            if kind in 'tTW':
+                code.append((address, size, name.lstrip('_')))
+    code.sort()
+    return table, code
+
+
+def function_at(code, address):
+    i = bisect.bisect_right([c[0] for c in code], address) - 1
+    if i >= 0 and code[i][0] <= address < code[i][0] + max(code[i][1], 2):
+        return f'{code[i][2]}+{address - code[i][0]:#x}'
+    return f'{address:#x}'
+
+
+def slab_report(data, code, what='failure'):
+    request, caller, free_total, largest, free_blocks, busy_blocks, mapped, _ = struct.unpack_from('<8I', data)
+    lines = [f'slab {what}: request {request} from {function_at(code, caller)}; '
+             f'free {free_total} in {free_blocks} holes, largest {largest}; {busy_blocks} busy blocks']
+    holders = {}
+    for i in range(min(mapped, SLAB_MAP)):
+        word, who = struct.unpack_from('<2I', data, 32 + 8 * i)
+        busy, size = word >> 31, word & 0x7fffffff
+        name = function_at(code, who).split('+')[0] if busy else '(free)'
+        lines.append(f'  {i:3} {"busy" if busy else "free"} {size:8} {name}')
+        if busy:
+            count, total = holders.get(name, (0, 0))
+            holders[name] = (count + 1, total + size)
+    if mapped > SLAB_MAP:
+        lines.append(f'  ... {mapped - SLAB_MAP} more blocks')
+    lines.append('holders by bytes:')
+    for name, (count, total) in sorted(holders.items(), key=lambda kv: -kv[1][1]):
+        lines.append(f'  {total:8} in {count:3}  {name}')
+    return '\n'.join(lines)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--flycast', type=Path, required=True)
+    parser.add_argument('--elf', type=Path, default=HERE / 'jak-dc-level-play.elf')
+    parser.add_argument('--nm', type=Path, default=HERE.parents[3] / 'dc-sdk/sh-elf/bin/sh-elf-nm.exe')
+    parser.add_argument('--goal', default='', help='continue point name, e.g. maincave-start')
+    parser.add_argument('--goto-frame', type=int, default=150)
+    parser.add_argument('--stop-frame', type=int, default=900)
+    parser.add_argument('--stall', type=int, default=3000, help='vblanks without a new game frame')
+    parser.add_argument('--walk', help='X,Z: steer Jak toward this point (metres) after the goto')
+    parser.add_argument('--dump', nargs=2, action='append', default=[], metavar=('SYMBOL', 'BYTES'))
+    parser.add_argument('--gdi', action='store_true', help='rebuild build/play-gdi first')
+    parser.add_argument('--ip-template', type=Path, default=HERE.parents[2] / 'kos-source/utils/makeip/rsrc/templates/ip.tmpl')
+    parser.add_argument('--output', type=Path, default=HERE / 'build/trip')
+    parser.add_argument('--timeout', type=float, default=900)
+    args = parser.parse_args()
+
+    gdi = HERE / 'build/play-gdi/jak-arena.gdi'
+    if args.gdi:
+        subprocess.run([sys.executable, str(HERE / 'make_boot_gdi.py'), str(args.elf), '--ip-template', str(args.ip_template),
+                        '--staged', str(HERE / 'build/level-disc'), '--require', 'TRAINING.DGO', '--high-density',
+                        '--output', str(gdi.parent)], check=True, stdout=subprocess.DEVNULL)
+    table, code = symbols(args.nm, args.elf)
+    for need in ('dc_backend', 'dc_level_draw_metrics', 'dc_level_goto', 'dc_level_target_trace'):
+        if need not in table:
+            parser.error(f'{need} is not in {args.elf}')
+    dumps = [('dc_backend', 128), ('dc_level_draw_metrics', 32)]
+    for name in ('dc_arena_slab_fail', 'dc_arena_slab_peak'):
+        if name in table:
+            dumps.append((name, SLAB_FAIL_BYTES))
+    dumps += [(name, int(size)) for name, size in args.dump]
+    for name, _ in dumps:
+        if name not in table:
+            parser.error(f'{name} is not in {args.elf}')
+
+    out = args.output.resolve()
+    shutil.rmtree(out, ignore_errors=True)
+    out.mkdir(parents=True)
+    lua = (LUA.replace('OUTDIR', json.dumps(out.as_posix()))
+           .replace('BACKEND_ADDR', str(table['dc_backend'][0]))
+           .replace('METRICS_ADDR', str(table['dc_level_draw_metrics'][0]))
+           .replace('GOTO_ADDR', str(table['dc_level_goto'][0]))
+           .replace('TRACE_ADDR', str(table['dc_level_target_trace'][0]))
+           .replace('WALK_POINT', '{%s}' % args.walk if args.walk else 'nil')
+           .replace('GOAL_NAME', json.dumps(args.goal)).replace('GOTO_FRAME', str(args.goto_frame))
+           .replace('STOP_FRAME', str(args.stop_frame)).replace('STALL_VBLANKS', str(args.stall))
+           .replace('END_CHORD', str(END_CHORD))
+           .replace('DUMP_LIST', '{' + ','.join('{%s,%d,%d}' % (json.dumps(n), table[n][0], b) for n, b in dumps) + '}'))
+    (out / 'trip.lua').write_text(lua)
+    exe = out / 'flycast.exe'
+    shutil.copy2(args.flycast, exe)
+    startup = None
+    if os.name == 'nt':
+        startup = subprocess.STARTUPINFO()
+        startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        startup.wShowWindow = 0
+    command = [str(exe), '-config', 'config:UseReios=yes', *flycast_profile.config(),
+               '-config', 'config:Debug.SerialConsoleEnabled=no', '-config', 'config:LuaFileName=trip.lua',
+               '-config', 'audio:backend=null', '-config', 'log:LogToFile=yes', str(gdi)]
+    done = out / 'done.txt'
+    with (out / 'frontend.log').open('w') as log:
+        process = subprocess.Popen(command, cwd=out, stdout=log, stderr=subprocess.STDOUT, startupinfo=startup)
+        try:
+            deadline = time.monotonic() + args.timeout
+            while process.poll() is None and time.monotonic() < deadline and not done.is_file():
+                time.sleep(0.5)
+            time.sleep(1)
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+    if not done.is_file():
+        sys.exit('FAIL: the run did not finish (no done.txt)')
+    backend = (out / 'dc_backend.bin').read_bytes()
+    _, _, state, total, passed, failed = struct.unpack_from('<6I', backend)
+    text = backend[52:124].split(b'\0')[0].decode('latin-1')
+    metrics = struct.unpack_from('<8I', (out / 'dc_level_draw_metrics.bin').read_bytes())
+    print(f'{args.goal or "(no goal)"}: {done.read_text()}; checks {passed}/{total}'
+          + (f'; first failure {failed}: {text}' if passed != total or state == 3 else ''))
+    print(f'frames {metrics[0]} drawn {metrics[2]} slab peak {metrics[3]} slab failures {metrics[4]}')
+    if metrics[4] and (out / 'dc_arena_slab_fail.bin').is_file():
+        report = slab_report((out / 'dc_arena_slab_fail.bin').read_bytes(), code)
+        (out / 'slab_failure.txt').write_text(report + '\n')
+        print(report)
+    peak = out / 'dc_arena_slab_peak.bin'
+    if peak.is_file():
+        (out / 'slab_peak.txt').write_text(slab_report(peak.read_bytes(), code, 'peak') + '\n')
+        print('peak map in', out / 'slab_peak.txt')
+    return 0 if passed == total and state == 2 else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

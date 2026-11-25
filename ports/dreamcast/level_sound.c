@@ -25,6 +25,7 @@
 #include <dc/sound/stream.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <malloc.h>
 #include <string.h>
 
 enum {PORT_PLAYER=0,PORT_LOADER=1,COMMAND_BYTES=0x50,SRPC_PLAY=3,SRPC_PAUSE=4,SRPC_STOP=5,SRPC_CONTINUE=6,
@@ -32,7 +33,7 @@ enum {PORT_PLAYER=0,PORT_LOADER=1,COMMAND_BYTES=0x50,SRPC_PLAY=3,SRPC_PAUSE=4,SR
 volatile struct {
   uint32_t irx_calls,info_address,plays,streams,missing,stops,pauses,frames;
   uint32_t last_id,last_strpos,bytes,rate,length_ms,ended,audio,polls;
-  uint32_t pcm_bytes,errors,pad[2];
+  uint32_t pcm_bytes,errors,failed_step,heap_free_at_start;
   char last_name[16];
 } dc_level_sound_evidence;
 
@@ -145,8 +146,8 @@ static void *audio_feed(void *unused){
     if(start_pending && line.active && !line.paused){
       start_pending=0;
       if(stream==SND_STREAM_INVALID){
-        if(snd_stream_init()<0)++dc_level_sound_evidence.errors;
-        else if((stream=snd_stream_alloc(audio_data,SND_STREAM_BUFFER_MAX))==SND_STREAM_INVALID)++dc_level_sound_evidence.errors;
+        if(snd_stream_init()<0){++dc_level_sound_evidence.errors;dc_level_sound_evidence.failed_step=1;}
+        else if((stream=snd_stream_alloc(audio_data,SND_STREAM_BUFFER_MAX))==SND_STREAM_INVALID){++dc_level_sound_evidence.errors;dc_level_sound_evidence.failed_step=2;}
       } else snd_stream_stop(stream);
       if(stream!=SND_STREAM_INVALID){
         hist1=hist2=0;audio_at=line.offset;audio_left=line.bytes;carry_at=BLOCK_SAMPLES;run_base=UINT32_MAX;
@@ -160,7 +161,7 @@ static void *audio_feed(void *unused){
 }
 /* With audio_lock held. */
 static void start_audio(void){
-  if(!audio_thread && !(audio_thread=thd_create(1,audio_feed,NULL))){++dc_level_sound_evidence.errors;return;}
+  if(!audio_thread && !(audio_thread=thd_create(1,audio_feed,NULL))){++dc_level_sound_evidence.errors;dc_level_sound_evidence.failed_step=3;return;}
   start_pending=1;
   ++dc_level_sound_evidence.audio;
 }
@@ -250,8 +251,21 @@ void dc_level_sound_frame(dc_goal_runtime *rt){
   dc_level_sound_evidence.last_strpos=(uint32_t)strpos;
   rt->error=prior;
 }
+/* The stream's 64 KB separation buffer and the feed thread's stack come from
+ * the KOS heap. Taken when the first line plays, they came last, after the
+ * level's package, cells and art, and 1 KB more anywhere left snd_stream_init
+ * 3,408 bytes. So they are taken at the first install, at boot. */
+static void reserve_audio(void){
+  if(stream==SND_STREAM_INVALID){
+    dc_level_sound_evidence.heap_free_at_start=(uint32_t)mallinfo().fordblks;
+    if(snd_stream_init()<0){++dc_level_sound_evidence.errors;dc_level_sound_evidence.failed_step=1;}
+    else if((stream=snd_stream_alloc(audio_data,SND_STREAM_BUFFER_MAX))==SND_STREAM_INVALID){++dc_level_sound_evidence.errors;dc_level_sound_evidence.failed_step=2;}
+  }
+  if(!audio_thread && !(audio_thread=thd_create(1,audio_feed,NULL))){++dc_level_sound_evidence.errors;dc_level_sound_evidence.failed_step=3;}
+}
 void dc_level_sound_install(dc_goal_runtime *rt){
   runtime=rt;
+  reserve_audio();
   if(dc_goal_rpc_handler==sound_rpc)return;  /* already in front */
   next_rpc=dc_goal_rpc_handler;dc_goal_rpc_handler=sound_rpc;
 }

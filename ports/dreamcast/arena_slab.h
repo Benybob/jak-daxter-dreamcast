@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #define DC_ARENA_FLY_VERTEX_BYTES (512u*1024u)
 void *dc_arena_malloc(size_t);
+void *dc_arena_try_malloc(size_t);
 void *dc_arena_calloc(size_t,size_t);
 void *dc_arena_memalign(size_t,size_t);
 void dc_arena_free(void *);

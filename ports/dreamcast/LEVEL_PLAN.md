@@ -2044,6 +2044,68 @@ What it took:
   sage-finalboss: an empty `when` or `cond` clause in a `:trans` or `:enter`).
 
 Not yet: Spider Cave stops on a failed slab request at 1.42 MB of its 1.54 MB
-(the first-fit slab fragments around its 4 m sectors); the original's 100 m
+(fixed on 2026-11-25, below: the slab was full, not fragmented); the original's 100 m
 scaffolding shaft is the densest terrain in the game. The tests only send Jak
 to a continue point; seam ground is still not drawn.
+
+### Spider Cave: the slab was full, not fragmented, and a recovered miss counted as a failure (Flycast, 2026-11-25)
+
+`level_trip.py` sends Jak to a continue point in the play ELF and reports its
+checks and the renderer slab. `arena_slab.c` now records the slab's blocks, in
+address order with the function that took each, at its first failed request
+(`dc_arena_slab_fail`), and, built with `-DDC_ARENA_SLAB_PEAK_MAP`, at each
+new 16 KiB of high water (`dc_arena_slab_peak`); the script prints both.
+
+```
+python ports/dreamcast/level_trip.py --flycast <flycast.exe> --goal maincave-start --walk 0,0 --gdi
+```
+
+Walking from `maincave-start` toward the origin, the slab peaks at 1,420,384
+of its 1,540,096 bytes:
+
+| Holder | Bytes | Blocks |
+| --- | --- | --- |
+| The draw window's fixed arrays and the level's other setup (`initialize`) | 714,336 | 14 |
+| Cached DRX2 terrain blocks (`read_draw_file`) | 624,704 | 108 |
+| Free | 120,032 | 6 holes, the largest 102,816 |
+
+So the slab is not fragmented; the block cache fills it. When a block does
+not fit, `read_draw_file` evicts the oldest blocks and asks again, which was
+already the design, but each refused ask went through `dc_arena_malloc` and
+counted as a slab failure, and the check "level draw frame slab has no failed
+requests" failed on a run the renderer had recovered from. Whether a run
+needed that retry depended on the path and timing, which is why Spider Cave
+failed in one run and not in another.
+
+`dc_arena_try_malloc` is a request its caller recovers from: a miss there is
+neither counted nor recorded. The cache's ask and its asks after each
+eviction use it; if the block still does not fit with nothing else cached,
+the last ask goes through `dc_arena_malloc` and counts, so a real failure
+still fails the check.
+
+With the slab cut by 256 KiB for one run (1,277,952 bytes), Spider Cave
+walked the same path and passed 11,317 of 11,317 checks: the slab filled to
+within 22,016 bytes, the cache evicted, and nothing failed. With the real
+slab, walking: 11,317 of 11,317, peak 1,420,096, no slab failure; Lava Tube
+standing: 11,317 of 11,317.
+
+**The dialogue stream's memory is taken at boot.** The first build of this
+change failed the level suite on "level the dialogue played on the AICA
+stream" (2,743 of 2,744), every run, and passed without it. The change adds
+about 1 KB of static data (the failure map). `snd_stream_init` asks the KOS
+heap for a 64 KB aligned separation buffer, and the feed thread's stack comes
+from there too; both were taken when the first line played, after the
+level's package, cells and art, and that run's dump showed `snd_stream_init`
+failing with 3,408 bytes free in the malloc arena. The heap had been that
+close to full with nothing to say so. `dc_level_sound_install` now takes the
+stream and the thread at its first call, at boot, so a line never needs new
+heap mid-game and a heap too small fails at boot where it shows
+(`level_sound.c`, `failed_step` in the evidence: 1 init, 2 alloc, 3 thread).
+The level suite: 2,745 of 2,745, the line streamed 425,984 PCM bytes.
+
+Not yet: the slab has about 256 KiB more than Spider Cave needs once
+evictions are allowed, which could go back to the GOAL arena, at the cost of
+more terrain reads from the disc while Jak moves. That trade has not been
+measured. The KOS heap has no measured headroom: what else takes it late
+(models, art, cells) should be listed and its peak logged at every level load,
+as the slab's now is.

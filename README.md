@@ -17,7 +17,7 @@ since 2026-10-26, Claude Code). Every change is tested locally in Flycast, but
 much of it has had no expert human review. Reviews are some of the most useful
 help there is. See [AI_POLICY.md](AI_POLICY.md).
 
-## Where it stands (2026-11-18)
+## Where it stands (2026-11-25)
 
 All results are from **Flycast with a stock 16 MiB console**. The port has not yet
 been seen running on real hardware ([why](#help-wanted)).
@@ -50,8 +50,7 @@ been seen running on real hardware ([why](#help-wanted)).
 | --- | --- |
 | Geyser Rock, Sandover, Sentinel Beach, Forbidden Jungle, Misty Island, Fire Canyon | Pass |
 | Rock Village, Lost Precursor City (both parts), Boggy Swamp, Precursor Basin, Mountain Pass | Pass |
-| Volcanic Crater, Snowy Mountain, Spider Cave's crystal and robot caves, Lava Tube, Citadel, final boss | Pass |
-| Spider Cave (main cave) | Stops: the renderer slab fragments (1.42 of 1.54 MB) |
+| Volcanic Crater, Snowy Mountain, Spider Cave (main, crystal and robot caves), Lava Tube, Citadel, final boss | Pass |
 | Precursor temple (jungleb), title, intro | Not staged yet |
 
 "Pass" means the level and its seam load and are active, the actors are born,
@@ -92,7 +91,7 @@ nobody duplicates work.
 | --- | --- | --- |
 | **Boot it on a real Dreamcast** | Dreamcast hardware, GDEMU/MODE, CD-R self-boot | `make_boot_cdr.py` + `burn_cdr.py` build a disc whose TOC and sectors check out, but a 1999 US console plays it as a music CD. Run the level ELF from a GDEMU, a broadband adapter/serial loader, or a CD-R that boots, and report the results screen (it shows fps, memory and checks; see LEVEL_PLAN "A real-hardware test disc") |
 | **Make it faster** | SH-4 code generation, register allocation, profiling | GOAL is lowered to SH-4 by `lower_sh4_ir.py`; logic is ~63 ms a frame on Geyser Rock. LEVEL_PLAN's "Where a frame goes" and "A sampling profile" sections list the hot paths. Any measured saving that keeps every suite passing |
-| **Spider Cave's renderer slab** | Allocators, memory budgets | The first-fit slab in the level ELF fragments around Spider Cave's 4 m sectors. Make `maincave-start` pass in the same 1,540,096 bytes, or show what it needs |
+| **Give memory back** | Allocators, memory budgets | Spider Cave passes with the renderer slab 256 KiB smaller (LEVEL_PLAN, 2026-11-25). Measure what a smaller slab costs in disc reads while Jak moves, and move what it can spare to the GOAL arena |
 | **Draw the seam's ground** | Rendering, level streaming | Draw the neighbouring level's terrain near the seam (LEVEL_PLAN "Seams") |
 | **Sound effects and music** | AICA, ADPCM, the 989snd format | Milestones 2 to 7 of [SOUND_PLAN.md](ports/dreamcast/SOUND_PLAN.md): parse banks, then play one effect, then follow the game's commands |
 | **Float arguments in spawned code** | GOAL calling conventions | Processes entered by `run-function-in-process` take floats in integer positions. `*-init-by-other` functions are handled; 59 anonymous functions with float parameters, and states entered with floats through `go`, are not |

@@ -19,6 +19,12 @@ extern int dc_rbc_test_fclose(FILE *);
 #define OPEN fopen
 #define CLOSE fclose
 #endif
+/* A miss the caller recovers from by evicting: uncounted in the renderer slab. */
+#if defined(DC_ARENA_SLAB_REDIRECT) && !defined(DC_RENDER_BLOCK_CACHE_TEST)
+#define TRY_ALLOC dc_arena_try_malloc
+#else
+#define TRY_ALLOC ALLOC
+#endif
 typedef struct {
  dc_render_entry entry;dc_render_block block;
  unsigned char *compact; /* DRX2 in place of block when the owner retains them */
@@ -123,9 +129,12 @@ static int read_draw_file(state *s,const dc_render_entry *entry,int global) {
   while(room&&s->stats.bytes>s->budget-bytes) {
    i=oldest(s);if(i==DC_RENDER_BLOCK_CACHE_SLOTS)room=0;else evict(s,i);
   }
-  if(room)blob=ALLOC(bytes);
-  /* Under the budget and still no room: the slab is the tighter limit, so the oldest blocks go. */
-  while(room&&!blob){i=oldest(s);if(i==DC_RENDER_BLOCK_CACHE_SLOTS)break;evict(s,i);blob=ALLOC(bytes);}
+  if(room)blob=TRY_ALLOC(bytes);
+  /* Under the budget and still no room: the slab is the tighter limit, so the oldest
+   * blocks go. Those misses are expected; only a block that fits with nothing else
+   * cached is a failure (ALLOC counts it). */
+  while(room&&!blob){i=oldest(s);if(i==DC_RENDER_BLOCK_CACHE_SLOTS)break;evict(s,i);blob=TRY_ALLOC(bytes);}
+  if(room&&!blob)blob=ALLOC(bytes);
   ok=blob&&fread(blob,1,bytes,file)==bytes&&fgetc(file)==EOF;
   if(blob&&dc_render_block_cache_probe)dc_render_block_cache_probe();
  }
