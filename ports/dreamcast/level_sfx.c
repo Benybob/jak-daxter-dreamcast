@@ -33,7 +33,7 @@ enum {BANKS=4,SOUNDS=48,VOICES=24,VOICES_PER_SOUND=6,TICK_HZ=240,LOAD_CHUNK=4096
 enum {GROUPS=8};
 typedef struct {int8_t vol,group;int16_t pan;uint16_t first,grains;int8_t limit;uint8_t pad0;uint16_t flags,pad;uint32_t falloff;} __attribute__((packed)) dsb_sound;
 typedef struct {uint8_t type;int8_t vol;int16_t pan;int32_t delay;int8_t note,fine;uint16_t sample;int8_t pb_low,pb_high;uint16_t flags;} __attribute__((packed)) dsb_grain;
-typedef struct {uint32_t at,length,loop,pad;} dsb_sample;
+typedef struct {uint32_t at,length,loop,divisor;} dsb_sample;  /* divisor: make_sound_bank.fit */
 /* The whole .DSB is in sound RAM: tables and samples. Main RAM keeps a CRC
  * of each sound's name (1,844 bytes for common, not its 33,824 bytes of
  * tables, which the boot's KOS heap did not have); a played sound keeps its
@@ -61,7 +61,8 @@ static vec3w ear,cam;static int32_t cam_angle;
 static int32_t master[GROUPS]={0x400,0x400,0x400,0x400,0x400,0x400,0x400,0x400};
 static struct {int32_t a,b,c,d;} curves[16];
 static struct {int16_t left,right;} pan_table[361];
-static unsigned char chunk[LOAD_CHUNK] __attribute__((aligned(32)));
+unsigned char dc_level_load_chunk[LOAD_CHUNK] __attribute__((aligned(32)));  /* music loads through it too */
+#define chunk dc_level_load_chunk
 volatile dc_level_sfx_counts dc_level_sfx;
 
 static const uint16_t sqrt_table[256]={
@@ -130,13 +131,16 @@ static void voice_level(const sound *s,int8_t tone_vol,int16_t tone_pan,int *vol
   int32_t cur=((s->vol*s->d.vol)>>10),v,p,l,r;
   if(cur<0)cur=0;else if(cur>127)cur=127;
   v=127*258;v=v*cur/0x7f;v=v*(tone_vol<0?0:tone_vol)/0x7f;
-  {int g=s->d.group;v=(int32_t)(((int64_t)v*master[g>=0 && g<GROUPS?g:0])>>10);}  /* the SFX's VolGroup */
   p=(s->pan+tone_pan)%360;if(p<0)p+=360;
   p=p>=270?p-270:p+90;
   if(p<180){l=pan_table[p].left*v/0x3fff;r=pan_table[p].right*v/0x3fff;}
   else {r=pan_table[p-180].left*v/0x3fff;l=pan_table[p-180].right*v/0x3fff;}
   if(l<0)l=-l;
   if(r<0)r=-r;
+  {int g=s->d.group;int32_t m=master[g>=0 && g<GROUPS?g:0];  /* AdjustVolToGroup: the SFX's VolGroup, squared */
+   if(l>0x7ffe)l=0x7ffe;
+   if(r>0x7ffe)r=0x7ffe;
+   l=l*m/0x400;r=r*m/0x400;l=(int32_t)((int64_t)l*l/0x7ffe);r=(int32_t)((int64_t)r*r/0x7ffe);}
   *vol255=(l>r?l:r)>>7;if(*vol255>255)*vol255=255;
   *pan255=l+r?(int)(r*255/(l+r)):128;
 }
@@ -145,7 +149,7 @@ static uint32_t frequency(const dsb_grain *g,const sound *s){
    * PS1 note, centre note >= 0); block sounds start at note 60 */
   int32_t centre=g->note<0?-g->note:g->note,steps,base=g->note>=0?44100:48000;
   int32_t pb=s->bend>=0?g->pb_high*((int32_t)s->bend<<7)/0x7fff:g->pb_low*((int32_t)s->bend<<7)/0x8000;
-  steps=(60<<7)+s->pm+pb-((centre<<7)+g->fine);
+  steps=(60<<7)+s->pm+pb-(centre<<7)+g->fine;  /* the centre fine raises the pitch */
   return (uint32_t)(base*powf(2.f,(float)steps/(12.f*128.f))+.5f);
 }
 
@@ -182,9 +186,9 @@ static void key_tone(sound *s,uint32_t slot,const dsb_grain *g){
   if((chn=take_channel(slot))<0)return;
   s->chn[k]=chn;s->tone_vol[k]=g->vol;s->tone_pan[k]=g->pan;
   voice_level(s,g->vol,g->pan,&vol,&pan);
-  {uint32_t freq=frequency(g,s),loop=smp->loop!=0xffffffffu;
-   aica_channel(chn,AICA_CH_CMD_START,s->b->spu+s->b->aica_at+smp->at,smp->length,(int)loop,loop?smp->loop:0,freq,s->paused?0:vol,pan);
-   s->ends[k]=loop?0xffffffffu:ticks+(uint32_t)((uint64_t)smp->length*TICK_HZ/(freq?freq:1))+1u;}
+  {uint32_t freq=frequency(g,s),loop=smp->loop!=0xffffffffu,div=smp->divisor?smp->divisor:1;
+   aica_channel(chn,AICA_CH_CMD_START,s->b->spu+s->b->aica_at+smp->at,smp->length,(int)loop,loop?smp->loop:0,freq/div,s->paused?0:vol,pan);
+   s->ends[k]=loop?0xffffffffu:ticks+(uint32_t)((uint64_t)smp->length*div*TICK_HZ/(freq?freq:1))+1u;}
   ++dc_level_sfx.tones;
 }
 /* 989snd BlockSoundHandler::Tick: run the grains whose delay has passed. */

@@ -296,8 +296,12 @@ int dc_goal_load_module_temporary(dc_goal_runtime *rt,const dc_goal_code_export 
                                   const dc_goal_data_export *data,uint32_t data_count,const char *temporary,
                                   dc_goal_cache_sync sync,void *context,dc_goal_module_result *result) {
   dc_goal_runtime saved;
-  unsigned char *snapshot;
-  uint32_t i,j,total_code=0,total_data=0,*data_addresses;
+  /* The symbol table as it was, for a rollback: in SNAPSHOT_PIECE pieces
+   * (AI-assisted). After the level's boot reserves the KOS heap has the room
+   * but no single 256 KiB block, and a level fills the arena. */
+  enum {SNAPSHOT_PIECE=32768u,SNAPSHOT_PIECES=(DC_GOAL_SYMBOL_BYTES+SNAPSHOT_PIECE-1u)/SNAPSHOT_PIECE};
+  unsigned char *snapshot[SNAPSHOT_PIECES];
+  uint32_t i,j,total_code=0,total_data=0,*data_addresses=NULL;
   if (result) memset(result,0,sizeof(*result));
   if (!rt || !rt->memory || !result || !valid_exports(functions,count) || !valid_data(data,data_count)) {
     if (rt) rt->error=DC_GOAL_BAD_MODULE;
@@ -315,10 +319,21 @@ int dc_goal_load_module_temporary(dc_goal_runtime *rt,const dc_goal_code_export 
     rt->error=DC_GOAL_BAD_MODULE;return 0;
   }
   saved=*rt;
-  snapshot=dc_goal_scratch(rt,DC_GOAL_SYMBOL_BYTES+data_count*4u,0);
-  if (!snapshot) { rt->error=DC_GOAL_OUT_OF_MEMORY; return 0; }
-  data_addresses=(uint32_t*)(snapshot+DC_GOAL_SYMBOL_BYTES);
-  memcpy(snapshot,dc_goal_resolve(rt,rt->table,DC_GOAL_SYMBOL_BYTES),DC_GOAL_SYMBOL_BYTES);
+  memset(snapshot,0,sizeof snapshot);
+  {
+    const unsigned char *table=dc_goal_resolve(rt,rt->table,DC_GOAL_SYMBOL_BYTES);
+    int short_of_memory=data_count && !(data_addresses=dc_goal_scratch(rt,data_count*4u,0));
+    for (i=0;i<SNAPSHOT_PIECES && !short_of_memory;++i) {
+      uint32_t at=i*SNAPSHOT_PIECE,n=DC_GOAL_SYMBOL_BYTES-at<SNAPSHOT_PIECE?DC_GOAL_SYMBOL_BYTES-at:SNAPSHOT_PIECE;
+      if (!(snapshot[i]=dc_goal_scratch(rt,n,0))) short_of_memory=1;
+      else memcpy(snapshot[i],table+at,n);
+    }
+    if (short_of_memory) {
+      for (i=0;i<SNAPSHOT_PIECES;++i) dc_goal_scratch_free(rt,snapshot[i]);
+      dc_goal_scratch_free(rt,data_addresses);
+      rt->error=DC_GOAL_OUT_OF_MEMORY; return 0;
+    }
+  }
   /* Publish every code address before resolving mutual function references. */
   for (i=0;i<count;++i) {
     uint32_t symbol=dc_goal_intern(rt,functions[i].name),function,old;
@@ -400,14 +415,19 @@ int dc_goal_load_module_temporary(dc_goal_runtime *rt,const dc_goal_code_export 
   result->functions=count; result->code_bytes=total_code;
   result->arena_bytes=rt->used-saved.used; result->temporary_bytes=DC_GOAL_SYMBOL_BYTES+data_count*4u;
   result->data_objects=data_count; result->data_bytes=total_data;
-  dc_goal_scratch_free(rt,snapshot); rt->error=DC_GOAL_OK; return 1;
+  for (i=0;i<SNAPSHOT_PIECES;++i) dc_goal_scratch_free(rt,snapshot[i]);
+  dc_goal_scratch_free(rt,data_addresses); rt->error=DC_GOAL_OK; return 1;
 rollback:
   {
     enum dc_goal_error error=rt->error==DC_GOAL_OK?DC_GOAL_BAD_MODULE:rt->error;
-    memcpy(saved.memory+(saved.table-saved.base),snapshot,DC_GOAL_SYMBOL_BYTES);
+    for (i=0;i<SNAPSHOT_PIECES;++i) {
+      uint32_t at=i*SNAPSHOT_PIECE,n=DC_GOAL_SYMBOL_BYTES-at<SNAPSHOT_PIECE?DC_GOAL_SYMBOL_BYTES-at:SNAPSHOT_PIECE;
+      memcpy(saved.memory+(saved.table-saved.base)+at,snapshot[i],n);
+    }
     *rt=saved; rt->error=error;
   }
-  dc_goal_scratch_free(rt,snapshot); return 0;
+  for (i=0;i<SNAPSHOT_PIECES;++i) dc_goal_scratch_free(rt,snapshot[i]);
+  dc_goal_scratch_free(rt,data_addresses); return 0;
 }
 
 /* Forget every registered entry whose record lies in [first, end): a level

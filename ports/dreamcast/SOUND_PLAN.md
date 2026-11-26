@@ -287,7 +287,9 @@ AICA 4-bit ADPCM (`vag_adpcm.encode_aica`), one per distinct sample offset,
 each running to its SPU block's end flag and looping where that block repeats.
 Across the 25 banks the grains are TONE (3,681) and RAND_PLAY (49) and
 nothing else, so those two are all the player knows. A sample longer than an
-AICA channel's 65,534 samples is cut there: 22 samples over 16 banks, at most 2 in a bank.
+AICA channel's 65,534 samples is stored at 1/k of its rate (k consecutive
+samples averaged, `make_sound_bank.fit`) and played at 1/k the frequency, so
+all of it plays at its pitch with less treble.
 
 ```
 python ports/dreamcast/make_sound_bank.py iso_data/jak1/SBK/*.SBK --out ports/dreamcast/build/level-disc/SFX
@@ -312,9 +314,14 @@ heap does not have them.
   `set-master-volume` (by the SFX's volume group) and `stop-group` (by the
   play's group bits) follow the game.
 
-Not yet: ADSR envelopes (a voice starts at full level and stops at once),
-instance limits, `set-sound-falloff`, reverb, a click-free ADPCM loop point,
-and music (milestone 7).
+Not yet: ADSR envelopes for effects (a voice starts at full level and stops
+at once), instance limits, `set-sound-falloff`, reverb and a click-free ADPCM
+loop point.
+
+Corrected on 2026-11-26: a tone's centre fine *raises* the pitch
+(`sceSdNote2Pitch`), where the first player lowered it, so most effects (fine
+66 or 124) played up to 1.9 semitones flat; and the group volume is squared
+as `AdjustVolToGroup` squares it, so quiet effects are quieter than before.
 
 **In Flycast** (Geyser Rock, walking toward the origin, 600 frames): 4 banks
 in sound RAM (811,808 bytes), 2,280 play commands, 538 sounds started, 181
@@ -326,3 +333,65 @@ grunts. `water-drop` (395 starts) has no grains in the retail bank. A capture
 of Flycast's output (`level_trip.py --audio`) has 75.8 s above 800 of 214 s;
 the same walk with effects off has 3.7 s (the dialogue line). Nobody has
 listened to it yet.
+
+## Music (2026-11-26, AI-assisted)
+
+**What a music bank is.** Each of the 21 `.MUS` files is an `SBv2` bank
+with one sound (type 4, a MIDI track: DANGER, FISHGAME, OGREBOSS, SUNKEN; or
+type 5, an AME script over 'MMID' segments), its programs of tones, SPU
+samples and the MIDI chunk. `music_seq.py` is 989snd's `MidiHandler` and
+`AmeHandler` in Python, with no sound: the 240 Hz tick and its integer error
+terms, running status, controllers 7 and 10, the 0x75 AME message (segments,
+registers, mute groups, macros) and register 0 as the flava. All 21 banks run
+300 s without an error; at most 18 notes are held at once, and no bank uses a
+pitch bend or another controller. LAVATUBE is silent at flava 0 and plays at
+flava 3.
+
+**Converter.** `make_music_bank.py` writes a `.DMB` per bank: the tables the
+player needs, the MIDI chunk byte for byte, the samples as AICA ADPCM (every
+music sample is one-shot; long ones stored at 1/k rate as above), and the
+bank's `TWEAKVAL.MUS` volume. The SPU2 ADSR is not in KOS's AICA driver, so
+`adsr_table.py` runs `envelope.cpp`'s stepping for each tone's ADSR and keeps
+the level every 800 samples (1/60 s): a key-on table and a release table from
+full level. The banks use 20 envelopes: instant attacks, held sustains and
+linear releases of 0.05 to 11 s. The largest `.DMB` is 482 KB (MISTY).
+
+```
+python ports/dreamcast/make_music_bank.py iso_data/jak1/MUS/*.MUS --out ports/dreamcast/build/level-disc/MUS
+```
+
+**Player** (`level_music.c`), on the sound feed thread:
+- `load-music` (loader 1) reads `/cd/MUS/<NAME>.DMB` whole into sound RAM,
+  `unload-music` (22) frees it; while a bank is loaded, unpaused and not
+  playing, it starts and fades in over 64 vblanks (`RPC_Player`'s id 666);
+- the sequencer is `music_seq.py` in C, reading MIDI from sound RAM through a
+  16-line cache; `set-flava` (17) is register 0;
+- a note keys each tone of the channel's program that maps it on one of 24
+  reserved channels: `MakeVolumeB`'s volume and pan, `AdjustVolToGroup` with
+  the music master `(gMusicVol * fade >> 16) * tweak >> 7`, squared, and
+  `sceSdNote2Pitch` (48 kHz base, centre fine raising the pitch);
+- every four ticks each voice reads its envelope table and sends the level as
+  AICA volume; a key-off continues from the release table's entry at the
+  voice's level; a voice stops at its release's end or its sample's end, and
+  a finished track stops its voices (`~MidiHandler`);
+- `set-master-volume`'s music bit, `pause-group`/`continue-group` and
+  `stop-group` with bit 1 follow the overlord. A free voice is taken first,
+  then the quietest releasing one, then the oldest.
+
+Not yet: the overlord's fade-out before an unload (the player stops at once;
+the original blocks the loader up to two seconds), and a cap of 16 music
+voices (`ssound.cpp` 76-77; the most seen is 15).
+
+**Memory.** The player is about 7 KB of code and 5 KB of state. That was
+enough to leave the boot's heap without the single 256 KB block a module link
+took for its symbol-table snapshot (821 KB free, no block that large; the
+arena is full once a level is in): "vf fixture forms link" and then "res-lump
+lookup-tag-idx runs natively" failed. `dc_goal_load_module` now keeps that
+snapshot in eight 32 KB pieces, and the dialogue directory is allocated to its
+file's size (100 bytes staged) instead of a fixed 12 KB.
+
+**In Flycast** (Geyser Rock, 1,500 frames, `level_trip.py --audio`):
+VILLAGE1 loads (438,272 bytes) and starts; 1,440 notes keyed in about 190 s
+of music, three segments, no sequencer error, at most 15 voices. The
+reference model plays 7.2 notes a second at flava 0; the Dreamcast 7.4.
+Three new level checks.

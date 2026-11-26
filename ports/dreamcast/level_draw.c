@@ -21,6 +21,7 @@
 #include "arena_live_math.h"
 #include "level_models.h"
 #include "level_sfx.h"
+#include "level_music.h"
 #include "level_player.h"
 #include "level_logic.h"
 #include "level_str.h"
@@ -465,6 +466,11 @@ int dc_level_draw_finish(void){
   CHECK(e.banks_loaded>=2u && e.load_errors==0u && e.missing==0u,1,"level effect banks (common and the level's) load into sound RAM");
   CHECK(e.channels>0u,1,"level effect channels reserved beside the dialogue stream");
   CHECK(e.tones>0u,1,"level effects the game played keyed AICA channels");}
+ /* Music: the level's bank loads, the sequencer starts it, and its notes key
+  * AICA channels with no sequencer error (level_music.c). */
+ CHECK(dc_level_music.loads>=1u && dc_level_music.load_errors==0u && dc_level_music.missing==0u,1,"level the music bank loads into sound RAM");
+ CHECK(dc_level_music.starts>=1u && dc_level_music.tones>0u,1,"level the music started and keyed AICA channels");
+ CHECK(dc_level_music.seq_errors,0,"level the music sequencer ran without an error");
  return 1;
 }
 #undef CHECK

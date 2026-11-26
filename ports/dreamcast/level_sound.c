@@ -27,6 +27,7 @@
 #include <stdlib.h>
 #include <malloc.h>
 #include "level_sfx.h"
+#include "level_music.h"
 #include <string.h>
 
 enum {PORT_PLAYER=0,PORT_LOADER=1,COMMAND_BYTES=0x50,SRPC_PLAY=3,SRPC_PAUSE=4,SRPC_STOP=5,SRPC_CONTINUE=6,
@@ -41,7 +42,7 @@ volatile struct {
 static dc_goal_runtime *runtime;
 static dc_goal_rpc_hook next_rpc;
 static uint32_t info_address;
-static unsigned char dir[4+12*DIR_MAX];
+static unsigned char *dir;  /* the directory as its file sizes it: 100 bytes staged, not a fixed 12 KB the boot's heap needs */
 static uint32_t dir_count;
 static int dir_loaded;
 /* the playing line */
@@ -71,12 +72,14 @@ static uint32_t be32(const unsigned char *p){return (uint32_t)p[0]<<24|(uint32_t
  * when frames are slow (set-time-ratios lets one frame count for up to 4). */
 static int64_t real_us(void){return (int64_t)(dc_goal_clock_ns()/1000u);}
 static int load_dir(void){
-  FILE *f;size_t n;
+  FILE *f;unsigned char count[4];uint32_t bytes;
   if(dir_loaded)return dir_loaded>0;
   dir_loaded=-1;
   if(!(f=fopen("/cd/VAG/VAGDIR.AYB","rb")))return 0;
-  n=fread(dir,1,sizeof dir,f);fclose(f);
-  if(n<4 || (dir_count=rd32(dir))>DIR_MAX || 4u+12u*dir_count>n)return 0;
+  if(fread(count,1,4,f)!=4 || (dir_count=rd32(count))>DIR_MAX || !(dir=malloc(bytes=4u+12u*dir_count))){fclose(f);return 0;}
+  memcpy(dir,count,4);
+  if(fread(dir+4,1,bytes-4u,f)!=bytes-4u){fclose(f);free(dir);dir=NULL;return 0;}
+  fclose(f);
   dir_loaded=1;return 1;
 }
 
@@ -144,6 +147,7 @@ static void *audio_feed(void *unused){
   for(;;){
     thd_sleep(20);
     dc_level_sfx_tick();
+    dc_level_music_tick();
     mutex_lock(&audio_lock);
     if(start_pending && line.active && !line.paused){
       start_pending=0;
@@ -208,7 +212,8 @@ static uint64_t sound_rpc(uint64_t port,uint64_t fno,uint64_t async,uint64_t sen
     uint32_t at=(uint32_t)send+i*COMMAND_BYTES;uint16_t command;
     if(!(cmd=dc_goal_resolve(runtime,at,i+1<n?COMMAND_BYTES:(uint32_t)send_bytes-i*COMMAND_BYTES))){runtime->error=DC_GOAL_OK;break;}
     memcpy(&command,cmd+2,2);
-    /* effects first (level_sfx.c); a spool- play, dialogue ids and the rest come back */
+    /* music (level_music.c), then effects (level_sfx.c); a spool- play, dialogue ids and the rest come back */
+    if(dc_level_music_command(port==PORT_LOADER,command,cmd,i+1<n?COMMAND_BYTES:(uint32_t)send_bytes-i*COMMAND_BYTES))continue;
     if((port==PORT_PLAYER || command==0 || command==2) &&
        dc_level_sfx_command(command,cmd,i+1<n?COMMAND_BYTES:(uint32_t)send_bytes-i*COMMAND_BYTES))continue;
     if(port==PORT_LOADER && command==SRPC_IRX && send_bytes>=16){
@@ -265,7 +270,7 @@ static void reserve_audio(void){
     dc_level_sound_evidence.heap_free_at_start=(uint32_t)mallinfo().fordblks;
     if(snd_stream_init()<0){++dc_level_sound_evidence.errors;dc_level_sound_evidence.failed_step=1;}
     else if((stream=snd_stream_alloc(audio_data,SND_STREAM_BUFFER_MAX))==SND_STREAM_INVALID){++dc_level_sound_evidence.errors;dc_level_sound_evidence.failed_step=2;}
-    else dc_level_sfx_init();  /* effect channels beside the stream's */
+    else {dc_level_sfx_init();dc_level_music_init();}  /* effect and music channels beside the stream's */
   }
   if(!audio_thread && !(audio_thread=thd_create(1,audio_feed,NULL))){++dc_level_sound_evidence.errors;dc_level_sound_evidence.failed_step=3;}
 }

@@ -24,7 +24,8 @@ flag; a repeat flag on that block loops it back to the last loop-start block
                run length (rand-play), pitch-bend low s8, high s8, tone
                flags u16; a rand-play's option count is in pan
   samples (16) AICA offset u32, length in samples u32, loop start u32
-               (0xffffffff: none), pad u32
+               (0xffffffff: none), rate divisor u32 (fit(): a sample too
+               long for one channel is stored at 1/k the rate)
   names (16)   each sound's 16-byte name, in sound order
   AICA data    each sample 32-byte aligned
 """
@@ -43,6 +44,22 @@ TONE, TONE2, RAND_PLAY = 1, 9, 25
 GRAIN_BYTES = 0x28
 AICA_MAX_SAMPLES = 65534  # one AICA channel's length register (KOS snd_sfx_play_ex)
 NO_LOOP = 0xffffffff
+
+
+def fit(pcm, loop):
+    """A sample longer than one AICA channel can address, stored at 1/k the rate.
+
+    Returns (pcm, loop, k): k consecutive samples averaged into one, the
+    smallest k that fits; the player divides the playback frequency by k, so
+    the pitch is the same and the whole sample plays (at less bandwidth).
+    """
+    k = 1
+    while len(pcm) > k * AICA_MAX_SAMPLES:
+        k += 1
+    if k == 1:
+        return pcm, loop, 1
+    out = [int(sum(pcm[i:i + k]) / len(pcm[i:i + k])) for i in range(0, len(pcm), k)]
+    return out, (loop // k if loop != NO_LOOP else NO_LOOP), k
 
 
 def sample_span(samples, offset):
@@ -81,16 +98,15 @@ def convert(path):
                 if offset not in sample_index:
                     span = sample_span(samples, offset)
                     pcm, info = decode(span)
-                    if len(pcm) > AICA_MAX_SAMPLES:
-                        report['long'] += 1
-                        pcm = pcm[:AICA_MAX_SAMPLES]
                     loop = info if info is not None and info < len(pcm) else NO_LOOP
+                    pcm, loop, k = fit(pcm, loop)
+                    report['long'] += k > 1
                     if loop != NO_LOOP:
                         report['loops'] += 1
                     while len(aica) % 32:
                         aica.append(0)
                     sample_index[offset] = len(sample_rows)
-                    sample_rows.append((len(aica), len(pcm), loop))
+                    sample_rows.append((len(aica), len(pcm), loop, k))
                     aica += vag_adpcm.encode_aica(pcm)
                 grains.append(struct.pack('<BbhibbHbbH', 1, tvol, tpan, delay, note, fine,
                                           sample_index[offset], pbl, pbh, tflags))
@@ -115,7 +131,7 @@ def convert(path):
     out = bytearray(struct.pack('<4s4I5I2I', b'DSB1', count, len(grains), len(sample_rows), len(aica),
                                 offsets[0], offsets[1], offsets[2], offsets[3], aica_at, 0, 0))
     out += b''.join(sounds) + b''.join(grains)
-    out += b''.join(struct.pack('<4I', a, n, loop, 0) for a, n, loop in sample_rows)
+    out += b''.join(struct.pack('<4I', a, n, loop, k) for a, n, loop, k in sample_rows)
     out += names
     out += bytes(aica_at - len(out)) + aica
     return bytes(out), report, len(aica)

@@ -39,8 +39,10 @@ been seen running on real hardware ([why](#help-wanted)).
 - **Play.** `jak-dc-level-play.elf` reads a real controller:
   - Jak walks, runs, jumps and collects orbs on Geyser Rock's original collision.
   - The tutorial cameras work.
-  - Dialogue streams and plays on the AICA, and sound effects play from the
-    game's own banks: footsteps, jumps, ambience, positioned by the camera.
+  - Dialogue streams and plays on the AICA. Sound effects play from the
+    game's own banks (footsteps, jumps, ambience, positioned by the camera),
+    and each level's music plays from its own bank through a port of
+    989snd's MIDI and AME sequencer.
   - Jak walks from Sentinel Beach into Sandover across a seam.
 - **Every level is staged.** `stage_level.py` builds a level's code, collision,
   art and render package from your own disc, plus the "seam" levels that join
@@ -64,8 +66,9 @@ can be played through.
   of drawing, roughly 9 fps in Flycast, while moving into new ground costs more.
   The goal so far has been a complete port, and speed comes next.
 - **Seams are collision only.** The neighbouring level's ground isn't drawn.
-- **Sound.** Dialogue and sound effects play; music doesn't yet, and effects have no
-  ADSR envelopes ([SOUND_PLAN.md](ports/dreamcast/SOUND_PLAN.md)).
+- **Sound.** Dialogue, effects and music play, but nobody has compared them
+  with the PS2 by ear yet, and effects have no ADSR envelopes
+  ([SOUND_PLAN.md](ports/dreamcast/SOUND_PLAN.md)).
 - **Missing systems:** Daxter on Jak's shoulder (his art fails to load), HUD, menus, memory card saves, the PS2 renderers' effects
   (reflections, eyes, ocean waves, the sky), L2/R2 camera control, and the
   levels in the table above that aren't staged.
@@ -94,7 +97,7 @@ nobody duplicates work.
 | **Make it faster** | SH-4 code generation, register allocation, profiling | GOAL is lowered to SH-4 by `lower_sh4_ir.py`; logic is ~63 ms a frame on Geyser Rock. LEVEL_PLAN's "Where a frame goes" and "A sampling profile" sections list the hot paths. Any measured saving that keeps every suite passing |
 | **Give memory back** | Allocators, memory budgets | Spider Cave passes with the renderer slab 256 KiB smaller, and the KOS heap now keeps 99 KB or more free in every level walked (LEVEL_PLAN, 2026-11-25). Measure what a smaller slab costs in disc reads while Jak moves, and move what can be spared to the GOAL arena |
 | **Draw the seam's ground** | Rendering, level streaming | Draw the neighbouring level's terrain near the seam (LEVEL_PLAN "Seams") |
-| **Music, and effects that sound right** | AICA, ADPCM, the 989snd format | Effects play (SOUND_PLAN "Sound effects"); music (milestone 7), ADSR envelopes, clean ADPCM loops, and someone listening to the captures and saying what is wrong |
+| **Sound that sounds right** | AICA, ADPCM, the 989snd format | Effects and music play (SOUND_PLAN "Sound effects", "Music"); effect ADSR envelopes, clean ADPCM loops, and someone listening to the captures against the PS2 and saying what is wrong |
 | **Float arguments in spawned code** | GOAL calling conventions | Processes entered by `run-function-in-process` take floats in integer positions. `*-init-by-other` functions are handled; 59 anonymous functions with float parameters, and states entered with floats through `go`, are not |
 | **HUD, menus, saves** | GOAL, PowerVR 2D, VMU | Draw the HUD and pause menu through the port's renderer; memory card saves to a VMU |
 | **Play a level through** | Patience and Flycast | Build the play ELF, play one staged level, and report what breaks (with the results or crash screen) |
