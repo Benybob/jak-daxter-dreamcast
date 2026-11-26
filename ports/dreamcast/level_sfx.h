@@ -2,10 +2,11 @@
 #ifndef DC_LEVEL_SFX_H
 #define DC_LEVEL_SFX_H
 #include <stdint.h>
-/* --dump dc_level_sfx 64 */
+/* --dump dc_level_sfx 68 */
 typedef struct {
   uint32_t channels,banks_loaded,spu_bytes,missing,load_errors,plays,unknown,started;
   uint32_t tones,no_channel,voice_full,sound_full,ear_updates,active_sounds,active_voices,looping_voices;  /* the last three: now */
+  uint32_t releases;  /* voices keyed off into their release */
 } dc_level_sfx_counts;
 extern volatile dc_level_sfx_counts dc_level_sfx;
 /* After snd_stream_init: reserve the effect channels. */

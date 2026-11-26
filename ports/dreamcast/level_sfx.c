@@ -30,16 +30,18 @@
 #include <string.h>
 
 enum {BANKS=4,SOUNDS=48,VOICES=24,VOICES_PER_SOUND=6,TICK_HZ=240,LOAD_CHUNK=4096};
-enum {GROUPS=8};
+enum {GROUPS=8,ENV_TICKS=4};
+enum {RELEASING=0xffffffffu};  /* channel_owner of a voice keyed off after its sound stopped */
 typedef struct {int8_t vol,group;int16_t pan;uint16_t first,grains;int8_t limit;uint8_t pad0;uint16_t flags,pad;uint32_t falloff;} __attribute__((packed)) dsb_sound;
-typedef struct {uint8_t type;int8_t vol;int16_t pan;int32_t delay;int8_t note,fine;uint16_t sample;int8_t pb_low,pb_high;uint16_t flags;} __attribute__((packed)) dsb_grain;
+typedef struct {uint8_t type;int8_t vol;int16_t pan;int32_t delay;int8_t note,fine;uint16_t sample;int8_t pb_low,pb_high;uint16_t env;} __attribute__((packed)) dsb_grain;
+typedef struct {uint32_t on_at,on_n,rel_at,rel_n;} dsb_env;
 typedef struct {uint32_t at,length,loop,divisor;} dsb_sample;  /* divisor: make_sound_bank.fit */
 /* The whole .DSB is in sound RAM: tables and samples. Main RAM keeps a CRC
  * of each sound's name (1,844 bytes for common, not its 33,824 bytes of
  * tables, which the boot's KOS heap did not have); a played sound keeps its
  * record, and grains and samples are read over G2 as they are reached. */
-typedef struct {
-  char name[16];uint32_t sounds,spu,spu_bytes,sound_at,grain_at,sample_at,aica_at;uint32_t *hash;
+typedef struct bank_s {
+  char name[16];uint32_t sounds,spu,spu_bytes,sound_at,grain_at,sample_at,aica_at,envs,env_at;uint32_t *hash;
 } bank;
 typedef struct {int32_t x,y,z;} vec3w;
 typedef struct {
@@ -55,7 +57,12 @@ static mutex_t lock=MUTEX_INITIALIZER;
 static bank banks[BANKS];
 static sound sounds[SOUNDS];
 static int channels[VOICES],channel_count;
-static uint32_t channel_owner[VOICES];  /* 1 + the sound slot keying it, 0 free */
+static uint32_t channel_owner[VOICES];  /* 1 + the sound slot keying it, 0 free, or RELEASING */
+/* Each channel's envelope (adsr_table.py's tables in sound RAM): the SPU2
+ * ADSR is not in KOS's AICA driver, so the level is read every four ticks
+ * and sent as volume; vol is the voice's volume before it. */
+typedef struct {const struct bank_s *b;uint32_t on_at,on_n,rel_at,rel_n,pos,end;uint16_t level;uint8_t released;int vol,pan,sent;} voice_env;
+static voice_env envs[VOICES];
 static uint32_t ticks;uint64_t tick_base_us;
 static vec3w ear,cam;static int32_t cam_angle;
 static int32_t master[GROUPS]={0x400,0x400,0x400,0x400,0x400,0x400,0x400,0x400};
@@ -160,34 +167,61 @@ static void aica_channel(int chn,uint32_t cmd,uint32_t base,uint32_t length,int 
   ch->loopstart=loop?loop_start:0;ch->loopend=length;ch->freq=freq;ch->vol=(uint32_t)vol;ch->pan=(uint32_t)pan;
   snd_sh4_to_aica(tmp,c->size);
 }
+static int slot_of(int chn){int i;for(i=0;i<channel_count;++i)if(channels[i]==chn)return i;return -1;}
+static uint16_t env_entry(const bank *b,uint32_t at){uint32_t w;spu_memread(&w,b->spu+(at&~3u),4);return (uint16_t)(at&2?w>>16:w);}
+static int env_vol(const voice_env *v){return (int)((v->vol*(int32_t)v->level)>>15);}
+static void stop_channel(int i){
+  aica_channel(channels[i],AICA_CH_CMD_STOP,0,0,0,0,44100,0,0);
+  channel_owner[i]=0;envs[i].b=NULL;
+}
+/* A voice stops at once: its sample ended, or its bank goes. */
 static void release(sound *s,int k){
   int i,chn=s->chn[k];
   if(chn<0)return;
-  aica_channel(chn,AICA_CH_CMD_STOP,0,0,0,0,44100,0,0);
-  for(i=0;i<channel_count;++i)if(channels[i]==chn)channel_owner[i]=0;
+  if((i=slot_of(chn))>=0)stop_channel(i);
   s->chn[k]=-1;
 }
-static void stop_sound(sound *s){
-  int k;for(k=0;k<VOICES_PER_SOUND;++k)release(s,k);
+/* KeyOff: the voice leaves its sound and plays its release from the entry
+ * at its level (BlockSoundHandler::Stop); one with no release stops. */
+static void key_off(sound *s,int k){
+  int i,chn=s->chn[k];voice_env *v;uint32_t lo=0,hi;
+  if(chn<0 || (i=slot_of(chn))<0)return;
+  v=&envs[i];hi=v->rel_n;
+  if(hi<2 || !v->level || s->paused || !v->b){release(s,k);return;}
+  while(lo<hi){uint32_t mid=(lo+hi)/2;if(env_entry(v->b,v->rel_at+2u*mid)<=v->level)hi=mid;else lo=mid+1;}
+  if(lo>=v->rel_n){release(s,k);return;}
+  v->released=1;v->pos=lo;v->level=env_entry(v->b,v->rel_at+2u*lo);v->end=s->ends[k];
+  channel_owner[i]=RELEASING;s->chn[k]=-1;++dc_level_sfx.releases;
+}
+static void stop_sound(sound *s,int at_once){
+  int k;for(k=0;k<VOICES_PER_SOUND;++k)if(at_once)release(s,k);else key_off(s,k);
   s->active=0;s->id=0;
 }
 static int take_channel(uint32_t slot){
-  int i;
-  for(i=0;i<channel_count;++i)if(!channel_owner[i]){channel_owner[i]=slot+1u;return channels[i];}
+  int i,best=-1;
+  for(i=0;i<channel_count;++i)if(!channel_owner[i]){channel_owner[i]=slot+1u;return i;}
+  for(i=0;i<channel_count;++i)if(channel_owner[i]==RELEASING && (best<0 || envs[i].level<envs[best].level))best=i;
+  if(best>=0){stop_channel(best);channel_owner[best]=slot+1u;return best;}
   ++dc_level_sfx.no_channel;return -1;
 }
 
 /* A tone grain: one voice on a free channel. */
 static void key_tone(sound *s,uint32_t slot,const dsb_grain *g){
-  dsb_sample sample,*smp=&sample;int k,chn,vol,pan;
+  dsb_sample sample,*smp=&sample;int k,i,chn,vol,pan;voice_env *v;
   read_record(s->b,s->b->sample_at,g->sample,&sample);
   for(k=0;k<VOICES_PER_SOUND && s->chn[k]>=0;++k);
   if(k==VOICES_PER_SOUND){++dc_level_sfx.voice_full;return;}
-  if((chn=take_channel(slot))<0)return;
+  if((i=take_channel(slot))<0)return;
+  chn=channels[i];v=&envs[i];
   s->chn[k]=chn;s->tone_vol[k]=g->vol;s->tone_pan[k]=g->pan;
   voice_level(s,g->vol,g->pan,&vol,&pan);
+  memset(v,0,sizeof *v);v->b=s->b;v->level=0x7fff;
+  if(g->env<s->b->envs){dsb_env e;read_record(s->b,s->b->env_at,g->env,&e);
+    v->on_at=e.on_at;v->on_n=e.on_n;v->rel_at=e.rel_at;v->rel_n=e.rel_n;
+    v->pos=e.on_n>1;if(e.on_n)v->level=env_entry(s->b,e.on_at+2u*v->pos);}  /* entry 0 is the level at key-on, 0 */
+  v->vol=vol;v->pan=pan;v->sent=s->paused?0:env_vol(v);
   {uint32_t freq=frequency(g,s),loop=smp->loop!=0xffffffffu,div=smp->divisor?smp->divisor:1;
-   aica_channel(chn,AICA_CH_CMD_START,s->b->spu+s->b->aica_at+smp->at,smp->length,(int)loop,loop?smp->loop:0,freq/div,s->paused?0:vol,pan);
+   aica_channel(chn,AICA_CH_CMD_START,s->b->spu+s->b->aica_at+smp->at,smp->length,(int)loop,loop?smp->loop:0,freq/div,v->sent,pan);
    s->ends[k]=loop?0xffffffffu:ticks+(uint32_t)((uint64_t)smp->length*div*TICK_HZ/(freq?freq:1))+1u;}
   ++dc_level_sfx.tones;
 }
@@ -208,10 +242,27 @@ static void run_grains(sound *s,uint32_t slot){
   }
 }
 static void update_voices(sound *s){
-  int k,vol,pan;
-  for(k=0;k<VOICES_PER_SOUND;++k)if(s->chn[k]>=0){
+  int k,i,vol,pan;
+  for(k=0;k<VOICES_PER_SOUND;++k)if(s->chn[k]>=0 && (i=slot_of(s->chn[k]))>=0){voice_env *v=&envs[i];
     voice_level(s,s->tone_vol[k],s->tone_pan[k],&vol,&pan);
-    aica_channel(s->chn[k],AICA_CH_CMD_UPDATE|AICA_CH_UPDATE_SET_VOL|AICA_CH_UPDATE_SET_PAN,0,0,0,0,0,s->paused?0:vol,pan);
+    v->vol=vol;v->pan=pan;v->sent=s->paused?0:env_vol(v);
+    aica_channel(s->chn[k],AICA_CH_CMD_UPDATE|AICA_CH_UPDATE_SET_VOL|AICA_CH_UPDATE_SET_PAN,0,0,0,0,0,v->sent,pan);
+  }
+}
+/* Every four ticks: each voice's envelope; a release that has ended, or a
+ * released voice's sample, stops it. */
+static void run_envelopes(void){
+  int i;
+  for(i=0;i<channel_count;++i){voice_env *v=&envs[i];uint32_t n,at;int vol;
+    if(!channel_owner[i] || !v->b)continue;
+    if(v->released && v->end<=ticks){stop_channel(i);continue;}
+    n=v->released?v->rel_n:v->on_n;at=v->released?v->rel_at:v->on_at;
+    if(!n)continue;
+    if(v->pos+1u<n)v->level=env_entry(v->b,at+2u*++v->pos);
+    else if(v->released){stop_channel(i);continue;}
+    vol=channel_owner[i]!=RELEASING && sounds[channel_owner[i]-1u].paused?0:env_vol(v);
+    if(vol!=v->sent){v->sent=vol;
+      aica_channel(channels[i],AICA_CH_CMD_UPDATE|AICA_CH_UPDATE_SET_VOL|AICA_CH_UPDATE_SET_PAN,0,0,0,0,0,vol,v->pan);}
   }
 }
 static void locate(sound *s){
@@ -231,6 +282,7 @@ void dc_level_sfx_tick(void){
       for(k=0;k<VOICES_PER_SOUND;++k)if(s->chn[k]>=0){if(s->ends[k]<=ticks)release(s,k);else live=1;}
       if(!live && s->next>=s->d.grains){s->active=0;s->id=0;}
     }
+    if(!(ticks%ENV_TICKS))run_envelopes();
   }
   {uint32_t sn=0,vn=0,ln=0;
    for(i=0;i<SOUNDS;++i)if(sounds[i].active){++sn;for(k=0;k<VOICES_PER_SOUND;++k)if(sounds[i].chn[k]>=0){++vn;if(sounds[i].ends[k]==0xffffffffu)++ln;}}
@@ -245,7 +297,8 @@ static void bank_name(char out[9],const unsigned char *name){
 }
 static void unload(bank *b){
   uint32_t i;
-  for(i=0;i<SOUNDS;++i)if(sounds[i].active && sounds[i].b==b)stop_sound(&sounds[i]);
+  for(i=0;i<SOUNDS;++i)if(sounds[i].active && sounds[i].b==b)stop_sound(&sounds[i],1);
+  for(i=0;i<(uint32_t)channel_count;++i)if(channel_owner[i]==RELEASING && envs[i].b==b)stop_channel((int)i);
   if(b->spu)snd_mem_free(b->spu);
   free(b->hash);memset(b,0,sizeof *b);
 }
@@ -270,6 +323,7 @@ static int load(const unsigned char *name){
   fs_close(fd);
   memcpy(b->name,stem,sizeof stem);b->spu_bytes=bytes;b->sounds=head[1];
   b->sound_at=head[5];b->grain_at=head[6];b->sample_at=head[7];b->aica_at=head[9];
+  b->envs=head[10];b->env_at=head[11];  /* 0 and 0 in a bank converted before envelopes */
   if(at!=bytes){unload(b);++dc_level_sfx.load_errors;return 0;}
   {uint32_t k;unsigned char n16[16];  /* the names, read back */
    for(k=0;k<b->sounds;++k){spu_memread(n16,b->spu+head[8]+16u*k,16);b->hash[k]=(uint32_t)crc32(0,n16,16);}}
@@ -326,7 +380,7 @@ int dc_level_sfx_command(uint16_t command,unsigned char *cmd,uint32_t bytes){
     s->countdown=s->d.grains?grain_delay(s,0):0;
     run_grains(s,i);++dc_level_sfx.started;}break;
   case 4:{sound *s=lookup((uint32_t)s32(cmd+4));if(s && !s->paused){s->paused=1;update_voices(s);}else handled=s!=NULL;}break;
-  case 5:{sound *s=lookup((uint32_t)s32(cmd+4));if(s)stop_sound(s);else handled=0;}break;
+  case 5:{sound *s=lookup((uint32_t)s32(cmd+4));if(s)stop_sound(s,0);else handled=0;}break;
   case 6:{sound *s=lookup((uint32_t)s32(cmd+4));if(s && s->paused){s->paused=0;update_voices(s);}else handled=s!=NULL;}break;
   case 7:{sound *s=lookup((uint32_t)s32(cmd+4));                                 /* set-param */
     if(s && bytes>=40){read_parms(s,cmd+8,&s->d,0);locate(s);update_voices(s);}else handled=0;}break;
@@ -335,7 +389,7 @@ int dc_level_sfx_command(uint16_t command,unsigned char *cmd,uint32_t bytes){
     for(i=0;i<SOUNDS;++i)if(sounds[i].active)update_voices(&sounds[i]);
     handled=0;}break; /* the dialogue sees it too */
   case 10:{uint32_t group=cmd[4],i;                               /* stop-group */
-    for(i=0;i<SOUNDS;++i)if(sounds[i].active && group&sounds[i].group)stop_sound(&sounds[i]);  /* KillSoundsInGroup: the play's group bits */
+    for(i=0;i<SOUNDS;++i)if(sounds[i].active && group&sounds[i].group)stop_sound(&sounds[i],0);  /* KillSoundsInGroup: the play's group bits */
     handled=0;}break;
   case 13:set_curve(s32(cmd+4),s32(cmd+8),s32(cmd+12));break;                   /* set-falloff-curve */
   case 19:if(bytes>=32){uint32_t i;                                            /* set-ear-trans */

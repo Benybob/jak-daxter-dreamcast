@@ -314,8 +314,18 @@ heap does not have them.
   `set-master-volume` (by the SFX's volume group) and `stop-group` (by the
   play's group bits) follow the game.
 
-Not yet: ADSR envelopes for effects (a voice starts at full level and stops
-at once), instance limits, `set-sound-falloff`, reverb and a click-free ADPCM
+**Envelopes** (2026-11-26). The effect banks use 53 ADSR envelopes: 3,360 of
+3,681 tones are instant on and off, 78 ramp in over about 0.4 s, 68 release
+over about 11 s, and some decay to silence while held. Each is stored as
+adsr_table.py's tables, as for music (a tone's envelope index takes the
+place of its flags, which are 0 in every retail bank). The player reads a
+voice's level every four ticks and sends it as volume. `stop` and
+`stop-group` key a sound's voices off as `BlockSoundHandler::Stop` does: a
+voice leaves its sound and plays its release from the entry at its level,
+and a channel still releasing is the first taken when none is free. An
+unload stops its voices at once.
+
+Not yet: instance limits, `set-sound-falloff`, reverb and a click-free ADPCM
 loop point.
 
 Corrected on 2026-11-26: a tone's centre fine *raises* the pitch

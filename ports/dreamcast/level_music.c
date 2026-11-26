@@ -168,7 +168,7 @@ static void key_tone(int ti,track *tr,int ch,int note,int vel,const dmb_prog *pr
   v->on_at=e.on_at;v->on_n=e.on_n;v->rel_at=e.rel_at;v->rel_n=e.rel_n;v->age=++age;
   pan=tr->chanpan[ch];if(pan>=360)pan-=360;     /* + m_pan, 0: RPC_Player sets it every frame */
   make_volume(v,vel*tr->chanvol[ch]/0x7f,pan,pr,t);voice_level(v);
-  v->level=e.on_n?env_entry(e.on_at):0;
+  v->pos=e.on_n>1;v->level=e.on_n?env_entry(e.on_at+2u*v->pos):0;  /* entry 0 is the level at key-on, 0 */
   freq=frequency(t,note);
   v->end_tick=ticks+(uint32_t)((uint64_t)s.length*s.divisor*TICK_HZ/(freq?freq:1))+1u;
   aica_freq=freq/s.divisor;
