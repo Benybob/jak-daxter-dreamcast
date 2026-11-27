@@ -353,7 +353,13 @@ struct ExecutionContext {
 
   void load_symbol(int gpr, void* sym_addr) {
     s32 val;
+#if defined(__sh__)
+    // A symbol's value slot is word aligned (the symbol table's +4 mod 8
+    // entries): one load, not a library call (AI-assisted).
+    val = *(const s32 __attribute__((may_alias))*)sym_addr;
+#else
     memcpy(&val, sym_addr, 4);
+#endif
     gprs[gpr].ds64[0] = val;  // sign extend and set
   }
 
@@ -1741,7 +1747,11 @@ static_assert(sizeof(ExecutionContext) <= 1280);
 
 inline void get_fake_spad_addr(int dst, void* sym_addr, u32 offset, ExecutionContext* c) {
   u32 val;
+#if defined(__sh__)
+  val = *(const u32 __attribute__((may_alias))*)sym_addr;  // a word-aligned symbol slot
+#else
   memcpy(&val, sym_addr, 4);
+#endif
   c->gprs[dst].du64[0] = val + offset;
 }
 

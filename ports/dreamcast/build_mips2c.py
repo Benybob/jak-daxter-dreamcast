@@ -38,7 +38,9 @@ HOT_FILES = ('collide_cache', 'sky_tng', 'ocean', 'ocean_vu0', 'sparticle', 'bon
 # Not joint: at -O2 it grows by 36 KiB, and with it the Jak ELF's GAME.CGO load runs out of arena.
 # -O2 alone. Raising GCC's inlining limits for these files (large-function-growth and the
 # rest) adds 41 KiB more, and with that the level ELF's code startups run out of memory.
-HOT_FLAGS = ['-O2']
+# -fno-tree-loop-distribute-patterns: at -O2 GCC turns the accessors' lane loops
+# (vmove and the rest, four floats) into memcpy calls, about 7% of the camera's time.
+HOT_FLAGS = ['-O2', '-fno-tree-loop-distribute-patterns']
 # The files whose functions the level ELF's frames call (a call count of every
 # function over a level run, 2026-11-11). The other 13 build data for PS2
 # renderers the level turns off (sky, generic, merc, shadow, tfrag, tie, the
@@ -49,7 +51,7 @@ LEVEL_FILES = ('collide_cache', 'collide_edge_grab', 'collide_mesh', 'ripple', '
 # The level's library is a third of the full one, so all of it builds at -O2 with
 # GCC's inlining limits raised: the accessors of ExecutionContext inline into the
 # translated functions instead of being called once per MIPS instruction.
-LEVEL_FLAGS = ['-O2', '--param', 'large-function-growth=2000', '--param', 'large-function-insns=100000',
+LEVEL_FLAGS = ['-O2', '-fno-tree-loop-distribute-patterns', '--param', 'large-function-growth=2000', '--param', 'large-function-insns=100000',
                '--param', 'inline-unit-growth=1000', '--param', 'max-inline-insns-single=400',
                '--param', 'large-stack-frame-growth=5000']
 CPP_TOKEN = re.compile(r'"(?:\\.|[^"\\])*"|//[^\n]*|/\*.*?\*/', re.S)

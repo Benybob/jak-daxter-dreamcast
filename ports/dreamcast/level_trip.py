@@ -58,6 +58,24 @@ local DUMPS=DUMP_LIST
 local TIMEFROM,TIMEADDR=TIME_FROM,TIME_ADDR
 local FOCUS,FOCUSADDR=FOCUS_NAME,FOCUS_ADDR
 local CALLERS,CALLERSADDR=CALLER_RANGES,CALLERS_ADDR
+local SHOTS=SHOT_FRAMES
+local shot={}
+local function capture(name)
+  local control=flycast.memory.read32(0xa05f8044)
+  if ((control >> 2)&3)~=1 then return end
+  local offset=flycast.memory.read32(0xa05f8050)&0x7fffff
+  local f=assert(io.open(OUT..'/'..name..'.ppm','wb'))
+  f:write('P6'..string.char(10)..'640 480'..string.char(10)..'255'..string.char(10))
+  for y=0,479 do
+    local row={}
+    for x=0,639 do
+      local c=flycast.memory.read16(0xa5000000+offset+(y*640+x)*2)
+      row[#row+1]=string.char(math.floor(((c >> 11)&31)*255/31),math.floor(((c >> 5)&63)*255/63),math.floor((c&31)*255/31))
+    end
+    f:write(table.concat(row))
+  end
+  f:close()
+end
 local timeset=false
 local TRACES=TRACE_LIST
 local traced=-1
@@ -90,6 +108,7 @@ local function vblank()
     for i=2,#GOAL do flycast.memory.write8(GOTO+i-1,GOAL:byte(i)) end
     flycast.memory.write8(GOTO+#GOAL,0); flycast.memory.write8(GOTO,GOAL:byte(1))
   end
+  for _,n in ipairs(SHOTS) do if f>=n and not shot[n] then shot[n]=true; capture('shot-'..n) end end
   if f>=STOPF then flycast.input.pressButtons(1,END_CHORD) end
 end
 -- --walk: steer Jak toward a point (game units / 4096) with the stick, jumping
@@ -254,6 +273,8 @@ def main():
                         help='draw frame where dc_level_frame_timing starts; prints its report')
     parser.add_argument('--caller-of', action='append', default=[], metavar='FUNCTION',
                         help="with --time-from: charge this function's samples to its caller (up to 8)")
+    parser.add_argument('--shot', type=int, action='append', default=[], metavar='FRAME',
+                        help='save the framebuffer at this frame as shot-FRAME.ppm (emulated framebuffer on)')
     parser.add_argument('--focus', default='', help="with --time-from: profile only this process's samples")
     parser.add_argument('--gdi', action='store_true', help='rebuild build/play-gdi first')
     parser.add_argument('--ip-template', type=Path, default=HERE.parents[2] / 'kos-source/utils/makeip/rsrc/templates/ip.tmpl')
@@ -302,6 +323,7 @@ def main():
            .replace('TIME_FROM', str(args.time_from))
            .replace('FOCUS_NAME', json.dumps(args.focus[:19]))
            .replace('CALLER_RANGES', '{' + ','.join('{%d,%d}' % (table[f][0], table[f][0] + table[f][1]) for f in args.caller_of[:8]) + '}')
+           .replace('SHOT_FRAMES', '{' + ','.join(str(n) for n in args.shot) + '}')
            .replace('CALLERS_ADDR', str(table.get('dc_level_profile_callers', (0, 0))[0]))
            .replace('FOCUS_ADDR', str(table.get('dc_goal_profile_focus', (0, 0))[0]))
            .replace('TIME_ADDR', str(table.get('dc_level_time_from', (0, 0))[0]))
@@ -317,6 +339,7 @@ def main():
         startup.wShowWindow = 0
     command = [str(exe), '-config', 'config:UseReios=yes', *flycast_profile.config(),
                '-config', 'config:Debug.SerialConsoleEnabled=no', '-config', 'config:LuaFileName=trip.lua',
+               *(['-config', 'config:rend.EmulateFramebuffer=yes'] if args.shot else []),
                '-config', 'audio:backend=' + ('sdl2' if args.audio else 'null'), '-config', 'log:LogToFile=yes', str(gdi)]
     env = dict(os.environ, SDL_AUDIODRIVER='disk', SDL_AUDIO_DRIVER='disk') if args.audio else None
     # SDL's disk driver at its own real-time pace: with SDL_DISKAUDIODELAY=0 it

@@ -19,6 +19,24 @@ static pvr_poly_hdr_t header __attribute__((aligned(32)));
 static pvr_ptr_t texture;
 static int texture_failed;
 static pvr_dr_state_t dr;
+/* The planes a view position is clearly outside of, by the clipper's own
+ * single-precision test (as level_models.c outside_planes): three corners
+ * outside one plane are a triangle the clipper returns empty. */
+static unsigned outside_planes(float x,float y,float z){
+ unsigned mask=z<DC_SCENE_NEAR,plane;
+ if(!(fabsf(x)<=4000000.f)||!(fabsf(y)<=4000000.f)||!(fabsf(z)<=4000000.f))return 0;
+ for(plane=1;plane<5;++plane){float a,b2;
+  switch(plane){
+  case 1:a=390.f*x;b2=320.f*z;break;
+  case 2:a=-390.f*x;b2=320.f*z;break;
+  case 3:a=-390.f*y;b2=260.f*z;break;
+  default:a=390.f*y;b2=220.f*z;break;
+  }
+  if(a+b2< -((fabsf(a)+fabsf(b2))*(4.f*1.1920928955078125e-7f)))mask|=1u<<plane;
+ }
+ return mask;
+}
+enum {OCEAN_GUARD=0x80};  /* else the low five bits are the planes it is clearly outside */
 
 /* 16-bit twiddled, mipmapped: level n x n starts at 6, 8, 0x10, 0x30, ... */
 static uint32_t twiddle(uint32_t x,uint32_t y){
@@ -87,6 +105,7 @@ static uint32_t colour(const unsigned char *grid,float gx,float gz){
 }
 int dc_level_ocean_draw(dc_goal_runtime *rt,const dc_instance_camera *cam,const float eye[3]){
  static dc_clip_vertex v[RINGS][SECTORS];
+ static float screen[RINGS][SECTORS][3];static uint8_t flags[RINGS][SECTORS];
  static float cs[SECTORS][2];static int have_cs;
  enum dc_goal_error prior=rt->error;
  uint32_t symbol=dc_goal_find(rt,"*ocean-map*"),map=symbol?dc_goal_symbol_value(rt,symbol):0,colours=0;
@@ -111,6 +130,13 @@ int dc_level_ocean_draw(dc_goal_runtime *rt,const dc_instance_camera *cam,const 
   dc_instance_to_view(b,cam,w,o);
   v[k][s]=(dc_clip_vertex){o[0],o[1],o[2],(w[0]-base_u)*(1.f/TILE_M)+drift,(w[2]-base_v)*(1.f/TILE_M)+2.f*drift,
                            colour(grid,(w[0]-start[0])*(1.f/CELL_M),(w[2]-start[2])*(1.f/CELL_M))};
+  /* projected once: in front of the near plane and within the guard band, the
+   * PVR clips its triangles to the screen itself */
+  flags[k][s]=0;
+  if(o[2]>=DC_SCENE_NEAR&&o[2]<=4e6f){float inv=1.f/o[2],px=320.f+390.f*o[0]*inv,py=260.f-390.f*o[1]*inv;
+   if(px>=-1024.f&&px<=1664.f&&py>=-1024.f&&py<=1504.f){
+    screen[k][s][0]=px;screen[k][s][1]=py;screen[k][s][2]=inv;flags[k][s]=OCEAN_GUARD;continue;}}
+  flags[k][s]=(uint8_t)outside_planes(o[0],o[1],o[2]);
  }
  pvr_dr_init(&dr);
  {uint32_t *out=(uint32_t *)(void *)pvr_dr_target(dr);const uint32_t *in=(const uint32_t *)(const void *)&header;
@@ -118,11 +144,26 @@ int dc_level_ocean_draw(dc_goal_runtime *rt,const dc_instance_camera *cam,const 
   pvr_dr_commit(out);}
  for(k=0;k+1<RINGS;++k)for(s=0;s<SECTORS;++s){
   unsigned n=(s+1u)%SECTORS,t;
-  dc_clip_vertex tri[2][3]={{v[k][s],v[k+1][s],v[k+1][n]},{v[k][s],v[k+1][n],v[k][n]}};
+  const unsigned corner[2][3][2]={{{k,s},{k+1u,s},{k+1u,n}},{{k,s},{k+1u,n},{k,n}}};
   for(t=0;t<(k?2u:1u);++t){
-   dc_clip_vertex poly[DC_RENDER_CLIP_CAP];int count=dc_render_clip_viewport(tri[t],poly),fan,j;
+   dc_clip_vertex poly[DC_RENDER_CLIP_CAP],tri[3];int count,fan,j;
    float px[DC_RENDER_CLIP_CAP],py[DC_RENDER_CLIP_CAP],pz[DC_RENDER_CLIP_CAP];
+   const unsigned (*c)[2]=corner[t];
+   const unsigned all=flags[c[0][0]][c[0][1]]&flags[c[1][0]][c[1][1]]&flags[c[2][0]][c[2][1]];
    ++dc_level_ocean_metrics.triangles;
+   if(all&31u)continue;  /* wholly outside one plane: the clipper returns it empty */
+   if(all&OCEAN_GUARD){
+    const float *q0=screen[c[0][0]][c[0][1]],*q1=screen[c[1][0]][c[1][1]],*q2=screen[c[2][0]][c[2][1]];
+    if((q1[0]-q0[0])*(q2[1]-q0[1])-(q1[1]-q0[1])*(q2[0]-q0[0])==0)continue;
+    for(j=0;j<3;++j){const float *q=screen[c[j][0]][c[j][1]];const dc_clip_vertex *src=&v[c[j][0]][c[j][1]];
+     pvr_vertex_t *p=pvr_dr_target(dr);
+     p->flags=j==2?PVR_CMD_VERTEX_EOL:PVR_CMD_VERTEX;p->x=q[0];p->y=q[1];p->z=q[2];
+     p->u=src->u;p->v=src->v;p->argb=src->argb;p->oargb=0;pvr_dr_commit(p);}
+    ++dc_level_ocean_metrics.submitted;
+    continue;
+   }
+   for(j=0;j<3;++j)tri[j]=v[c[j][0]][c[j][1]];
+   count=dc_render_clip_viewport(tri,poly);
    if(count<0)return 0;
    if(count<3)continue;
    for(j=0;j<count;++j){float inv=1.f/poly[j].z;px[j]=320.f+390.f*poly[j].x*inv;py[j]=260.f-390.f*poly[j].y*inv;pz[j]=inv;}

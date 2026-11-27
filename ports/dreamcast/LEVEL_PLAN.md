@@ -2308,6 +2308,26 @@ check each step of `dc_goal_is_subtype`'s parent walk makes.
 Sandover: **123.4 ms a frame (8.1 fps): 81.8 ms of logic and 42.7 ms of
 draw.**
 
+- **No memcpy for the translated code's lane loops.** The camera's samples
+  (`--focus camera-slave`: collide-probe-instance-tie 30%, collide-cache
+  method 32 20%) had 7% in `memcpy` called from method 32: GCC's loop
+  distribution turned the ExecutionContext accessors' four-lane loops
+  (`vmove` and others) into `memcpy` calls. The mips2c library now builds with
+  `-fno-tree-loop-distribute-patterns`, and symbol loads (`load_symbol`,
+  `get_fake_spad_addr`) read their word-aligned slot directly. Logic 81.8 to
+  81.1 ms (the camera 9.6 to 9.3 ms).
+- **The ocean's triangles skip the clipper.** `level_ocean.c` sent all of its
+  ring grid's triangles (11 rings of 24 sectors) through the binary64
+  clipper: 1.5% of all samples. Each ring vertex is projected once now; a
+  triangle with three corners in the guard band goes to the PVR as the
+  models' and instances' do, one wholly outside a plane is dropped, and the
+  rest are clipped. A Geyser Rock frame (`level_trip.py --shot 300`, the
+  framebuffer at frame 300) differs from the clipped version only on a few
+  horizon pixels and Jak's idle pose. Opaque list 7.9 to 5.7 ms.
+
+Sandover: **120.4 ms a frame (8.3 fps): 80.9 ms of logic and 40.5 ms of
+draw.**
+
 Next by size: the instance draw (10% of samples; Sandover's punch-through
 list visits about 30,000 instance triangles a frame to submit 4,900, with 273
 instances at LOD 0), the model draw (6.5%), the clipper's binary64 arithmetic

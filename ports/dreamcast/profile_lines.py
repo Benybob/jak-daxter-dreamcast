@@ -22,6 +22,8 @@ def main():
     parser.add_argument('function')
     parser.add_argument('--elf', type=Path, default=HERE / 'jak-dc-level-play.elf')
     parser.add_argument('--top', type=int, default=25)
+    parser.add_argument('--leaves', action='store_true',
+                        help='the samples of leaves (mem*, --caller-of) it called, by return address')
     args = parser.parse_args()
     start = size = None
     for line in subprocess.check_output([str(TOOLS / 'sh-elf-nm.exe'), '-S', str(args.elf)], text=True).splitlines():
@@ -36,7 +38,7 @@ def main():
     for i in range(2048):
         key, count = struct.unpack_from('<I', data, 4 * i)[0], struct.unpack_from('<I', data, 8192 + 4 * i)[0]
         pc = (key << 5) & 0xffffffff
-        if key and count and not key >> 31 and start <= pc + 31 and pc < start + size:
+        if key and count and bool(key >> 31) == args.leaves and start <= pc + 31 and pc < start + size:
             rows.append((count, max(pc, start)))
     rows.sort(reverse=True)
     rows = rows[:args.top]
