@@ -45,9 +45,9 @@ enum {SLAB_BYTES=DC_JAK_RENDER_SLAB_BYTES,ARENA_BYTES=DC_JAK_ARENA_BYTES,DMA_BYT
  * level_draw.c's package reserve (Citadel's package is 1,182,752 bytes): when
  * the reserve is taken, the KOS heap is as it was. 128 KiB more of the arena
  * went to the slab for Spider Cave (a 4 m window, its peak at the 1,409 KB cap). */
-/* ART_VRAM_BYTES: Jak's art (1,258,592 bytes with the merc model, goal_art.c
- * dc_goal_art_to_extension) after the DMA buffers in the VRAM loan. */
-enum {SLAB_BYTES=851968+196608+360448+131072,ARENA_BYTES=13u*1024u*1024u-1507392+262144-196608-655360-131072,DMA_BYTES=786432,ART_VRAM_BYTES=1344u*1024u,
+/* ART_VRAM_BYTES: Jak's and Daxter's art (1,318,288 and 661,456 bytes,
+ * goal_art.c dc_goal_art_to_extension) after the DMA buffers in the VRAM loan. */
+enum {SLAB_BYTES=851968+196608+360448+131072,ARENA_BYTES=13u*1024u*1024u-1507392+262144-196608-655360-131072,DMA_BYTES=786432,ART_VRAM_BYTES=1936u*1024u,
 #else
 enum {SLAB_BYTES=2621440,ARENA_BYTES=11010048,DMA_BYTES=786432,ART_VRAM_BYTES=0,
 #endif

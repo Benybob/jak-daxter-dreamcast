@@ -46,12 +46,15 @@ typedef struct {uint32_t proc;unsigned model;int target,drawn;uint16_t mult[4];i
 
 static FILE *bundle;
 static model models[MAX_MODELS];
-/* Jak's model is in every level's bundle: its geometry block (127 KB of KOS
- * heap) is kept across a level change and reused when the next level's bundle
- * loads him, so he never needs a run the next level's models have already
- * split. His textures are freed with the rest (VRAM holds the next level's). */
-#define KEPT_MODEL "eichar-lod0"
-static void *kept_geometry;static uint32_t kept_bytes;
+/* Jak's and Daxter's models are in every level's bundle: their geometry
+ * blocks (127 and 64 KB of KOS heap) are kept across a level change and reused
+ * when the next level's bundle loads them, so they never need a run the next
+ * level's models have already split. Their textures are freed with the rest
+ * (VRAM holds the next level's). */
+#define SIDEKICK_MODEL "sidekick-lod0"
+static const char *const kept_names[2]={"eichar-lod0",SIDEKICK_MODEL};
+static void *kept_geometry[2];static uint32_t kept_bytes[2];
+static int kept_slot(const char *name){return !strcmp(name,kept_names[0])?0:!strcmp(name,kept_names[1])?1:-1;}
 static unsigned model_count;
 static kept frame_kept[MAX_KEPT];
 static unsigned kept_count;
@@ -67,7 +70,7 @@ static uint32_t scratch_verts;
  * than one list is skinned once a frame, in the first. */
 static const kept *skinned;
 static uint32_t frame_triangles;
-static int frame_jak,frame_actor;
+static int frame_jak,frame_actor,frame_daxter;
 static pvr_poly_hdr_t colour[3] __attribute__((aligned(32)));
 static pvr_dr_state_t dr;  /* direct rendering: vertices written at their store-queue address (instance_pass.c) */
 static float V[MAX_JOINTS+1][12];
@@ -171,7 +174,7 @@ volatile uint32_t dc_level_model_fail_heap;  /* KOS heap free (all runs) when it
 #define FAIL do{dc_level_model_fail_line=__LINE__;goto fail;}while(0)
 static int load(model *m){
  uint32_t head[12],crc=0,geometry,rest,i,texture_count,texture_bytes;
- unsigned char *g=NULL,*pixels=NULL;int pixels_slab=0;pvr_ptr_t slots[MAX_TEXTURES];uint32_t sizes[MAX_TEXTURES][3];
+ unsigned char *g=NULL,*pixels=NULL;int pixels_slab=0,ks=-1;pvr_ptr_t slots[MAX_TEXTURES];uint32_t sizes[MAX_TEXTURES][3];
  if(fseek(bundle,(long)m->offset,SEEK_SET) || !read_exact(head,48,&crc) || memcmp(head,"DSK1",4) || head[1]!=1u)FAIL;
  m->joints=head[2];m->verts=head[3];m->indices=head[4];m->batch_count=head[5];texture_count=head[6];texture_bytes=head[7];
  memcpy(m->centre,&head[8],12);memcpy(&m->scale,&head[11],4);
@@ -184,9 +187,10 @@ static int load(model *m){
  /* Room for the rest of the system: models only load while the KOS heap keeps
   * MODEL_HEAP_FLOOR free (the disc, STR and sound threads allocate from it).
   * Loading every model Sandover shows emptied it and corrupted the run. */
- if(!(kept_geometry && kept_bytes>=geometry && !strcmp(m->name,KEPT_MODEL)) &&
+ ks=kept_slot(m->name);
+ if(!(ks>=0 && kept_geometry[ks] && kept_bytes[ks]>=geometry) &&
     heap_free()<geometry+MODEL_HEAP_FLOOR){dc_level_model_floor_refusals++;return 0;}  /* deferred, not failed: state stays 0 */
- if(kept_geometry && kept_bytes>=geometry && !strcmp(m->name,KEPT_MODEL)){g=kept_geometry;kept_geometry=NULL;}
+ if(ks>=0 && kept_geometry[ks] && kept_bytes[ks]>=geometry){g=kept_geometry[ks];kept_geometry[ks]=NULL;}
  else if(!(g=malloc(geometry)))FAIL;
  if(!read_exact(g,geometry,&crc))FAIL;
  m->geometry_bytes=geometry;
@@ -252,8 +256,8 @@ fail:
  {unsigned k;for(k=0;k<63u && m->name[k];++k)dc_level_model_fail_name[k]=m->name[k];dc_level_model_fail_name[k]=0;}
  dc_level_model_fail_vram=pvr_mem_available();
  dc_level_model_fail_heap=heap_free();
- /* Jak's block goes back to be kept, not to the heap */
- if(g && !strcmp(m->name,KEPT_MODEL) && !kept_geometry){kept_geometry=g;kept_bytes=geometry;g=NULL;}
+ /* Jak's or Daxter's block goes back to be kept, not to the heap */
+ if(g && ks>=0 && !kept_geometry[ks]){kept_geometry[ks]=g;kept_bytes[ks]=geometry;g=NULL;}
  if(pixels)staging_give(pixels,pixels_slab);
  free(g);m->geometry=NULL;m->state=-1;++dc_level_model_metrics.load_failures;
  free(m->headers);free(m->batch_list);m->headers=NULL;m->batch_list=NULL;
@@ -277,8 +281,8 @@ enum {EVICT_FRAMES=30};
 volatile uint32_t dc_level_model_evictions;
 static int evict_idle(const model *keep){
  unsigned i;int freed=0;uint32_t now=dc_level_model_metrics.frames;
- /* Jak must show: for him every model not drawn this frame goes */
- uint32_t idle=!strcmp(keep->name,KEPT_MODEL)?0u:(uint32_t)EVICT_FRAMES;
+ /* Jak and Daxter must show: for them every model not drawn this frame goes */
+ uint32_t idle=kept_slot(keep->name)>=0?0u:(uint32_t)EVICT_FRAMES;
  for(i=0;i<model_count;++i){
   model *m=&models[i];
   if(m==keep)continue;
@@ -293,7 +297,8 @@ void dc_level_models_close(void){
  unsigned i;
  for(i=0;i<model_count;++i){
   model *m=&models[i];
-  if(m->state==1 && !strcmp(m->name,KEPT_MODEL) && !kept_geometry){kept_geometry=m->geometry;kept_bytes=m->geometry_bytes;m->geometry=NULL;}
+  {int ks=kept_slot(m->name);
+   if(m->state==1 && ks>=0 && !kept_geometry[ks]){kept_geometry[ks]=m->geometry;kept_bytes[ks]=m->geometry_bytes;m->geometry=NULL;}}
   free(m->geometry);free(m->headers);free(m->batch_list);
   while(m->tex_count)pvr_mem_free(m->tex[--m->tex_count]);
   free(m->tex);
@@ -342,7 +347,7 @@ int dc_level_models_frame(dc_goal_runtime *rt,const dc_instance_camera *cam){
  enum dc_goal_error prior=rt->error;
  uint32_t stack[WALK_DEPTH],pd=named(rt,"process-drawable"),dc=named(rt,"draw-control"),root=named(rt,"*active-pool*");
  uint32_t target=named(rt,"*target*"),drawables=0,missing=0;unsigned depth=0,visits=0,rows=0,row;float b[10];
- ++dc_level_model_metrics.frames;kept_count=0;skinned=NULL;frame_triangles=0;frame_jak=frame_actor=0;
+ ++dc_level_model_metrics.frames;kept_count=0;skinned=NULL;frame_triangles=0;frame_jak=frame_actor=frame_daxter=0;
  dc_level_model_metrics.last_missing=0;
  if(!pd || !dc || !ptr(rt,root) || !model_count){rt->error=prior;return 1;}
  dc_instance_view(cam,b);
@@ -493,7 +498,8 @@ int dc_level_models_draw(dc_goal_runtime *rt,const dc_instance_camera *cam,int l
   {uint32_t us=(uint32_t)timer_us_gettime64()-start;if(us>dc_level_model_metrics.skin_us_max)dc_level_model_metrics.skin_us_max=us;}
   skinned=kp;
   }
-  if(!kp->drawn){kp->drawn=1;++dc_level_model_metrics.drawn;if(kp->target)frame_jak=1;else frame_actor=1;}
+  if(!kp->drawn){kp->drawn=1;++dc_level_model_metrics.drawn;if(kp->target)frame_jak=1;else frame_actor=1;
+   if(!strcmp(m->name,SIDEKICK_MODEL))frame_daxter=1;}
   for(i=0;i<m->batch_count;++i){
    const dsk_batch *bt=&m->batches[i];uint32_t k;int textured=bt->texture!=0xffffu;const void *header;
    if(m->batch_list[i]!=list)continue;
@@ -543,5 +549,6 @@ void dc_level_heap_release(void *p){free(p);}
 void dc_level_models_end_frame(void){
  if(frame_jak)++dc_level_model_metrics.jak_frames;
  if(frame_actor)++dc_level_model_metrics.actor_frames;
+ if(frame_daxter)++dc_level_model_metrics.daxter_frames;
 }
 #endif

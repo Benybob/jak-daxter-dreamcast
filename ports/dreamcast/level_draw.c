@@ -431,6 +431,7 @@ int dc_level_draw_finish(void){
  CHECK(dc_level_model_metrics.bind_error_ppm<1000u,1,"level models bundle joints are the game's joints");
  CHECK(dc_level_model_metrics.jak_frames>0,1,"level models drew Jak from the game's joints");
  CHECK(dc_level_model_metrics.actor_frames>0,1,"level models drew actors from the game's joints");
+ CHECK(dc_level_model_metrics.daxter_frames>0,1,"level models drew Daxter on Jak's shoulder");
  CHECK(dc_level_model_metrics.invalid,0,"level models no invalid clip");
  /* Jak walks on Geyser Rock's original collision: the scripted stick takes him
   * from target-stance to target-walk (a go from a trans hook) along the hilltop,

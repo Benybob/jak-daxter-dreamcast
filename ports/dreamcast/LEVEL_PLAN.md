@@ -2150,3 +2150,34 @@ there was room and held regardless of what else needed it:
 Low water walking from each continue point toward the origin: Geyser Rock
 192,032; Spider Cave 204,248 at setup; Citadel 171,520; final boss 166,000;
 Sandover 98,816.
+
+### Daxter on Jak's shoulder: his art in VRAM beside Jak's (Flycast, 2752 of 2752, 2026-11-26)
+
+Daxter's art (`sidekick`, 661,456 bytes, mostly animation) had no room: the
+16 MB console's main RAM had no block that size once a level was in, so the
+`sidekick` process sat in `process-drawable-art-error`. It now goes to VRAM
+with Jak's, the way Jak's 1.3 MB went there on 2026-11-16:
+
+- `level_player.c` loads `/cd/JAKART.DGO` (both art groups, from
+  `stage_jak_art.py`) with `dc_goal_art_to_extension` set, and falls back to
+  `EICHAR.DGO` (Jak alone) on a disc without it. The level ELFs' VRAM loan
+  (`ART_VRAM_BYTES`, `arena_coexist.c`) grows from 1,344 to 1,936 KiB; the
+  pair is 1,979,744 bytes.
+- `stage_level.py` bundles `sidekick-lod0` (1,178 vertices, 1,296 triangles,
+  63,512 bytes) beside `eichar-lod0` in every level's `MODELS.DSK`. Every
+  staged level's bundle was rebuilt with it (each 63.5 KB larger).
+- `level_models.c` keeps Daxter's geometry block across level changes as it
+  keeps Jak's (`kept_slot`), so it is never refused by the models' heap floor
+  and never fragments the KOS heap at a load. Both always show: a load that
+  needs room for either evicts every model not drawn this frame.
+- `dc_level_model_metrics.daxter_frames` counts frames that drew him; the
+  level suite checks it (2752 checks, 2751 before).
+
+Observed (play ELF, 900 frames each): Geyser Rock, art linked 2 of 2 and
+relocated 2 of 2, 11,294 checks pass. Sandover (`village1-hut`), Jak drawn in
+894 frames and Daxter in 894, bind-pose error 0, KOS heap low water 98,296
+(98,816 before). Citadel (`citadel-start`), 11,316 checks pass, but after the
+level change neither Jak nor Daxter is drawn (156 frames each, all on Geyser
+Rock) and `green-sagecage-lod0` fails to load with 1.97 MB of VRAM free. A run
+without Daxter shows the same 156 frames and the same failure, so that
+predates this change; it is the next thing to look at in Citadel.

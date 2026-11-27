@@ -14,7 +14,7 @@ For level BEA (Sentinel Beach) this:
   4. builds its TIE instance package (tie_lods.py --textured --compact);
   5. stages its terrain sectors, cells and LEVEL.DRH over the area its tfrag
      covers (make_level_render_assets.py --large);
-  6. bundles its skinned models with Jak's and the common pickups
+  6. bundles its skinned models with Jak's, Daxter's and the common pickups
      (make_skin_models.py);
   7. copies the render data to build/level-disc/<FOLDER>;
   8. builds its seams (slice_level.py) with the neighbours already staged.
@@ -45,6 +45,7 @@ LEVELS = {
     'LAV': ('lavatube', 'lavatube', False), 'CIT': ('citadel', 'citadel', False),
     'FIN': ('finalboss', 'finalboss', False), 'TIT': ('title', 'title', False), 'INT': ('intro', 'intro', False),
 }
+PLAYER = ['eichar', 'sidekick']  # Jak and Daxter, in every level's bundle
 COMMON = ['crate-wood', 'crate-steel', 'crate-iron', 'money', 'fuel-cell', 'buzzer']
 # The game's seams, in level_logic.c's seams[] order: the seam of (a, b) is
 # <A><B>.DGO by their nicknames (slice_level.py A B).
@@ -161,7 +162,7 @@ def main():
                 raise
             cells = retry[reason][retry[reason].index(cells[0]) + 1:] if cells and cells[0] in retry[reason] else retry[reason]
             print(f'{reason}: {cells[0]} m sectors', flush=True)
-    models = [a.export / 'levels/common/eichar-lod0.glb', *sorted(levels.glob('*-lod0.glb')),
+    models = [*(a.export / 'levels/common' / f'{c}-lod0.glb' for c in PLAYER), *sorted(levels.glob('*-lod0.glb')),
               *sorted(levels.glob('*-geo.glb')), *(a.export / 'levels/common' / f'{c}-lod0.glb' for c in COMMON)]
     run(['make_skin_models.py', *models, '--out', work / 'MODELS.DSK'], python=a.models_python)
 

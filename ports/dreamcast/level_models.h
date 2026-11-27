@@ -30,6 +30,7 @@ typedef struct {
  uint32_t geometry_bytes,texture_bytes,load_failures,missing,joint_misses,culled,jak_frames,actor_frames;
  uint32_t bind_checked,bind_error_ppm,heap_free_before,heap_free_after,invalid,skin_us_max,last_kept,last_missing;
  char missing_name[32]; /* the first merc model a process showed that the bundle lacks */
+ uint32_t daxter_frames; /* frames that drew the sidekick (Daxter on Jak's shoulder) */
 } dc_level_model_metrics_t;
 extern volatile dc_level_model_metrics_t dc_level_model_metrics;
 
@@ -39,7 +40,7 @@ int dc_level_models_open(const char *path);
 int dc_level_models_frame(dc_goal_runtime *rt,const dc_instance_camera *cam);
 /* Draws their batches in list (the list is open). */
 int dc_level_models_draw(dc_goal_runtime *rt,const dc_instance_camera *cam,int list);
-/* After the scene: counts the frame toward jak_frames and actor_frames. */
+/* After the scene: counts the frame toward jak_frames, actor_frames and daxter_frames. */
 void dc_level_models_end_frame(void);
 /* A 32-byte aligned block of the KOS heap (not the slab), never freed. */
 void dc_level_models_close(void);
