@@ -57,6 +57,7 @@ local GOAL,GOTOF,STOPF,STALL=GOAL_NAME,GOTO_FRAME,STOP_FRAME,STALL_VBLANKS
 local DUMPS=DUMP_LIST
 local TIMEFROM,TIMEADDR=TIME_FROM,TIME_ADDR
 local FOCUS,FOCUSADDR=FOCUS_NAME,FOCUS_ADDR
+local CALLERS,CALLERSADDR=CALLER_RANGES,CALLERS_ADDR
 local timeset=false
 local TRACES=TRACE_LIST
 local traced=-1
@@ -77,7 +78,8 @@ local function vblank()
   if s==2 or s==3 then after=after+1; if after==4 then save('done') end; return end
   if f==lastf then still=still+1 else lastf=f; still=0 end
   if TIMEFROM>0 and f>0 and not timeset then timeset=true; flycast.memory.write32(TIMEADDR,TIMEFROM)
-    for i=1,#FOCUS do flycast.memory.write8(FOCUSADDR+i-1,FOCUS:byte(i)) end end
+    for i=1,#FOCUS do flycast.memory.write8(FOCUSADDR+i-1,FOCUS:byte(i)) end
+    for i,r in ipairs(CALLERS) do flycast.memory.write32(CALLERSADDR+8*(i-1),r[1]); flycast.memory.write32(CALLERSADDR+8*(i-1)+4,r[2]) end end
   if #TRACES>0 and f~=traced then traced=f
     local t=assert(io.open(OUT..'/trace.txt','a')); local line=tostring(f)
     for _,a in ipairs(TRACES) do line=line..' '..flycast.memory.read32(a) end
@@ -214,7 +216,7 @@ def profile_report(data, pcs, code):
         if key and count:
             name = function_at(code, (key << 5) & 0xffffffff).split('+')[0]
             if key >> 31:
-                name = 'mem* from ' + name
+                name = 'leaf from ' + name
             rows[name] = rows.get(name, 0) + count
     lines = [f'profile: {samples} samples, {lost} lost; GOAL code {100 * goal / samples:.1f}% '
              f'({functions} functions, {100 * unnamed / samples:.1f}% unnamed)']
@@ -250,6 +252,8 @@ def main():
     parser.add_argument('--dump', nargs=2, action='append', default=[], metavar=('SYMBOL', 'BYTES'))
     parser.add_argument('--time-from', type=int, default=0,
                         help='draw frame where dc_level_frame_timing starts; prints its report')
+    parser.add_argument('--caller-of', action='append', default=[], metavar='FUNCTION',
+                        help="with --time-from: charge this function's samples to its caller (up to 8)")
     parser.add_argument('--focus', default='', help="with --time-from: profile only this process's samples")
     parser.add_argument('--gdi', action='store_true', help='rebuild build/play-gdi first')
     parser.add_argument('--ip-template', type=Path, default=HERE.parents[2] / 'kos-source/utils/makeip/rsrc/templates/ip.tmpl')
@@ -297,6 +301,8 @@ def main():
            .replace('END_CHORD', str(END_CHORD))
            .replace('TIME_FROM', str(args.time_from))
            .replace('FOCUS_NAME', json.dumps(args.focus[:19]))
+           .replace('CALLER_RANGES', '{' + ','.join('{%d,%d}' % (table[f][0], table[f][0] + table[f][1]) for f in args.caller_of[:8]) + '}')
+           .replace('CALLERS_ADDR', str(table.get('dc_level_profile_callers', (0, 0))[0]))
            .replace('FOCUS_ADDR', str(table.get('dc_goal_profile_focus', (0, 0))[0]))
            .replace('TIME_ADDR', str(table.get('dc_level_time_from', (0, 0))[0]))
            .replace('TRACE_LIST', '{' + ','.join(str(table[t.split(':')[0]][0] + int(t.split(':')[1] if ':' in t else 0)) for t in args.trace) + '}')

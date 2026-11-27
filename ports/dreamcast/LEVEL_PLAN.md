@@ -2295,6 +2295,19 @@ all GOAL.
 Sandover now: **124.9 ms a frame (8.0 fps): 81.2 ms of logic and 44.4 ms of
 draw**, from 142.5 ms.
 
+- **The clipper's vertices by pointer** (`render_frustum.c`). Its 72-byte
+  binary64 vertices went by value through `distance`, `equal`, `append` and
+  `crossing`, each copy a library `memcpy`; they go by pointer now, with the
+  same arithmetic (the host cases: 12,620 of 12,620). Draw 44.4 to 42.7 ms.
+
+`level_trip.py --caller-of FUNCTION` (up to eight) charges a leaf function's
+samples to its caller, as `mem*` is. With `read32`, `type_fields` and the
+other checked accessors charged: `read32` is mostly `type_fields`, the type
+check each step of `dc_goal_is_subtype`'s parent walk makes.
+
+Sandover: **123.4 ms a frame (8.1 fps): 81.8 ms of logic and 42.7 ms of
+draw.**
+
 Next by size: the instance draw (10% of samples; Sandover's punch-through
 list visits about 30,000 instance triangles a frame to submit 4,900, with 273
 instances at LOD 0), the model draw (6.5%), the clipper's binary64 arithmetic

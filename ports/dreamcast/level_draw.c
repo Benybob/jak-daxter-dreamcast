@@ -116,10 +116,15 @@ volatile struct {
  uint32_t pad[2];
 } dc_level_profile;
 static uintptr_t profile_mem[2][2];  /* memcpy (with memset after it) and memmove: charged to the caller */
+/* More leaf functions charged to their caller, [start, end) each, written by
+ * level_trip.py --caller-of before the window starts. */
+volatile uint32_t dc_level_profile_callers[8][2];
 static void profile_tick(irq_t source,irq_context_t *context,void *data){
  uint32_t pc=context->pc,key,h;unsigned n;
  if((pc>=profile_mem[0][0]&&pc<profile_mem[0][1])||(pc>=profile_mem[1][0]&&pc<profile_mem[1][1]))
-  pc=context->pr|1u;  /* odd: "in mem* called from" */
+  pc=context->pr|1u;  /* odd: "in a leaf called from" */
+ else for(n=0;n<8u && dc_level_profile_callers[n][1];++n)
+  if(pc>=dc_level_profile_callers[n][0]&&pc<dc_level_profile_callers[n][1]){pc=context->pr|1u;break;}
  key=pc>>5|(pc&1u)<<31;h=(key*2654435761u)>>21;
  (void)source;(void)data;
  timer_clear(TMU1);
