@@ -20,7 +20,7 @@ void *sbrk(ptrdiff_t); /* hidden from unistd.h by -std=c99 */
 #include "render_frustum.h"
 #include "scene_projection.h"
 
-enum {MAX_MODELS=64,MAX_KEPT=32,MAX_JOINTS=255,MAX_BATCHES=64,MAX_TEXTURES=64,MAX_CSPACES=256,
+enum {MAX_MODELS=80,MAX_KEPT=32,MAX_JOINTS=255,MAX_BATCHES=64,MAX_TEXTURES=64,MAX_CSPACES=256,
       MAX_VERTICES=32768,MAX_TEXTURE_BYTES=1024*1024*2,WALK_NODES=1024,WALK_DEPTH=64};
 volatile dc_level_model_metrics_t dc_level_model_metrics;
 
@@ -37,6 +37,7 @@ typedef struct {
  int bind_checked;
  int bad_bind; /* its skeleton's bind pose is not the bundle's: never drawn */
  void *geometry;
+ int geo_vram; /* geometry is in VRAM (the KOS heap had no room): pvr_mem_free it */
  pvr_ptr_t *tex;uint32_t tex_count;  /* its VRAM textures (allocated when it loads), to give back (dc_level_models_close) */
  uint32_t last_used; /* the model pass frame it was last within the draw distance */
  uint32_t geometry_bytes;
@@ -156,6 +157,11 @@ static void *staging_take(uint32_t bytes,int *fixed){
  *fixed=0;return malloc(bytes);
 }
 static void staging_give(void *p,int fixed){if(!fixed)free(p);}
+/* A model's geometry block back to where it came from. */
+static void free_geometry(model *m){
+ if(m->geo_vram)pvr_mem_free(m->geometry);else free(m->geometry);
+ m->geometry=NULL;m->geo_vram=0;
+}
 static int pow2(uint32_t v){return v>=8u && v<=1024u && !(v&(v-1u));}
 /* Reads and validates one model; textures go to VRAM one at a time. */
 /* The line of the last model load that failed. */
@@ -174,7 +180,7 @@ volatile uint32_t dc_level_model_fail_heap;  /* KOS heap free (all runs) when it
 #define FAIL do{dc_level_model_fail_line=__LINE__;goto fail;}while(0)
 static int load(model *m){
  uint32_t head[12],crc=0,geometry,rest,i,texture_count,texture_bytes;
- unsigned char *g=NULL,*pixels=NULL;int pixels_slab=0,ks=-1;pvr_ptr_t slots[MAX_TEXTURES];uint32_t sizes[MAX_TEXTURES][3];
+ unsigned char *g=NULL,*pixels=NULL;int pixels_slab=0,ks=-1,vram=0;pvr_ptr_t slots[MAX_TEXTURES];uint32_t sizes[MAX_TEXTURES][3];
  if(fseek(bundle,(long)m->offset,SEEK_SET) || !read_exact(head,48,&crc) || memcmp(head,"DSK1",4) || head[1]!=1u)FAIL;
  m->joints=head[2];m->verts=head[3];m->indices=head[4];m->batch_count=head[5];texture_count=head[6];texture_bytes=head[7];
  memcpy(m->centre,&head[8],12);memcpy(&m->scale,&head[11],4);
@@ -187,12 +193,21 @@ static int load(model *m){
  /* Room for the rest of the system: models only load while the KOS heap keeps
   * MODEL_HEAP_FLOOR free (the disc, STR and sound threads allocate from it).
   * Loading every model Sandover shows emptied it and corrupted the run. */
+ /* When the heap has no room, or no block that size (Citadel's cutscene shows
+  * four sages of 90 to 112 KB beside Jak and Daxter), the geometry goes to
+  * VRAM: the CPU reads it uncached when skinning, slower but drawn. */
  ks=kept_slot(m->name);
- if(!(ks>=0 && kept_geometry[ks] && kept_bytes[ks]>=geometry) &&
-    heap_free()<geometry+MODEL_HEAP_FLOOR){dc_level_model_floor_refusals++;return 0;}  /* deferred, not failed: state stays 0 */
  if(ks>=0 && kept_geometry[ks] && kept_bytes[ks]>=geometry){g=kept_geometry[ks];kept_geometry[ks]=NULL;}
- else if(!(g=malloc(geometry)))FAIL;
- if(!read_exact(g,geometry,&crc))FAIL;
+ else if(heap_free()<geometry+MODEL_HEAP_FLOOR || !(g=malloc(geometry))){
+  if(!(g=pvr_mem_malloc(geometry))){dc_level_model_floor_refusals++;return 0;}  /* deferred, not failed: state stays 0 */
+  vram=1;++dc_level_model_metrics.vram_geometry;
+ }
+ if(!vram){if(!read_exact(g,geometry,&crc))FAIL;}
+ else{uint32_t at=0;  /* VRAM takes no byte stores: read through the staging buffer, store words */
+  while(at<geometry){uint32_t n=geometry-at<STAGING_BYTES?geometry-at:STAGING_BYTES,k;
+   if(!read_exact(staging,n,&crc))FAIL;
+   for(k=0;k<n;k+=4u){uint32_t w;memcpy(&w,staging+k,4);*(volatile uint32_t *)(void *)(g+at+k)=w;}
+   at+=n;}}
  m->geometry_bytes=geometry;
  m->ibm=(const float *)(void *)g;m->v=(const dsk_vertex *)(void *)(g+m->joints*48u);
  m->ix=(const uint16_t *)(void *)(g+m->joints*48u+m->verts*20u);
@@ -248,7 +263,7 @@ static int load(model *m){
   scratch_verts=m->verts;
  }
  m->radius=sqrtf(3.f)*32767.f*m->scale+sqrtf(m->centre[0]*m->centre[0]+m->centre[1]*m->centre[1]+m->centre[2]*m->centre[2]);
- m->geometry=g;m->state=1;
+ m->geometry=g;m->geo_vram=vram;m->state=1;
  ++dc_level_model_metrics.loaded;dc_level_model_metrics.geometry_bytes+=geometry;
  dc_level_model_metrics.heap_free_after=heap_free();
  return 1;
@@ -257,9 +272,10 @@ fail:
  dc_level_model_fail_vram=pvr_mem_available();
  dc_level_model_fail_heap=heap_free();
  /* Jak's or Daxter's block goes back to be kept, not to the heap */
- if(g && ks>=0 && !kept_geometry[ks]){kept_geometry[ks]=g;kept_bytes[ks]=geometry;g=NULL;}
+ if(g && !vram && ks>=0 && !kept_geometry[ks]){kept_geometry[ks]=g;kept_bytes[ks]=geometry;g=NULL;}
  if(pixels)staging_give(pixels,pixels_slab);
- free(g);m->geometry=NULL;m->state=-1;++dc_level_model_metrics.load_failures;
+ if(vram)pvr_mem_free(g);else free(g);
+ m->geometry=NULL;m->state=-1;++dc_level_model_metrics.load_failures;
  free(m->headers);free(m->batch_list);m->headers=NULL;m->batch_list=NULL;
  while(m->tex_count)pvr_mem_free(m->tex[--m->tex_count]);
  free(m->tex);m->tex=NULL;
@@ -267,10 +283,10 @@ fail:
 }
 /* A loaded model's KOS heap and VRAM given back; it loads again when shown. */
 static void unload_model(model *m){
- free(m->geometry);free(m->headers);free(m->batch_list);
+ free_geometry(m);free(m->headers);free(m->batch_list);
  while(m->tex_count)pvr_mem_free(m->tex[--m->tex_count]);
  free(m->tex);
- m->geometry=NULL;m->headers=NULL;m->batch_list=NULL;m->tex=NULL;m->state=0;m->lists=0;
+ m->headers=NULL;m->batch_list=NULL;m->tex=NULL;m->state=0;m->lists=0;
  m->bind_checked=0;memset(m->used,0,sizeof m->used);
 }
 /* Room for a model that did not fit: every other loaded model not within the
@@ -298,8 +314,8 @@ void dc_level_models_close(void){
  for(i=0;i<model_count;++i){
   model *m=&models[i];
   {int ks=kept_slot(m->name);
-   if(m->state==1 && ks>=0 && !kept_geometry[ks]){kept_geometry[ks]=m->geometry;kept_bytes[ks]=m->geometry_bytes;m->geometry=NULL;}}
-  free(m->geometry);free(m->headers);free(m->batch_list);
+   if(m->state==1 && !m->geo_vram && ks>=0 && !kept_geometry[ks]){kept_geometry[ks]=m->geometry;kept_bytes[ks]=m->geometry_bytes;m->geometry=NULL;}}
+  free_geometry(m);free(m->headers);free(m->batch_list);
   while(m->tex_count)pvr_mem_free(m->tex[--m->tex_count]);
   free(m->tex);
   memset(m,0,sizeof *m);

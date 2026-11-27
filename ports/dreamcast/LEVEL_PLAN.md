@@ -2180,4 +2180,29 @@ relocated 2 of 2, 11,294 checks pass. Sandover (`village1-hut`), Jak drawn in
 level change neither Jak nor Daxter is drawn (156 frames each, all on Geyser
 Rock) and `green-sagecage-lod0` fails to load with 1.97 MB of VRAM free. A run
 without Daxter shows the same 156 frames and the same failure, so that
-predates this change; it is the next thing to look at in Citadel.
+predates this change (next section).
+
+### Citadel's arrival cutscene plays; model geometry falls back to VRAM (Flycast, 2026-11-26)
+
+Two things kept Jak out of sight in Citadel:
+
+- **The cutscene's STRs were not on the disc.** Arriving at `citadel-start`
+  plays `assistant-lavatube-end-resolution` and `green-sagecage-introduction`,
+  spooled from `/cd/STR`. The test disc carried only the training and
+  fuel-cell STRs, so 128 of 130 chunk requests failed and Jak stayed in
+  `target-clone-anim` (hidden while a clone acts) for good. The play disc uses
+  the high-density area now, so all 197 retail STRs (107 MB) are staged in
+  `build/level-disc/STR`, copied from the extracted ISO. The cutscene streams
+  its 9 chunks and Jak walks off afterwards.
+- **The sage cage had no heap block.** The cutscene shows four sages of 90 to
+  112 KB of geometry each beside Jak and Daxter; `green-sagecage-lod0`
+  (112 KB) found 216 KB of KOS heap free but no block that size, and failed
+  at its `malloc`. A model whose geometry the heap cannot take (below the
+  floor, or no block) now puts it in VRAM (`pvr_mem_malloc`, written in words
+  through the staging buffer), counted in `dc_level_model_metrics.vram_geometry`;
+  the CPU reads it uncached when skinning. Jak's and Daxter's kept blocks stay
+  in the heap. `MAX_MODELS` goes from 64 to 80: Citadel's bundle has 64.
+
+Observed (play ELF, `citadel-start`, 900 frames): 9 STR chunks served, no
+model load failures, 2 models' geometry in VRAM, Jak and Daxter drawn in 864
+frames each, the worst skin 7.7 ms (as before), KOS heap low water 114,040.

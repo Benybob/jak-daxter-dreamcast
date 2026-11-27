@@ -31,6 +31,7 @@ typedef struct {
  uint32_t bind_checked,bind_error_ppm,heap_free_before,heap_free_after,invalid,skin_us_max,last_kept,last_missing;
  char missing_name[32]; /* the first merc model a process showed that the bundle lacks */
  uint32_t daxter_frames; /* frames that drew the sidekick (Daxter on Jak's shoulder) */
+ uint32_t vram_geometry; /* model loads whose geometry went to VRAM (no KOS heap room) */
 } dc_level_model_metrics_t;
 extern volatile dc_level_model_metrics_t dc_level_model_metrics;
 
