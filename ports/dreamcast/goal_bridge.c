@@ -1626,12 +1626,17 @@ static void rearm_main(dc_goal_runtime *rt,dc_goal_fiber *fiber,uint32_t trans);
  * timing window starts (level_trip.py --time-from).
  * --dump dc_goal_process_time 5132 */
 volatile dc_goal_process_time_t dc_goal_process_time;
-__attribute__((unused)) static void process_time(dc_goal_runtime *rt,uint32_t process,uint32_t us){
+/* A process name the sampling profiler keeps to (level_trip.py --focus), and
+ * whether that process is running now (level_draw.c's profile_tick). */
+volatile char dc_goal_profile_focus[20];
+volatile uint32_t dc_goal_profile_focus_now;
+/* The row of a process's name, added when new; DC_PROCESS_TIME_ROWS when full. */
+__attribute__((unused)) static uint32_t process_row(dc_goal_runtime *rt,uint32_t process){
   uint32_t name=0,length=0,n=dc_goal_process_time.count,i;const unsigned char *p=dc_goal_resolve(rt,process,4);
   if(p)memcpy(&name,p,4);
-  for(i=0;i<n;++i)if(dc_goal_process_time.row[i].name==name){dc_goal_process_time.row[i].us+=us;++dc_goal_process_time.row[i].calls;return;}
-  if(n>=DC_PROCESS_TIME_ROWS){dc_goal_process_time.other_us+=us;return;}
-  dc_goal_process_time.row[n].name=name;dc_goal_process_time.row[n].us=us;dc_goal_process_time.row[n].calls=1;
+  for(i=0;i<n;++i)if(dc_goal_process_time.row[i].name==name)return i;
+  if(n>=DC_PROCESS_TIME_ROWS)return n;
+  dc_goal_process_time.row[n].name=name;dc_goal_process_time.row[n].us=0;dc_goal_process_time.row[n].calls=0;
   for(i=0;i<sizeof dc_goal_process_time.row[n].text;++i)dc_goal_process_time.row[n].text[i]=0;
   if(name && (p=dc_goal_resolve(rt,name,4)))memcpy(&length,p,4);
   if(length && length<64 && (p=dc_goal_resolve(rt,name+4,length)))
@@ -1640,6 +1645,15 @@ __attribute__((unused)) static void process_time(dc_goal_runtime *rt,uint32_t pr
     rt->error=prior;
     for(i=0;t && t[i] && i<sizeof dc_goal_process_time.row[n].text-1;++i)dc_goal_process_time.row[n].text[i]=t[i];}
   dc_goal_process_time.count=n+1;
+  return n;
+}
+__attribute__((unused)) static int focused(uint32_t row){
+  unsigned i;
+  if(!dc_goal_profile_focus[0] || row>=DC_PROCESS_TIME_ROWS)return 0;
+  for(i=0;i<sizeof dc_goal_process_time.row[row].text;++i){
+    if(dc_goal_profile_focus[i]!=dc_goal_process_time.row[row].text[i])return 0;
+    if(!dc_goal_profile_focus[i])return 1;}
+  return 1;
 }
 #endif
 static uint64_t thread_resume(uint64_t thread) {
@@ -1703,9 +1717,14 @@ static uint64_t thread_resume(uint64_t thread) {
    if(event==DC_FIBER_YIELDED && rt->error==DC_GOAL_OK && fiber->phase==DC_FIBER_SUSPENDED)
      dc_arena_camera_resume(rt,fiber->process,1);}
 #elif defined(DC_ARENA_COEXIST)
-  if(dc_goal_process_time.on){uint64_t start=timer_us_gettime64();
+  if(dc_goal_process_time.on){uint32_t row=process_row(rt,fiber->process),us;uint64_t start;
+   dc_goal_profile_focus_now=focused(row);
+   start=timer_us_gettime64();
    dc_goal_fiber_step(fiber,0,&out);
-   process_time(rt,fiber->process,(uint32_t)(timer_us_gettime64()-start));}
+   us=(uint32_t)(timer_us_gettime64()-start);
+   dc_goal_profile_focus_now=0;
+   if(row<DC_PROCESS_TIME_ROWS){dc_goal_process_time.row[row].us+=us;++dc_goal_process_time.row[row].calls;}
+   else dc_goal_process_time.other_us+=us;}
   else dc_goal_fiber_step(fiber,0,&out);
 #else
   dc_goal_fiber_step(fiber,0,&out);
@@ -2388,12 +2407,56 @@ static uint64_t link_resume_native(void) {
  * Both guest ranges must resolve; a refused range faults and copies nothing. */
 /* --dump dc_goal_mem_move_probe 24: calls, refused, last dst, src, size, error. */
 volatile uint32_t dc_goal_mem_move_probe[6];
+/* Fast copies; the first 256 compared afterwards; of those, how many differed. */
+volatile uint32_t dc_goal_mem_move_fast[3];
+#ifdef __sh__
+/* A copy of whole 32-byte runs between 8-byte aligned buffers that do not
+ * overlap, 8 bytes a load and a store (FPSCR.SZ set for the loop: fmov moves
+ * register pairs). The particle system copies each block to the fake
+ * scratchpad and back through __mem-move, about 670 KB a Sandover frame;
+ * newlib's memmove moves 4 bytes an instruction pair. Interrupts save and
+ * reset FPSCR (KOS), so the mode does not leak into a handler. */
+static void move_pairs(void *to,const void *from,uint32_t runs){
+  __asm__ volatile(
+    "fschg\n\t"
+    "1:\n\t"
+    "fmov @%1+,dr0\n\t"
+    "fmov @%1+,dr2\n\t"
+    "fmov @%1+,dr4\n\t"
+    "fmov @%1+,dr6\n\t"
+    "fmov dr0,@%0\n\t"
+    "add #8,%0\n\t"
+    "fmov dr2,@%0\n\t"
+    "add #8,%0\n\t"
+    "fmov dr4,@%0\n\t"
+    "add #8,%0\n\t"
+    "fmov dr6,@%0\n\t"
+    "dt %2\n\t"
+    "bf.s 1b\n\t"
+    "add #8,%0\n\t"
+    "fschg"
+    :"+r"(to),"+r"(from),"+r"(runs)
+    :
+    :"fr0","fr1","fr2","fr3","fr4","fr5","fr6","fr7","memory","t");
+}
+#endif
 static uint64_t pc_mem_move_native(uint64_t dst,uint64_t src,uint64_t size) {
   dc_goal_runtime *rt=active_runtime;unsigned char *to,*from;
   dc_goal_mem_move_probe[0]++;dc_goal_mem_move_probe[2]=(uint32_t)dst;dc_goal_mem_move_probe[3]=(uint32_t)src;dc_goal_mem_move_probe[4]=(uint32_t)size;
   if(!rt || !size)return 0;
   if(dst>UINT32_MAX || src>UINT32_MAX || size>UINT32_MAX){(DC_GOAL_NOTE_SITE(1),rt->error=DC_GOAL_BAD_ARGUMENT);return 0;}
   to=dc_goal_resolve(rt,(uint32_t)dst,(uint32_t)size);from=to?dc_goal_resolve(rt,(uint32_t)src,(uint32_t)size):NULL;
+#ifdef __sh__
+  if(to && from && size>=32 && !(((uintptr_t)to|(uintptr_t)from)&7u) &&
+     (to+size<=from || from+size<=to)){
+    uint32_t runs=(uint32_t)(size/32u),rest=(uint32_t)(size%32u);
+    move_pairs(to,from,runs);
+    if(rest)memcpy(to+32u*runs,from+32u*runs,rest);
+    ++dc_goal_mem_move_fast[0];
+    if(dc_goal_mem_move_fast[1]<256u){++dc_goal_mem_move_fast[1];if(memcmp(to,from,(size_t)size))++dc_goal_mem_move_fast[2];}
+  }
+  else
+#endif
   if(to && from)memmove(to,from,(size_t)size);
   else {dc_goal_mem_move_probe[1]++;dc_goal_mem_move_probe[5]=(uint32_t)rt->error;}
   return 0;

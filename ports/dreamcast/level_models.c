@@ -75,7 +75,6 @@ static const kept *skinned;
 static uint32_t frame_triangles;
 static int frame_jak,frame_actor,frame_daxter;
 static pvr_poly_hdr_t colour[3] __attribute__((aligned(32)));
-static pvr_dr_state_t dr;  /* direct rendering: vertices written at their store-queue address (instance_pass.c) */
 static float V[MAX_JOINTS+1][12];
 static uint32_t have[8];
 
@@ -496,14 +495,15 @@ static uint32_t tint(uint32_t argb,const uint16_t m[4]){
  uint32_t a=((argb>>24)*m[3])>>8,r=(((argb>>16)&255u)*m[0])>>8,g=(((argb>>8)&255u)*m[1])>>8,b=((argb&255u)*m[2])>>8;
  return (a>255u?255u:a)<<24|(r>255u?255u:r)<<16|(g>255u?255u:g)<<8|(b>255u?255u:b);
 }
-static void header_out(const void *header){
- uint32_t *out=(uint32_t *)(void *)pvr_dr_target(dr);const uint32_t *in=header;unsigned i;
+static inline void header_out(pvr_dr_state_t *state,const void *header){
+ uint32_t *out=(uint32_t *)(void *)pvr_dr_target(*state);const uint32_t *in=header;unsigned i;
  for(i=0;i<8;++i)out[i]=in[i];
  pvr_dr_commit(out);
 }
 
 int dc_level_models_draw(dc_goal_runtime *rt,const dc_instance_camera *cam,int list){
- enum dc_goal_error prior=rt->error;int li=list_index(list);float b[10];unsigned e;
+ enum dc_goal_error prior=rt->error;int li=list_index(list);float b[10];unsigned e;uint32_t tris=0;
+ pvr_dr_state_t dr;  /* a local: the store-queue toggle stays in a register */
  if(li<0)return 0;
  dc_instance_view(cam,b);
  pvr_dr_init(&dr);
@@ -521,22 +521,29 @@ int dc_level_models_draw(dc_goal_runtime *rt,const dc_instance_camera *cam,int l
    if(!strcmp(m->name,SIDEKICK_MODEL))frame_daxter=1;}
   for(i=0;i<m->batch_count;++i){
    const dsk_batch *bt=&m->batches[i];uint32_t k;int textured=bt->texture!=0xffffu;const void *header;
+   /* the model's arrays in locals: the vertex stores cannot alias them */
+   const dsk_vertex *const verts=m->v;const float (*const screen)[3]=scratch;uint8_t *const flags=vertex_flags;
+   const uint16_t *const first=m->ix+bt->first;const float uv=textured?1.f/1024.f:0.f;const int tinted=kp->tinted;
    if(m->batch_list[i]!=list)continue;
    header=textured?(const void *)&m->headers[i]:(const void *)&colour[li];
-   if(header!=current){header_out(header);current=header;}
+   if(header!=current){header_out(&dr,header);current=header;}
    for(k=0;k<bt->count;k+=3){
-    const uint16_t *ix=&m->ix[bt->first+k];dc_clip_vertex input[3],poly[DC_RENDER_CLIP_CAP];
+    const uint16_t *ix=first+k;dc_clip_vertex input[3],poly[DC_RENDER_CLIP_CAP];
     float px[DC_RENDER_CLIP_CAP],py[DC_RENDER_CLIP_CAP],pz[DC_RENDER_CLIP_CAP];unsigned j;int n,fan;
-    for(j=0;j<3;++j)if(!(vertex_flags[ix[j]]&VERTEX_DONE))project(m,ix[j]);
-    const unsigned f0=vertex_flags[ix[0]],f1=vertex_flags[ix[1]],f2=vertex_flags[ix[2]];
-    if(f0&f1&f2&VERTEX_GUARD){  /* the PVR clips it to the screen */
-     for(j=0;j<3;++j){const float *s=scratch[ix[j]];const dsk_vertex *v=&m->v[ix[j]];pvr_vertex_t *pv=pvr_dr_target(dr);
+    const unsigned i0=ix[0],i1=ix[1],i2=ix[2];
+    if(!(flags[i0]&VERTEX_DONE))project(m,i0);
+    if(!(flags[i1]&VERTEX_DONE))project(m,i1);
+    if(!(flags[i2]&VERTEX_DONE))project(m,i2);
+    if(flags[i0]&flags[i1]&flags[i2]&VERTEX_GUARD){  /* the PVR clips it to the screen */
+     const unsigned id[3]={i0,i1,i2};
+     for(j=0;j<3;++j){const float *s=screen[id[j]];const dsk_vertex *v=&verts[id[j]];pvr_vertex_t *pv=pvr_dr_target(dr);
       pv->flags=j==2?PVR_CMD_VERTEX_EOL:PVR_CMD_VERTEX;pv->x=s[0];pv->y=s[1];pv->z=s[2];
-      pv->u=textured?v->u*(1.f/1024.f):0.f;pv->v=textured?v->v*(1.f/1024.f):0.f;pv->argb=kp->tinted?tint(v->argb,kp->mult):v->argb;pv->oargb=0;pvr_dr_commit(pv);}
-     ++frame_triangles;++dc_level_model_metrics.triangles;
+      pv->u=v->u*uv;pv->v=v->v*uv;pv->argb=tinted?tint(v->argb,kp->mult):v->argb;pv->oargb=0;pvr_dr_commit(pv);}
+     ++tris;
      continue;
     }
-    if(f0&f1&f2&31u)continue;  /* wholly outside one plane: the clipper returns it empty */
+    {const unsigned f0=flags[i0],f1=flags[i1],f2=flags[i2];
+    if(f0&f1&f2&31u)continue;}  /* wholly outside one plane: the clipper returns it empty */
     /* crosses the near plane or leaves the guard band: the clipper, from view positions */
     for(j=0;j<3;++j){float s[3];const dsk_vertex *v=&m->v[ix[j]];
      skin(m,ix[j],s);
@@ -553,13 +560,14 @@ int dc_level_models_draw(dc_goal_runtime *rt,const dc_instance_camera *cam,int l
      for(j=0;j<3;++j){unsigned q=ids[j];pvr_vertex_t *pv=pvr_dr_target(dr);
       pv->flags=j==2?PVR_CMD_VERTEX_EOL:PVR_CMD_VERTEX;pv->x=px[q];pv->y=py[q];pv->z=pz[q];
       pv->u=poly[q].u;pv->v=poly[q].v;pv->argb=poly[q].argb;pv->oargb=0;pvr_dr_commit(pv);}
-     ++frame_triangles;++dc_level_model_metrics.triangles;
+     ++tris;
     }
    }
   }
   {uint32_t us=(uint32_t)timer_us_gettime64()-start;if(us>dc_level_model_metrics.skin_us_max)dc_level_model_metrics.skin_us_max=us;
    ++dc_level_model_metrics.skins;dc_level_model_metrics.skin_us+=us;}
  }
+ frame_triangles+=tris;dc_level_model_metrics.triangles+=tris;
  if(frame_triangles>dc_level_model_metrics.max_triangles)dc_level_model_metrics.max_triangles=frame_triangles;
  rt->error=prior;return 1;
 }

@@ -192,9 +192,8 @@ void dc_instance_to_view(const float b[10],const dc_instance_camera *c,const flo
  * A buffer of 96 vertices handed to pvr_prim wrote every vertex twice; the
  * copy and pvr_prim's locking were a tenth of the level's draw. The caller
  * has a list open (pvr_list_begin), which holds the queues. */
-static pvr_dr_state_t dr;
-static void header_out(const void *header) {
- uint32_t *out=(uint32_t *)(void *)pvr_dr_target(dr);const uint32_t *in=header;unsigned i;
+static inline void header_out(pvr_dr_state_t *state,const void *header) {
+ uint32_t *out=(uint32_t *)(void *)pvr_dr_target(*state);const uint32_t *in=header;unsigned i;
  for(i=0;i<8;++i)out[i]=in[i];
  pvr_dr_commit(out);
 }
@@ -242,6 +241,7 @@ static uint32_t clearly_outside(float x,float y,float z) {
 static int draw(const dc_instance_package *pkg,const dc_instance_camera *cam,float (*view)[3],dc_instance_stats *st,
                 int list,const dc_instance_material *materials,uint32_t material_count) {
  float b[10];uint32_t i;const void *current=NULL;pvr_poly_cxt_t cxt;int counting=list==PVR_LIST_OP_POLY;
+ pvr_dr_state_t dr;  /* a local: the store-queue toggle stays in a register */
  if(!pkg||!cam||!view||!st||!(cam->distance>=0)||!(cam->draw_distance>0))return 0;
  dc_instance_view(cam,b);
  pvr_dr_init(&dr);
@@ -274,7 +274,7 @@ static int draw(const dc_instance_package *pkg,const dc_instance_camera *cam,flo
     if(r1>r0){r0=r1;}
     if(r2>r0){r0=r2;}
     if(dc_instance_sphere_outside(c,s[3]*__builtin_sqrtf(r0)*0.25f/* DC_RENDER_WORLD_SCALE */)){st->triangles+=p->indices/3u;++st->sphere_culled;continue;}}
-   if(header!=current){header_out(header);current=header;}
+   if(header!=current){header_out(&dr,header);current=header;}
    /* the instance's matrix only once a geometry of it is drawn in this list */
    if(!composed){compose(b,cam,m,mv);if(!pkg->quant)mat_load(&mv);composed=1;}
    /* every vertex through XMTRX: one ftrv each. DCI3 folds the geometry's

@@ -2266,8 +2266,38 @@ samples, `memcpy` called from C paths that copy aligned GOAL data
 Sandover after these: **131.7 ms a frame (7.6 fps): 86.6 ms of logic and
 45.5 ms of draw.**
 
-Left, by size: the `display` process's passes; the camera's collision probes;
-the particle launchers' spawning; the model draw (about 50 instructions per
-submitted vertex: the texture coordinates and tint are recomputed for each
-triangle that shares the vertex); the punch-through instances (10.7 ms); and
-the fake-scratchpad copies of each particle block (`__mem-move`, 3.3%).
+`level_trip.py --focus NAME` keeps the profiler to one process's samples
+(`dc_goal_profile_focus`). The `display` process was then about a third
+particles (the scratchpad copies alone 12.9%) and a quarter joint animation:
+`quaternion->matrix` 9.6%, `quaternion*!` 7.9%, `quaternion-normalize!` 3.3%,
+all GOAL.
+
+- **The quaternion functions in C** (`res_native.c`). Each is VU0 code that
+  the SH-4 backend lowers lane by lane as the desktop's x86 macros (goalc
+  Asm.cpp): one binary32 operation per multiply, add, subtract, square root
+  and divide, never fused, and the outer product's w lane is a.x*b.x. The C
+  versions are the same operations in the same order, bound over the GOAL
+  symbols by the trampoline the bones replacement uses. The first 256 calls
+  of each also run the GOAL function and compare the bytes it stores: 768 of
+  768 match. The level suite checks the install, that each was compared at
+  least 64 times and that none differed (2754 to 2757 checks). Logic 86.7 to
+  83.1 ms.
+- **`__mem-move` in register pairs.** A copy between 8-byte aligned buffers
+  that do not overlap moves whole 32-byte runs with `fmov` of register pairs
+  (FPSCR.SZ set for the loop) and the rest with memcpy; the first 256 such
+  copies are compared afterwards (`dc_goal_mem_move_fast`): 256 of 256 match.
+  Logic 83.1 to 81.2 ms.
+- **The draw loops' store-queue state in a register.** `level_models.c` and
+  `instance_pass.c` kept the direct-rendering state in a static, so every
+  vertex reloaded and stored it; it is a local now, and the model loop keeps
+  its arrays and triangle count in locals. Draw 45.5 to 44.4 ms.
+
+Sandover now: **124.9 ms a frame (8.0 fps): 81.2 ms of logic and 44.4 ms of
+draw**, from 142.5 ms.
+
+Next by size: the instance draw (10% of samples; Sandover's punch-through
+list visits about 30,000 instance triangles a frame to submit 4,900, with 273
+instances at LOD 0), the model draw (6.5%), the clipper's binary64 arithmetic
+(4.9%), the camera's collision probes (about 7% together) and the particle
+loop's calls.
+

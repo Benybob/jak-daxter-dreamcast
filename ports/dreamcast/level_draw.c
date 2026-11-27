@@ -123,6 +123,7 @@ static void profile_tick(irq_t source,irq_context_t *context,void *data){
  key=pc>>5|(pc&1u)<<31;h=(key*2654435761u)>>21;
  (void)source;(void)data;
  timer_clear(TMU1);
+ if(dc_goal_profile_focus[0] && !dc_goal_profile_focus_now)return;  /* --focus: one process's samples */
  ++dc_level_profile.samples;
  for(n=0;n<32u;++n){uint32_t i=(h+n)&(PROFILE_SLOTS-1u);
   if(dc_level_profile_pcs.key[i]==key){++dc_level_profile_pcs.count[i];return;}

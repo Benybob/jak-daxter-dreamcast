@@ -24,4 +24,10 @@ int dc_res_native_install_bones(dc_goal_runtime *rt,dc_goal_cache_sync sync);
  * for their collision only (build_logic_bsp.py). Counts calls. */
 extern volatile uint32_t dc_res_native_tie_draws;
 int dc_res_native_install_tie_draw(dc_goal_runtime *rt,dc_goal_cache_sync sync);
+/* quaternion->matrix, quaternion*! and quaternion-normalize! in C: per
+ * function (in that order) calls, calls also run in GOAL and compared, and
+ * of those the ones whose bytes differed. --dump dc_quat_native 36 */
+typedef struct {uint32_t calls[3],checked[3],mismatches[3];} dc_quat_native_counts;
+extern volatile dc_quat_native_counts dc_quat_native;
+int dc_res_native_install_quaternion(dc_goal_runtime *rt,dc_goal_cache_sync sync);
 #endif

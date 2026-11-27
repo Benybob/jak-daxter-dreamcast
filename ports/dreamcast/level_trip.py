@@ -56,6 +56,7 @@ local function rf(a) return string.unpack('<f',string.pack('<I4',flycast.memory.
 local GOAL,GOTOF,STOPF,STALL=GOAL_NAME,GOTO_FRAME,STOP_FRAME,STALL_VBLANKS
 local DUMPS=DUMP_LIST
 local TIMEFROM,TIMEADDR=TIME_FROM,TIME_ADDR
+local FOCUS,FOCUSADDR=FOCUS_NAME,FOCUS_ADDR
 local timeset=false
 local TRACES=TRACE_LIST
 local traced=-1
@@ -75,7 +76,8 @@ local function vblank()
   local s=flycast.memory.read32(BACKEND+8)
   if s==2 or s==3 then after=after+1; if after==4 then save('done') end; return end
   if f==lastf then still=still+1 else lastf=f; still=0 end
-  if TIMEFROM>0 and f>0 and not timeset then timeset=true; flycast.memory.write32(TIMEADDR,TIMEFROM) end
+  if TIMEFROM>0 and f>0 and not timeset then timeset=true; flycast.memory.write32(TIMEADDR,TIMEFROM)
+    for i=1,#FOCUS do flycast.memory.write8(FOCUSADDR+i-1,FOCUS:byte(i)) end end
   if #TRACES>0 and f~=traced then traced=f
     local t=assert(io.open(OUT..'/trace.txt','a')); local line=tostring(f)
     for _,a in ipairs(TRACES) do line=line..' '..flycast.memory.read32(a) end
@@ -248,6 +250,7 @@ def main():
     parser.add_argument('--dump', nargs=2, action='append', default=[], metavar=('SYMBOL', 'BYTES'))
     parser.add_argument('--time-from', type=int, default=0,
                         help='draw frame where dc_level_frame_timing starts; prints its report')
+    parser.add_argument('--focus', default='', help="with --time-from: profile only this process's samples")
     parser.add_argument('--gdi', action='store_true', help='rebuild build/play-gdi first')
     parser.add_argument('--ip-template', type=Path, default=HERE.parents[2] / 'kos-source/utils/makeip/rsrc/templates/ip.tmpl')
     parser.add_argument('--output', type=Path, default=HERE / 'build/trip')
@@ -293,6 +296,8 @@ def main():
            .replace('STOP_FRAME', str(args.stop_frame)).replace('STALL_VBLANKS', str(args.stall))
            .replace('END_CHORD', str(END_CHORD))
            .replace('TIME_FROM', str(args.time_from))
+           .replace('FOCUS_NAME', json.dumps(args.focus[:19]))
+           .replace('FOCUS_ADDR', str(table.get('dc_goal_profile_focus', (0, 0))[0]))
            .replace('TIME_ADDR', str(table.get('dc_level_time_from', (0, 0))[0]))
            .replace('TRACE_LIST', '{' + ','.join(str(table[t.split(':')[0]][0] + int(t.split(':')[1] if ':' in t else 0)) for t in args.trace) + '}')
            .replace('DUMP_LIST', '{' + ','.join('{%s,%d,%d}' % (json.dumps(n), table[n][0], b) for n, b in dumps) + '}'))

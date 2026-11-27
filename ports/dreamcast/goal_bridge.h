@@ -155,4 +155,6 @@ extern dc_goal_link_hook dc_goal_link_handler;
 enum {DC_PROCESS_TIME_ROWS=160};
 typedef struct {uint32_t count,other_us;struct {uint32_t name,us,calls;char text[20];} row[DC_PROCESS_TIME_ROWS];uint32_t on;} dc_goal_process_time_t;
 extern volatile dc_goal_process_time_t dc_goal_process_time;
+extern volatile char dc_goal_profile_focus[20];
+extern volatile uint32_t dc_goal_profile_focus_now;
 #endif

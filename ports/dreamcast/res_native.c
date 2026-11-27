@@ -220,3 +220,127 @@ int dc_res_native_install_bones(dc_goal_runtime *rt,dc_goal_cache_sync sync){
  native=dc_goal_symbol_value(rt,dc_goal_find(rt,"dc-native-bones-mtx-calc-execute"));
  return native && dc_goal_set_symbol(rt,symbol,native);
 }
+
+/* Quaternion math in C (AI-assisted). The joint animation of every actor runs
+ * quaternion->matrix, quaternion*! and quaternion-normalize! (math/quaternion.gc)
+ * many times a frame: about a fifth of the display process in Sandover. Each
+ * is VU0 code that the SH-4 backend lowers lane by lane as the desktop's x86
+ * macros (goalc Asm.cpp): every multiply, add, subtract, square root and
+ * divide is one binary32 operation, never fused (this file is C99, so GCC
+ * does not contract them), and the outer product's w lane is a.x*b.x. These
+ * are the same operations in the same order. GOAL addresses are C addresses;
+ * quaternions and matrices are 16-byte aligned. The first QUAT_CHECKED calls
+ * of each also run the GOAL function and compare the bytes it stores. */
+enum {QUAT_CHECKED=256};
+volatile dc_quat_native_counts dc_quat_native;
+typedef uint64_t (*goal_fn1)(uint64_t);
+typedef uint64_t (*goal_fn2)(uint64_t,uint64_t);
+typedef uint64_t (*goal_fn3)(uint64_t,uint64_t,uint64_t);
+static goal_fn2 q2m_goal;
+static goal_fn3 qmul_goal;
+static goal_fn1 qnorm_goal;
+#define QUAT_AT(a) ((float *)__builtin_assume_aligned((void *)(uintptr_t)(uint32_t)(a),16))
+
+static void q2m(float m[16],const float q[4]){
+ const float x=q[0],y=q[1],z=q[2],w=q[3];
+ const float v5[4]={x+x,y+y,z+z,w+w};
+ /* vf2, vf3, vf4 before the outer products (vf0 is <0, 0, 0, 1>) */
+ const float r[3][4]={{0.f+w,0.f+z,0.f-y,1.f-1.f},{0.f-z,0.f+w,0.f+x,1.f-1.f},{0.f+y,0.f-x,0.f+w,1.f-1.f}};
+ unsigned k,i;
+ for(k=0;k<3;++k){
+  const float *v=r[k];
+  const float acc[4]={v5[1]*v[2],v5[2]*v[0],v5[0]*v[1],v5[0]*v[0]};
+  const float t[4]={v[1]*v5[2],v[2]*v5[0],v[0]*v5[1],v[0]*v5[0]};
+  for(i=0;i<4;++i)m[4*k+i]=acc[i]-t[i];
+ }
+ m[0]=m[0]+1.f;m[5]=m[5]+1.f;m[10]=m[10]+1.f;
+ m[12]=0.f;m[13]=0.f;m[14]=0.f;m[15]=1.f;
+}
+static void qmul(float o[4],const float a[4],const float b[4]){
+ float v3[4],v4[4],acc[4];unsigned i;
+ for(i=0;i<4;++i)v3[i]=a[i]*b[i];
+ {const float pa[4]={a[1]*b[2],a[2]*b[0],a[0]*b[1],a[0]*b[0]};
+  const float pb[4]={b[1]*a[2],b[2]*a[0],b[0]*a[1],b[0]*a[0]};
+  for(i=0;i<4;++i)v4[i]=pa[i]-pb[i];}
+ for(i=0;i<4;++i)acc[i]=a[i]*b[3];
+ for(i=0;i<4;++i){float t=b[i]*a[3];acc[i]=acc[i]+t;}
+ acc[3]=acc[3]-v3[3];acc[3]=acc[3]-v3[2];acc[3]=acc[3]-v3[1];acc[3]=acc[3]-v3[0];
+ for(i=0;i<4;++i)o[i]=acc[i]+v4[i];
+}
+static void qnorm(float o[4],const float q[4]){
+ float v2[4],s,r;unsigned i;
+ for(i=0;i<4;++i)v2[i]=q[i]*q[i];
+ s=v2[3]+v2[2];s=s+v2[1];s=s+v2[0];
+ r=1.f/__builtin_sqrtf(s);
+ for(i=0;i<4;++i)o[i]=q[i]*r;
+}
+static int same(const float *a,const float *b,unsigned n){return !__builtin_memcmp(a,b,4u*n);}
+
+static uint64_t q2m_native(uint64_t dst,uint64_t quat){
+ float *m=QUAT_AT(dst);const float *q=QUAT_AT(quat);
+ ++dc_quat_native.calls[0];
+ if(dc_quat_native.checked[0]<QUAT_CHECKED){
+  float in[4],mine[16];unsigned i;
+  for(i=0;i<4;++i)in[i]=q[i];
+  q2m(mine,in);q2m_goal(dst,quat);
+  ++dc_quat_native.checked[0];if(!same(mine,m,16))++dc_quat_native.mismatches[0];
+  return dst;
+ }
+ {float out[16];unsigned i;q2m(out,q);for(i=0;i<16;++i)m[i]=out[i];}
+ return dst;
+}
+static uint64_t qmul_native(uint64_t dst,uint64_t qa,uint64_t qb){
+ float *o=QUAT_AT(dst);const float *a=QUAT_AT(qa),*b=QUAT_AT(qb);float in_a[4],in_b[4],out[4];unsigned i;
+ ++dc_quat_native.calls[1];
+ for(i=0;i<4;++i){in_a[i]=a[i];in_b[i]=b[i];}  /* dst may be either input */
+ qmul(out,in_a,in_b);
+ if(dc_quat_native.checked[1]<QUAT_CHECKED){
+  qmul_goal(dst,qa,qb);
+  ++dc_quat_native.checked[1];if(!same(out,o,4))++dc_quat_native.mismatches[1];
+  return dst;
+ }
+ for(i=0;i<4;++i)o[i]=out[i];
+ return dst;
+}
+static uint64_t qnorm_native(uint64_t quat){
+ float *q=QUAT_AT(quat),in[4],out[4];unsigned i;
+ ++dc_quat_native.calls[2];
+ for(i=0;i<4;++i)in[i]=q[i];
+ qnorm(out,in);
+ if(dc_quat_native.checked[2]<QUAT_CHECKED){
+  qnorm_goal(quat);
+  ++dc_quat_native.checked[2];if(!same(out,q,4))++dc_quat_native.mismatches[2];
+  return quat;
+ }
+ for(i=0;i<4;++i)q[i]=out[i];
+ return quat;
+}
+/* Binds the GOAL symbol `name` to a trampoline into target (as the bones
+ * replacement above); the function it held is returned in *original. */
+static int rebind(dc_goal_runtime *rt,dc_goal_cache_sync sync,const char *name,const char *native_name,
+                  uint32_t target,uint32_t *original){
+ static unsigned char code[3][12];static unsigned used;
+ static const unsigned char stub[12]={1,0xd0,0x2b,0x40,9,0,9,0,0,0,0,0};
+ dc_goal_code_export function;dc_goal_module_result result;dc_goal_code_entry_info info;
+ uint32_t symbol,old,native;enum dc_goal_error prior=rt->error;
+ if(used>=3)return 0;
+ symbol=dc_goal_find(rt,name);old=symbol?dc_goal_symbol_value(rt,symbol):0;
+ if(rt->error!=DC_GOAL_OK || !old || !dc_goal_code_entry(rt,old,&info) || info.symbol!=symbol){rt->error=prior;return 0;}
+ memcpy(code[used],stub,12);memcpy(code[used]+8,&target,4);
+ function=(dc_goal_code_export){native_name,code[used],12,NULL,0};++used;
+ if(!dc_goal_load_module(rt,&function,1,sync,NULL,&result))return 0;
+ native=dc_goal_symbol_value(rt,dc_goal_find(rt,native_name));
+ if(!native || !dc_goal_set_symbol(rt,symbol,native))return 0;
+ *original=old;
+ return 1;
+}
+int dc_res_native_install_quaternion(dc_goal_runtime *rt,dc_goal_cache_sync sync){
+ uint32_t a=0,b=0,c=0;
+ if(!rebind(rt,sync,"quaternion->matrix","dc-native-quaternion->matrix",(uint32_t)(uintptr_t)q2m_native,&a))return 0;
+ q2m_goal=(goal_fn2)(uintptr_t)a;
+ if(!rebind(rt,sync,"quaternion*!","dc-native-quaternion*!",(uint32_t)(uintptr_t)qmul_native,&b))return 0;
+ qmul_goal=(goal_fn3)(uintptr_t)b;
+ if(!rebind(rt,sync,"quaternion-normalize!","dc-native-quaternion-normalize!",(uint32_t)(uintptr_t)qnorm_native,&c))return 0;
+ qnorm_goal=(goal_fn1)(uintptr_t)c;
+ return 1;
+}
