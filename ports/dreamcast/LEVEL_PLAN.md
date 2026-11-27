@@ -2328,9 +2328,53 @@ draw.**
 Sandover: **120.4 ms a frame (8.3 fps): 80.9 ms of logic and 40.5 ms of
 draw.**
 
-Next by size: the instance draw (10% of samples; Sandover's punch-through
-list visits about 30,000 instance triangles a frame to submit 4,900, with 273
-instances at LOD 0), the model draw (6.5%), the clipper's binary64 arithmetic
-(4.9%), the camera's collision probes (about 7% together) and the particle
-loop's calls.
+`level_trip.py --focus -` keeps the profiler to the samples outside both the
+processes' main code and the draw. In Sandover that is 30 ms of the 81 ms of
+logic: the processes' trans hooks, which the kernel runs through
+`reset-and-call` rather than `thread_resume`, mostly collision
+(`collide-cache-using-box-test` 10% of them, collide-cache method 32 7%), and
+the bridge's checks (type, symbol and process-heap validation, about 12,000
+checked reads a frame).
+
+- **collide-cache-using-box-test in C** (`res_native.c`). Collision's box
+  queries call it for every bounding sphere they visit, about 1,600 times a
+  frame. vf3 is <1, 1, 1, 1>, so each lane is ((dx*dx + dy*dy) + dz*dz) -
+  dw*dw in binary32, and the answer is that float's bits as a signed word
+  <= 0 (the low doubleword's x and y lanes are the same float). The first 256
+  calls also run the GOAL function: 256 of 256 answers match. Logic 80.9 to
+  79.1 ms.
+- **The instance draw's loops** (`instance_pass.c`). The geometry's arrays are
+  locals, so the transform and vertex loops no longer reload them each vertex;
+  a vertex-cache entry is laid out as a `pvr_vertex_t`, so a guard-band
+  triangle's vertices go to the store queue as word copies instead of a float
+  load, an address add and a store per field; the triangle counters are kept
+  in registers. The same values reach the PVR: a Sandover frame before and
+  after differs only in the sky's sparkles. Punch-through instances 10.8 to
+  8.3 ms, draw 40.6 to 38.0 ms.
+- **cspace<-parented-transformq-joint! in C** (`res_native.c`, called by
+  `mips2c_dc.cpp`'s `dc_run` for that function in the level library). Each
+  animated joint runs it every frame (about 290 a frame): through
+  ExecutionContext each VU0 lane op was a 16-byte copy and the call cleared
+  the 1.2 KB context. The C version does the translation's operations in its
+  order (each one binary32 operation; the library builds with
+  `-ffp-contract=off`), div.s as `divs_accurate`, and the parent-scale branch's
+  inverse vector as pextlw and pcpyld build it. The first 256 calls also run
+  the translation: 256 of 256 bones match byte for byte. Logic 78.8 to 76.3
+  ms.
+
+The level suite checks that both were installed, compared at least 64 times
+and never differed (2757 to 2762 checks).
+
+Sandover: **114.3 ms a frame (8.7 fps): 76.3 ms of logic and 38.1 ms of
+draw**, from 123.2 ms at the start of this round.
+
+Tried and dropped: the model draw's guard-band vertices as word copies with
+the tint made once per vertex saved 0.3 ms but needed 4 more bytes of scratch
+per vertex (7.5 KB of a KOS heap whose low water is 75 KB).
+
+Next by size: the model draw (6.6%), the particle block loop and its
+translated hand-offs (about 6%), the bridge's per-call validation (type and
+symbol checks behind `validate`, `inspect` and `dc_run`'s current-process
+lookup, several percent), collide-cache method 32 and the camera's probes,
+and the clipper's binary64 arithmetic.
 

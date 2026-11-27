@@ -275,7 +275,7 @@ def main():
                         help="with --time-from: charge this function's samples to its caller (up to 8)")
     parser.add_argument('--shot', type=int, action='append', default=[], metavar='FRAME',
                         help='save the framebuffer at this frame as shot-FRAME.ppm (emulated framebuffer on)')
-    parser.add_argument('--focus', default='', help="with --time-from: profile only this process's samples")
+    parser.add_argument('--focus', default='', help="with --time-from: profile only this process's samples ('-': those outside processes and the draw)")
     parser.add_argument('--gdi', action='store_true', help='rebuild build/play-gdi first')
     parser.add_argument('--ip-template', type=Path, default=HERE.parents[2] / 'kos-source/utils/makeip/rsrc/templates/ip.tmpl')
     parser.add_argument('--output', type=Path, default=HERE / 'build/trip')

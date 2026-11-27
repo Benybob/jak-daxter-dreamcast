@@ -119,6 +119,7 @@ static uintptr_t profile_mem[2][2];  /* memcpy (with memset after it) and memmov
 /* More leaf functions charged to their caller, [start, end) each, written by
  * level_trip.py --caller-of before the window starts. */
 volatile uint32_t dc_level_profile_callers[8][2];
+static volatile uint32_t profile_drawing;  /* inside dc_level_draw_frame */
 static void profile_tick(irq_t source,irq_context_t *context,void *data){
  uint32_t pc=context->pc,key,h;unsigned n;
  if((pc>=profile_mem[0][0]&&pc<profile_mem[0][1])||(pc>=profile_mem[1][0]&&pc<profile_mem[1][1]))
@@ -128,7 +129,9 @@ static void profile_tick(irq_t source,irq_context_t *context,void *data){
  key=pc>>5|(pc&1u)<<31;h=(key*2654435761u)>>21;
  (void)source;(void)data;
  timer_clear(TMU1);
- if(dc_goal_profile_focus[0] && !dc_goal_profile_focus_now)return;  /* --focus: one process's samples */
+ if(dc_goal_profile_focus[0]=='-' && !dc_goal_profile_focus[1]){  /* --focus -: outside processes and the draw */
+  if(dc_goal_profile_in_process||profile_drawing)return;}
+ else if(dc_goal_profile_focus[0] && !dc_goal_profile_focus_now)return;  /* --focus: one process's samples */
  ++dc_level_profile.samples;
  for(n=0;n<32u;++n){uint32_t i=(h+n)&(PROFILE_SLOTS-1u);
   if(dc_level_profile_pcs.key[i]==key){++dc_level_profile_pcs.count[i];return;}
@@ -397,7 +400,7 @@ static void slave_sample(dc_goal_runtime *rt){
  for(k=0;k<23 && name[k];++k)dc_level_slave_probe.row[i].state[k]=name[k];
  dc_level_slave_probe.row[i].frame=dc_level_draw_metrics.frames;dc_level_slave_probe.count=i+1;
 }
-int dc_level_draw_frame(dc_goal_runtime *rt){
+static int draw_frame(dc_goal_runtime *rt){
  static const int lists[]={PVR_LIST_OP_POLY,PVR_LIST_PT_POLY,PVR_LIST_TR_POLY};
  uint32_t camera=named(rt,"*math-camera*"),type=named(rt,"math-camera"),i;int ok=1;
  dc_live_pose pose;dc_game_camera c;const char *error;dc_render_query query;
@@ -526,6 +529,9 @@ int dc_level_draw_frame(dc_goal_runtime *rt){
  dc_level_draw_metrics.slab_high_water=dc_arena_slab_high_water;
  dc_level_heap_sample(dc_level_draw_metrics.frames);
  ++dc_level_draw_metrics.drawn;return 1;
+}
+int dc_level_draw_frame(dc_goal_runtime *rt){
+ int r;profile_drawing=1;r=draw_frame(rt);profile_drawing=0;return r;
 }
 int dc_level_draw_finish(void){
  dc_level_draw_metrics.slab_high_water=dc_arena_slab_high_water;dc_level_draw_metrics.slab_failures=dc_arena_slab_failures;

@@ -1630,6 +1630,8 @@ volatile dc_goal_process_time_t dc_goal_process_time;
  * whether that process is running now (level_draw.c's profile_tick). */
 volatile char dc_goal_profile_focus[20];
 volatile uint32_t dc_goal_profile_focus_now;
+/* Whether a process is running now (--focus -: the samples outside them). */
+volatile uint32_t dc_goal_profile_in_process;
 /* The row of a process's name, added when new; DC_PROCESS_TIME_ROWS when full. */
 __attribute__((unused)) static uint32_t process_row(dc_goal_runtime *rt,uint32_t process){
   uint32_t name=0,length=0,n=dc_goal_process_time.count,i;const unsigned char *p=dc_goal_resolve(rt,process,4);
@@ -1719,10 +1721,10 @@ static uint64_t thread_resume(uint64_t thread) {
 #elif defined(DC_ARENA_COEXIST)
   if(dc_goal_process_time.on){uint32_t row=process_row(rt,fiber->process),us;uint64_t start;
    dc_goal_profile_focus_now=focused(row);
-   start=timer_us_gettime64();
+   start=timer_us_gettime64();dc_goal_profile_in_process=1;
    dc_goal_fiber_step(fiber,0,&out);
    us=(uint32_t)(timer_us_gettime64()-start);
-   dc_goal_profile_focus_now=0;
+   dc_goal_profile_focus_now=0;dc_goal_profile_in_process=0;
    if(row<DC_PROCESS_TIME_ROWS){dc_goal_process_time.row[row].us+=us;++dc_goal_process_time.row[row].calls;}
    else dc_goal_process_time.other_us+=us;}
   else dc_goal_fiber_step(fiber,0,&out);

@@ -30,4 +30,16 @@ int dc_res_native_install_tie_draw(dc_goal_runtime *rt,dc_goal_cache_sync sync);
 typedef struct {uint32_t calls[3],checked[3],mismatches[3];} dc_quat_native_counts;
 extern volatile dc_quat_native_counts dc_quat_native;
 int dc_res_native_install_quaternion(dc_goal_runtime *rt,dc_goal_cache_sync sync);
+/* collide-cache-using-box-test in C: calls, calls also run in GOAL and
+ * compared, and of those the ones whose answers differed. --dump dc_box_native 12 */
+typedef struct {uint32_t calls,checked,mismatches;} dc_box_native_counts;
+extern volatile dc_box_native_counts dc_box_native;
+int dc_res_native_install_box_test(dc_goal_runtime *rt,dc_goal_cache_sync sync);
+/* cspace<-parented-transformq-joint! in C (mips2c_dc.cpp's dc_run calls it for
+ * that function): its 80 bytes for the cspace's bone, from the cspace and the
+ * transformq. --dump dc_cspace_native 12: calls, calls also run translated and
+ * compared, and of those the ones whose bytes differed. */
+typedef struct {uint32_t calls,checked,mismatches;} dc_cspace_native_counts;
+extern volatile dc_cspace_native_counts dc_cspace_native;
+void dc_native_cspace_ptq(uint32_t cspace,uint32_t transformq,float out[20]);
 #endif

@@ -505,6 +505,7 @@ uint32_t dc_kernel_boot_cases(void *memory,uint32_t capacity,dc_runtime_check ch
        CHECK(dc_res_native_install_bones(&rt,sync_code),1,"the PS2 renderers' bone matrices are not computed");
        CHECK(dc_res_native_install_tie_draw(&rt,sync_code),1,"tie trees are kept for collision and not drawn");
        CHECK(dc_res_native_install_quaternion(&rt,sync_code),1,"the joints' quaternion math runs in C");
+       CHECK(dc_res_native_install_box_test(&rt,sync_code),1,"collision's bounding-sphere box test runs in C");
        /* Particles update through the original's process-particles under
         * the debug menu's *particles-flag*; level_sprites.c draws them and
         * lets launch groups spawn only within 40 m of the camera, which keeps
@@ -589,6 +590,10 @@ uint32_t dc_kernel_boot_cases(void *memory,uint32_t capacity,dc_runtime_check ch
              "the C quaternion functions were compared with GOAL's");
        CHECK(dc_quat_native.mismatches[0]+dc_quat_native.mismatches[1]+dc_quat_native.mismatches[2],0,
              "the C quaternion functions match GOAL's");
+       CHECK(dc_box_native.checked>=64u,1,"the C box test was compared with GOAL's");
+       CHECK(dc_box_native.mismatches,0,"the C box test matches GOAL's");
+       CHECK(dc_cspace_native.checked>=64u,1,"the C joint transform was compared with the translation");
+       CHECK(dc_cspace_native.mismatches,0,"the C joint transform matches the translation");
        {extern volatile uint32_t dc_sp2d_checked,dc_sp2d_mismatches;  /* sparticle.cpp, SH-4 */
         CHECK(dc_sp2d_checked>=16u,1,"the C particle block loop was compared with the translation");
         CHECK(dc_sp2d_mismatches,0,"the C particle block loop matches the translation");}

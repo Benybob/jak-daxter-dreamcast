@@ -319,11 +319,11 @@ static uint64_t qnorm_native(uint64_t quat){
  * replacement above); the function it held is returned in *original. */
 static int rebind(dc_goal_runtime *rt,dc_goal_cache_sync sync,const char *name,const char *native_name,
                   uint32_t target,uint32_t *original){
- static unsigned char code[3][12];static unsigned used;
+ static unsigned char code[4][12];static unsigned used;
  static const unsigned char stub[12]={1,0xd0,0x2b,0x40,9,0,9,0,0,0,0,0};
  dc_goal_code_export function;dc_goal_module_result result;dc_goal_code_entry_info info;
  uint32_t symbol,old,native;enum dc_goal_error prior=rt->error;
- if(used>=3)return 0;
+ if(used>=4)return 0;
  symbol=dc_goal_find(rt,name);old=symbol?dc_goal_symbol_value(rt,symbol):0;
  if(rt->error!=DC_GOAL_OK || !old || !dc_goal_code_entry(rt,old,&info) || info.symbol!=symbol){rt->error=prior;return 0;}
  memcpy(code[used],stub,12);memcpy(code[used]+8,&target,4);
@@ -343,4 +343,103 @@ int dc_res_native_install_quaternion(dc_goal_runtime *rt,dc_goal_cache_sync sync
  if(!rebind(rt,sync,"quaternion-normalize!","dc-native-quaternion-normalize!",(uint32_t)(uintptr_t)qnorm_native,&c))return 0;
  qnorm_goal=(goal_fn1)(uintptr_t)c;
  return 1;
+}
+
+/* collide-cache-using-box-test in C (AI-assisted). Collision's box queries
+ * (collide-with-box of draw-node, collide-fragment and instance-tie) call it
+ * for every bounding sphere they visit: in Sandover about a tenth of the
+ * frame's logic outside the processes' main code. It is VU0 code: vf3 is
+ * <1, 1, 1, 1> (max with vf0's w broadcast), vf1 = (sphere -
+ * collide-sphere-neg-r) squared lane by lane, and every lane of the result is
+ * ((dx*dx + dy*dy) + dz*dz) - dw*dw, each step one binary32 operation (the
+ * products with 1 are exact). The answer is the low doubleword of the result
+ * compared <= 0 as an integer: its x and y lanes are the same float, so it is
+ * that float's bits as a signed word <= 0. *collide-work* is a structure, so
+ * its symbol's value is collide-sphere-neg-r's address. The first BOX_CHECKED
+ * calls also run the GOAL function and compare the answers. */
+enum {BOX_CHECKED=256};
+volatile dc_box_native_counts dc_box_native;
+static goal_fn1 box_goal;
+static uint32_t box_work_slot,box_false,box_true;
+static uint64_t box_test_native(uint64_t sphere){
+ const float *a=QUAT_AT(sphere);
+ const float *n=QUAT_AT(*(const volatile uint32_t *)(uintptr_t)box_work_slot);
+ float d[4],r;unsigned i;uint32_t bits;uint64_t answer;
+ for(i=0;i<4;++i){d[i]=a[i]-n[i];d[i]=d[i]*d[i];}
+ r=d[0]+d[1];r=r+d[2];r=r-d[3];
+ __builtin_memcpy(&bits,&r,4);
+ answer=(int32_t)bits<=0?box_true:box_false;
+ ++dc_box_native.calls;
+ if(dc_box_native.checked<BOX_CHECKED){
+  ++dc_box_native.checked;if(box_goal(sphere)!=answer)++dc_box_native.mismatches;
+ }
+ return answer;
+}
+int dc_res_native_install_box_test(dc_goal_runtime *rt,dc_goal_cache_sync sync){
+ uint32_t old=0,work=dc_goal_find(rt,"*collide-work*");
+ if(!work || rt->error!=DC_GOAL_OK || !dc_goal_symbol_value(rt,work))return 0;
+ box_work_slot=work;box_false=rt->s7;box_true=rt->s7+DC_FIX_SYM_TRUE;
+ if(!rebind(rt,sync,"collide-cache-using-box-test","dc-native-collide-cache-using-box-test",
+            (uint32_t)(uintptr_t)box_test_native,&old))return 0;
+ box_goal=(goal_fn1)(uintptr_t)old;
+ return 1;
+}
+
+/* cspace<-parented-transformq-joint! in C (AI-assisted). Each joint of each
+ * animated actor runs it every frame: the transformq's quaternion becomes a
+ * rotation, scaled, optionally divided by the parent's scale, and multiplied
+ * by the parent bone's matrix. These are the translation's operations
+ * (game/mips2c/jak1_functions/joint.cpp) in its order, as ExecutionContext
+ * performs them: every lane one binary32 multiply, add or subtract (the
+ * library builds with -ffp-contract=off and this file is C99), vf0 as
+ * <0, 0, 0, 1>, div.s as divs_accurate (a zero divisor gives +-FLT_MAX), and
+ * the inverse-scale vector of the parent's flagged branch built as pextlw and
+ * pcpyld build it: its w lane is the sign extension mfc1 gave 1/sz. The
+ * caller writes out to the bone: the matrix's four rows, then the
+ * transformq's scale. The first calls are compared in mips2c_dc.cpp. */
+volatile dc_cspace_native_counts dc_cspace_native;
+static float divs_accurate(float a,float b){
+ if(b==0)return a<0?-__FLT_MAX__:__FLT_MAX__;
+ return a/b;
+}
+void dc_native_cspace_ptq(uint32_t cspace,uint32_t transformq,float out[20]){
+ const uint32_t parent=*(const uint32_t *)(uintptr_t)cspace;
+ const float *pm=QUAT_AT(*(const uint32_t *)(uintptr_t)(parent+16u));  /* t0: the parent's bone */
+ const float *tq=QUAT_AT(transformq);
+ float q[4],sc[4],tr[4],six[4],r[3][4],inv[3],m[16];uint32_t flag;unsigned i,k;
+ for(i=0;i<4;++i){tr[i]=tq[i];q[i]=tq[4+i];sc[i]=tq[8+i];}
+ for(i=0;i<16;++i)m[i]=pm[i];
+ __builtin_memcpy(&flag,pm+19,4);
+ for(i=0;i<3;++i)inv[i]=divs_accurate(1.f,pm[16+i]);
+ for(i=0;i<4;++i)six[i]=q[i]+q[i];
+ r[0][0]=0.f+q[3];r[0][1]=0.f+q[2];r[0][2]=0.f-q[1];r[0][3]=1.f-1.f;
+ r[1][0]=0.f-q[2];r[1][1]=0.f+q[3];r[1][2]=0.f+q[0];r[1][3]=1.f-1.f;
+ r[2][0]=0.f+q[1];r[2][1]=0.f-q[0];r[2][2]=0.f+q[3];r[2][3]=1.f-1.f;
+ for(k=0;k<3;++k){  /* vopmula acc, vf6, v; vopmsub v, v, vf6 */
+  const float v0=r[k][0],v1=r[k][1],v2=r[k][2];
+  const float a0=six[1]*v2,a1=six[2]*v0,a2=six[0]*v1;
+  const float t0=v1*six[2],t1=v2*six[0],t2=v0*six[1];
+  r[k][0]=a0-t0;r[k][1]=a1-t1;r[k][2]=a2-t2;
+ }
+ r[0][0]=r[0][0]+1.f;r[1][1]=r[1][1]+1.f;r[2][2]=r[2][2]+1.f;
+ for(k=0;k<3;++k)for(i=0;i<4;++i)r[k][i]=r[k][i]*sc[k];
+ if(flag){uint32_t bits[4];float v16[4];
+  __builtin_memcpy(&bits[0],&inv[0],4);__builtin_memcpy(&bits[1],&inv[1],4);__builtin_memcpy(&bits[2],&inv[2],4);
+  bits[3]=(bits[2]&0x80000000u)?0xffffffffu:0u;
+  __builtin_memcpy(v16,bits,16);
+  for(k=0;k<3;++k)for(i=0;i<4;++i)r[k][i]=r[k][i]*v16[i];
+ }
+ for(k=0;k<3;++k)for(i=0;i<4;++i){
+  float acc=m[i]*r[k][0];
+  {const float p=m[4+i]*r[k][1];acc=acc+p;}
+  {const float p=m[8+i]*r[k][2];acc=acc+p;}
+  {const float p=m[12+i]*r[k][3];out[4*k+i]=acc+p;}
+ }
+ for(i=0;i<4;++i){
+  float acc=m[i]*tr[0];
+  {const float p=m[4+i]*tr[1];acc=acc+p;}
+  {const float p=m[8+i]*tr[2];acc=acc+p;}
+  {const float p=m[12+i]*1.f;out[12+i]=acc+p;}
+ }
+ for(i=0;i<4;++i)out[16+i]=sc[i];
 }

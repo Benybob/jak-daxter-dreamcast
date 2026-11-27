@@ -217,7 +217,16 @@ static void compose(const float b[10],const dc_instance_camera *cam,const float 
  * that cross the near plane or leave the guard band, and geometries larger
  * than the cache, take the clipper path. */
 #define VERTEX_CACHE 1024u
-static struct vertex_cache {float px,py,inv,u,v;uint32_t argb,inside,out;} vertex_cache[VERTEX_CACHE];
+/* Laid out as a pvr_vertex_t (flags, x, y, z, u, v, argb, oargb) with inside
+ * and out in the flags and oargb words, so a vertex goes to the store queue as
+ * word copies (emit_cached) instead of a float load and store per field. */
+struct vertex_cache {uint32_t inside;union {struct {float px,py,inv,u,v;};uint32_t w[5];};uint32_t argb,out;};
+static struct vertex_cache vertex_cache[VERTEX_CACHE] __attribute__((aligned(32)));
+static inline void emit_cached(pvr_dr_state_t *state,const struct vertex_cache *c,uint32_t flags){
+ uint32_t *d=(uint32_t *)(void *)pvr_dr_target(*state);
+ d[0]=flags;d[1]=c->w[0];d[2]=c->w[1];d[3]=c->w[2];d[4]=c->w[3];d[5]=c->w[4];d[6]=c->argb;d[7]=0;
+ pvr_dr_commit(d);
+}
 /* inside: in front of the near plane and within the guard band around the
  * viewport (the PVR clips those triangles to the screen itself). */
 /* The planes a vertex is clearly outside of, by dc_render_clip_viewport's own
@@ -283,42 +292,50 @@ static int draw(const dc_instance_package *pkg,const dc_instance_camera *cam,flo
     for(c=0;c<3;++c)for(r=0;r<4;++r)mq[c][r]=mv[c][r]*q[3];
     for(r=0;r<4;++r)mq[3][r]=mv[0][r]*q[0]+mv[1][r]*q[1]+mv[2][r]*q[2]+mv[3][r];
     mat_load(&mq);
-    for(k=0;k<p->verts;++k){const dc_instance_cvertex *v=&pkg->cverts[p->first_vert+k];float x=v->x,y=v->y,z=v->z;
-     mat_trans_single3_nodiv(x,y,z);view[k][0]=x;view[k][1]=y;view[k][2]=z;}
-   }else
-   for(k=0;k<p->verts;++k){const dc_instance_vertex *v=&pkg->verts[p->first_vert+k];float x=v->x,y=v->y,z=v->z;
-    mat_trans_single3_nodiv(x,y,z);view[k][0]=x;view[k][1]=y;view[k][2]=z;}
+    {const dc_instance_cvertex *const src=pkg->cverts+p->first_vert;float (*const dst)[3]=view;const uint32_t nv=p->verts;
+     for(k=0;k<nv;++k){float x=src[k].x,y=src[k].y,z=src[k].z;
+      mat_trans_single3_nodiv(x,y,z);dst[k][0]=x;dst[k][1]=y;dst[k][2]=z;}}
+   }else{const dc_instance_vertex *const src=pkg->verts+p->first_vert;float (*const dst)[3]=view;const uint32_t nv=p->verts;
+    for(k=0;k<nv;++k){float x=src[k].x,y=src[k].y,z=src[k].z;
+     mat_trans_single3_nodiv(x,y,z);dst[k][0]=x;dst[k][1]=y;dst[k][2]=z;}}
    cached=p->verts<=VERTEX_CACHE;all_out=31u;
-   if(cached)for(k=0;k<p->verts;++k){struct vertex_cache *c=&vertex_cache[k];const float x=view[k][0],y=view[k][1],z=view[k][2];
-    c->inside=0;c->out=0;
-    if(z>=DC_SCENE_NEAR&&z<=4e6f){float inv=1.f/z;c->px=320.f+390.f*x*inv;c->py=260.f-390.f*y*inv;c->inv=inv;
-     c->inside=c->px>=-1024.f&&c->px<=1664.f&&c->py>=-1024.f&&c->py<=1504.f;}
-    if(!c->inside){if(pkg->cverts)c->out=clearly_outside(x,y,z);all_out&=c->out;continue;}
-    all_out=0;
-    c->u=0;c->v=0;
-    if(pkg->cverts){const dc_instance_cvertex *s=&pkg->cverts[p->first_vert+k];
-     c->argb=lighting?dc_instance_palette_colour(pkg,lighting,table,g,k):s->argb;
-     if(textured){c->u=s->u*(1.f/2048.f);c->v=s->v*(1.f/2048.f);}}
-    else{const dc_instance_vertex *s=&pkg->verts[p->first_vert+k];c->argb=s->argb;if(textured){c->u=s->u;c->v=s->v;}}
+   if(cached){const float (*const vw)[3]=(const float (*)[3])view;const uint32_t nv=p->verts;
+    const dc_instance_cvertex *const cs=pkg->cverts?pkg->cverts+p->first_vert:NULL;
+    const dc_instance_vertex *const fs=pkg->cverts?NULL:pkg->verts+p->first_vert;
+    for(k=0;k<nv;++k){struct vertex_cache *c=&vertex_cache[k];const float x=vw[k][0],y=vw[k][1],z=vw[k][2];
+     uint32_t inside=0;float px=0,py=0,inv=0;
+     if(z>=DC_SCENE_NEAR&&z<=4e6f){inv=1.f/z;px=320.f+390.f*x*inv;py=260.f-390.f*y*inv;
+      inside=px>=-1024.f&&px<=1664.f&&py>=-1024.f&&py<=1504.f;}
+     c->inside=inside;
+     if(!inside){c->out=cs?clearly_outside(x,y,z):0;all_out&=c->out;continue;}
+     c->out=0;all_out=0;
+     c->px=px;c->py=py;c->inv=inv;c->u=0;c->v=0;
+     if(cs){const dc_instance_cvertex *s=&cs[k];
+      c->argb=lighting?dc_instance_palette_colour(pkg,lighting,table,g,k):s->argb;
+      if(textured){c->u=s->u*(1.f/2048.f);c->v=s->v*(1.f/2048.f);}}
+     else{const dc_instance_vertex *s=&fs[k];c->argb=s->argb;if(textured){c->u=s->u;c->v=s->v;}}
+    }
    }
    /* every vertex clearly outside the same plane: no triangle of it is drawn */
    if(cached&&all_out){st->triangles+=p->indices/3u;st->culled+=p->indices/3u;continue;}
-   for(k=0;k<p->indices;k+=3){
-    const uint16_t *ix=&pkg->indices[p->first_index+k];dc_clip_vertex input[3],poly[DC_RENDER_CLIP_CAP];
+   {const uint16_t *const tri=pkg->indices+p->first_index;const uint32_t ni=p->indices;
+    uint32_t tris=0,culled=0,submitted=0;  /* in registers; added to st after the loop */
+   for(k=0;k<ni;k+=3){
+    const uint16_t *ix=tri+k;dc_clip_vertex input[3],poly[DC_RENDER_CLIP_CAP];
     unsigned j,front=0;int n,fan;float px[DC_RENDER_CLIP_CAP],py[DC_RENDER_CLIP_CAP],pz[DC_RENDER_CLIP_CAP];
-    ++st->triangles;
-    /* wholly outside one plane: the clipper's own early return, without the call */
-    if(cached&&(vertex_cache[ix[0]].out&vertex_cache[ix[1]].out&vertex_cache[ix[2]].out)){++st->culled;continue;}
-    if(cached&&vertex_cache[ix[0]].inside&&vertex_cache[ix[1]].inside&&vertex_cache[ix[2]].inside){
+    ++tris;
+    if(cached){
      const struct vertex_cache *c0=&vertex_cache[ix[0]],*c1=&vertex_cache[ix[1]],*c2=&vertex_cache[ix[2]];
-     float area=(c1->px-c0->px)*(c2->py-c0->py)-(c1->py-c0->py)*(c2->px-c0->px);
-     if(area==0){++st->culled;continue;}
-     if(single&&area<0){++st->culled;++st->back_faces;continue;}
-     for(j=0;j<3;++j){const struct vertex_cache *c=j==0?c0:j==1?c1:c2;pvr_vertex_t *v=pvr_dr_target(dr);
-      v->flags=j==2?PVR_CMD_VERTEX_EOL:PVR_CMD_VERTEX;v->x=c->px;v->y=c->py;v->z=c->inv;
-      v->u=c->u;v->v=c->v;v->argb=c->argb;v->oargb=0;pvr_dr_commit(v);}
-     ++st->submitted;
-     continue;
+     /* wholly outside one plane: the clipper's own early return, without the call */
+     if(c0->out&c1->out&c2->out){++culled;continue;}
+     if(c0->inside&c1->inside&c2->inside){
+      float area=(c1->px-c0->px)*(c2->py-c0->py)-(c1->py-c0->py)*(c2->px-c0->px);
+      if(area==0){++culled;continue;}
+      if(single&&area<0){++culled;++st->back_faces;continue;}
+      emit_cached(&dr,c0,PVR_CMD_VERTEX);emit_cached(&dr,c1,PVR_CMD_VERTEX);emit_cached(&dr,c2,PVR_CMD_VERTEX_EOL);
+      ++submitted;
+      continue;
+     }
     }
     for(j=0;j<3;++j){const float *v=view[ix[j]];float u=0,w=0;uint32_t argb;
      if(pkg->cverts){const dc_instance_cvertex *s=&pkg->cverts[p->first_vert+ix[j]];argb=lighting?dc_instance_palette_colour(pkg,lighting,table,g,ix[j]):s->argb;
@@ -334,21 +351,22 @@ static int draw(const dc_instance_package *pkg,const dc_instance_camera *cam,flo
       inside=z>=DC_SCENE_NEAR&&z<=4e6f&&390.f*x<=319.9f*z&&-390.f*x<=319.9f*z&&390.f*y<=259.9f*z&&-390.f*y<=219.9f*z;}
      if(inside){memcpy(poly,input,sizeof input);n=3;}
      else n=dc_render_clip_viewport(input,poly);}
-    if(n<0){++st->invalid;return 0;}
-    if(n<3){++st->culled;continue;}
+    if(n<0){st->triangles+=tris;st->culled+=culled;st->submitted+=submitted;++st->invalid;return 0;}
+    if(n<3){++culled;continue;}
     if(front<3)++st->near_clipped;
     for(j=0;j<(unsigned)n;++j){float inv=1.f/poly[j].z;px[j]=320.f+390.f*poly[j].x*inv;py[j]=260.f-390.f*poly[j].y*inv;pz[j]=inv;}
     for(fan=1;fan<n-1;++fan){
      unsigned ids[3]={0,(unsigned)fan,(unsigned)fan+1};
      {float area=(px[fan]-px[0])*(py[fan+1]-py[0])-(py[fan]-py[0])*(px[fan+1]-px[0]);
-      if(area==0){++st->culled;continue;}
-      if(single&&area<0){++st->culled;++st->back_faces;continue;}}
+      if(area==0){++culled;continue;}
+      if(single&&area<0){++culled;++st->back_faces;continue;}}
      for(j=0;j<3;++j){unsigned q=ids[j];pvr_vertex_t *v=pvr_dr_target(dr);
       v->flags=j==2?PVR_CMD_VERTEX_EOL:PVR_CMD_VERTEX;v->x=px[q];v->y=py[q];v->z=pz[q];
       v->u=poly[q].u;v->v=poly[q].v;v->argb=poly[q].argb;v->oargb=0;pvr_dr_commit(v);}
-     ++st->submitted;
+     ++submitted;
     }
    }
+   st->triangles+=tris;st->culled+=culled;st->submitted+=submitted;}
   }
  }
  return 1;

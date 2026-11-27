@@ -23,6 +23,9 @@ extern "C" {
 #include "goal_runtime.h"
 #include "mips2c_dc.h"
 #include "goal_module.h"
+#ifdef DC_MIPS2C_LEVEL
+#include "res_native.h"
+#endif
 uint32_t dc_goal_mips2c_current_process(void);  /* goal_bridge.c */
 }
 
@@ -104,6 +107,13 @@ static inline void clear_context(Mips2C::ExecutionContext* c) {
  * near Jak to this function, about 600 a frame, and most miss the box. */
 int g_msti = -1;
 uint32_t g_msti_rejects = 0;
+/* cspace<-parented-transformq-joint! runs as res_native.c's C version (the
+ * level library, whose ELFs link it); its first CSPACE_CHECKED calls also run
+ * translated and the bones are compared. */
+int g_cspace = -1;
+#ifdef DC_MIPS2C_LEVEL
+constexpr uint32_t CSPACE_CHECKED = 256;
+#endif
 static inline bool msti_rejects(const u64* args) {
   float o[3], m[3], v[12];
   u32 radius_bits = (u32)args[2];
@@ -142,6 +152,19 @@ u64 dc_run(unsigned index, const u64* args) {
     ++g_msti_rejects;
     return 0xffffffffccbebc20ull;  /* lui v0,-13122; ori v0,v0,48160 */
   }
+  void* bone = nullptr;
+#ifdef DC_MIPS2C_LEVEL
+  float cspace[20];
+  if ((int)index == g_cspace) {
+    bone = (void*)(uintptr_t)*(const u32*)((uintptr_t)(u32)args[0] + 16);
+    dc_native_cspace_ptq((u32)args[0], (u32)args[1], cspace);
+    ++dc_cspace_native.calls;
+    if (dc_cspace_native.checked >= CSPACE_CHECKED) {
+      __builtin_memcpy(__builtin_assume_aligned(bone, 16), cspace, 80);
+      return 0;  /* v0 of the cleared context: the translation never sets it */
+    }
+  }
+#endif
   ExecutionContext c;
   clear_context(&c);
   const int positions[8] = {Mips2C::a0, Mips2C::a1, Mips2C::a2, Mips2C::a3,
@@ -155,6 +178,15 @@ u64 dc_run(unsigned index, const u64* args) {
   if (g_spad_symbol) memcpy(&c.gprs[Mips2C::at].du32[0], (const void*)(uintptr_t)g_spad_symbol, 4);
   u8* stack = (u8*)alloca(slot.stack + 16);
   c.gprs[Mips2C::sp].du64[0] = ((uintptr_t)stack + slot.stack + 15) & ~(uintptr_t)15;
+#ifdef DC_MIPS2C_LEVEL
+  if (bone) {
+    u64 result = slot.exec(&c);
+    ++dc_cspace_native.checked;
+    if (result != 0 || __builtin_memcmp(bone, cspace, 80)) ++dc_cspace_native.mismatches;
+    return result;
+  }
+#endif
+  (void)bone;
   return slot.exec(&c);
 }
 }  // namespace
@@ -171,6 +203,7 @@ void Mips2C::LinkedFunctionTable::reg(const std::string& name, u64 (*exec)(void*
       g_slots[i].exec = exec;
       g_slots[i].stack = stack_size;
       if (name == "moving-sphere-triangle-intersect") g_msti = (int)i;
+      if (name == "cspace<-parented-transformq-joint!") g_cspace = (int)i;
       return;
     }
   }
