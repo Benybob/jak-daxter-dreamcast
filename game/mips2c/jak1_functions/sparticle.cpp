@@ -380,10 +380,162 @@ struct Cache {
   void* sp_relaunch_particle_2d; // sp-relaunch-particle-2d
 } cache;
 
+#if defined(__sh__) && defined(DC_MIPS2C_LEVEL)
+/* Dreamcast level ELF (AI-assisted): the loop over a block's particles in C.
+ * Each MIPS op of the translation is memory traffic on the ExecutionContext;
+ * this function was 7.6% of a Sandover frame's samples. A particle that needs
+ * no call is updated here with the translation's own arithmetic, in its order.
+ * One that does (its callback at +112, a relaunch, an orbiter or a free) is
+ * handed to the translated block where that call is, and the translation's
+ * block_31 comes back to the C loop for the next particle. The first 64 blocks
+ * of at most 60 particles that need no call are also run by the translation
+ * alone from the same memory, and the two results' bytes are compared
+ * (dc_sp2d_checked / dc_sp2d_mismatches). */
+extern "C" {
+volatile u32 dc_sp2d_checked, dc_sp2d_mismatches, dc_sp2d_native, dc_sp2d_handed;
+}
+enum { SP2D_CHECK_MAX = 60 };
+static u8 sp2d_before[SP2D_CHECK_MAX * 192];
+/* Every address here is a MIPS lw/sw/lq/sq operand, aligned to its size (the
+ * original would trap otherwise): with that said, GCC moves words inline
+ * instead of calling memcpy (SH-4 has no unaligned access). */
+#define SP2D_AT(a, n) __builtin_assume_aligned((void*)(uintptr_t)(a), n)
+static inline s64 sp2d_lw(u32 a) { s32 v; __builtin_memcpy(&v, SP2D_AT(a, 4), 4); return v; }
+static inline void sp2d_sw(u32 a, s64 v) { s32 w = (s32)v; __builtin_memcpy(SP2D_AT(a, 4), &w, 4); }
+static inline u32 sp2d_bits(float f) { u32 b; __builtin_memcpy(&b, &f, 4); return b; }
+static u32 sp2d_hash(u32 cpu, u32 vec, u32 n) {
+  u32 h = 2166136261u;
+  const u8* a = (const u8*)(uintptr_t)cpu;
+  const u8* b = (const u8*)(uintptr_t)vec;
+  for (u32 i = 0; i < 144 * n; ++i) h = (h ^ a[i]) * 16777619u;
+  for (u32 i = 0; i < 48 * n; ++i) h = (h ^ b[i]) * 16777619u;
+  return h;
+}
+/* Where the C loop stopped: done, or the translated block to continue the
+ * current particle in (its registers s5, s4, s3 and s1 are written back). */
+enum { SP2D_DONE = 0, SP2D_AT_13, SP2D_AT_15, SP2D_AT_18, SP2D_AT_30 };
+static int sp2d_run(ExecutionContext* c, bool dry) {
+  const u64 f7 = c->gprs[s7].du64[0], paused = c->gprs[s2].du64[0];
+  const s64 t0 = (s64)c->gprs[s0].du64[0];
+  const float* fv9 = c->vfs[vf9].f;
+  u32 p = c->gprs[s5].du32[0], v = c->gprs[s4].du32[0];
+  s64 left = (s64)c->gprs[s3].du64[0], index = (s64)c->gprs[s1].du64[0];
+  int at = SP2D_DONE;
+  while (left != 0) {
+    s64 x = sp2d_lw(p + 128);
+    if ((u64)x == f7) goto next;
+    if (paused != f7 && !(sp2d_lw(p + 104) & 8192)) {
+      /* paused: only the flag-64 latch, or a free at the end of life */
+      x = sp2d_lw(p + 100);
+      if (x != -1 && x == 0) { at = SP2D_AT_30; break; }
+      {
+        s64 flags = sp2d_lw(p + 104), bit = flags & 64;
+        sp2d_sw(p + 104, flags ^ bit);
+        if (bit) sp2d_sw(v + 44, sp2d_lw(p + 124));
+      }
+      goto next;
+    }
+    x = sp2d_lw(p + 100);
+    if (x != -1) {
+      if (x == 0) { at = SP2D_AT_30; break; }
+      s32 d = (s32)(u32)(u64)(x - t0);
+      sp2d_sw(p + 100, d > 0 ? d : 0);
+    }
+    {
+      s64 flags = sp2d_lw(p + 104), bit = flags & 64;
+      sp2d_sw(p + 104, flags ^ bit);
+      if (bit) sp2d_sw(v + 44, sp2d_lw(p + 124));
+    }
+    if (sp2d_lw(p + 112) != 0) { at = SP2D_AT_13; break; }
+    {
+      s64 relaunch = sp2d_lw(p + 120), timer = sp2d_lw(p + 116) - t0;
+      if (relaunch != 0) {
+        if (timer - 1 < 0) { at = SP2D_AT_15; break; }
+        sp2d_sw(p + 116, timer);
+      }
+    }
+    if (sp2d_lw(p + 104) & 128) { at = SP2D_AT_18; break; }
+    {
+      float r1[4], r2[4], r3[4], r4[4], r5[4], r6[4], r7[4];
+      __builtin_memcpy(r1, SP2D_AT(v, 16), 16);
+      __builtin_memcpy(r2, SP2D_AT(v + 16, 16), 16);
+      __builtin_memcpy(r3, SP2D_AT(v + 32, 16), 16);
+      __builtin_memcpy(r4, SP2D_AT(p + 16, 16), 16);
+      __builtin_memcpy(r5, SP2D_AT(p + 32, 16), 16);
+      __builtin_memcpy(r6, SP2D_AT(p + 48, 16), 16);
+      __builtin_memcpy(r7, SP2D_AT(p + 64, 16), 16);
+      float f0;
+      __builtin_memcpy(&f0, SP2D_AT(p + 96, 4), 4);
+      for (int k = 0; k < 4; ++k) r7[k] = r7[k] * fv9[2];
+      for (int k = 0; k < 3; ++k) r4[k] = r4[k] + r7[k];
+      if (sp2d_bits(f0) != 0) {
+        float w = 1.f - f0;
+        w = w * fv9[3];
+        w = 1.f - w;
+        for (int k = 0; k < 3; ++k) r4[k] = r4[k] * w;
+      }
+      float m;
+      for (int k = 0; k < 4; ++k) { m = r4[k] * fv9[1]; r1[k] = r1[k] + m; }
+      for (int k = 2; k < 4; ++k) { m = r5[k] * fv9[1]; r2[k] = r2[k] + m; }
+      for (int k = 0; k < 4; ++k) {
+        m = r6[k] * fv9[1];
+        r3[k] = r3[k] + m;
+        r3[k] = std::max(r3[k], 0.f);
+      }
+      __builtin_memcpy(SP2D_AT(p + 16, 16), r4, 16);
+      __builtin_memcpy(SP2D_AT(v, 16), r1, 16);
+      __builtin_memcpy(SP2D_AT(v + 16, 16), r2, 16);
+      __builtin_memcpy(SP2D_AT(v + 32, 16), r3, 16);
+      {
+        s32 whole = (s32)r2[2];
+        float rounded = (float)(s32)(s16)whole;
+        __builtin_memcpy(SP2D_AT(v + 24, 4), &rounded, 4);
+      }
+      s64 flags = sp2d_lw(p + 104);
+      u32 x3 = sp2d_bits(r3[0]), y3 = sp2d_bits(r3[1]), z3 = sp2d_bits(r3[2]), w3 = sp2d_bits(r3[3]);
+      if ((flags & 2) && !x3 && !y3 && !z3) { at = SP2D_AT_30; break; }
+      if ((flags & 4) && (w3 == 0 || (w3 & 0x80000000u))) { at = SP2D_AT_30; break; }
+      if (flags & 1) {
+        if (sp2d_bits(r1[3]) & 0x80000000u) { at = SP2D_AT_30; break; }
+        if (sp2d_bits(r2[3]) & 0x80000000u) { at = SP2D_AT_30; break; }
+      }
+    }
+  next:
+    --left;
+    p += 144;
+    v += 48;
+    ++index;
+    ++dc_sp2d_native;
+  }
+  c->gprs[s5].du64[0] = p;
+  c->gprs[s4].du64[0] = v;
+  c->gprs[s3].du64[0] = (u64)left;
+  c->gprs[s1].du64[0] = (u64)index;
+  if (at != SP2D_DONE) {
+    if (dry) return -1;
+    ++dc_sp2d_handed;
+  }
+  return at;
+}
+static void sp2d_restore(ExecutionContext* c, u32 cpu, u32 vec, u32 n, const u64* regs) {
+  memcpy((void*)(uintptr_t)cpu, sp2d_before, 144 * n);
+  memcpy((void*)(uintptr_t)vec, sp2d_before + 144 * n, 48 * n);
+  c->gprs[s5].du64[0] = regs[0];
+  c->gprs[s4].du64[0] = regs[1];
+  c->gprs[s3].du64[0] = regs[2];
+  c->gprs[s1].du64[0] = regs[3];
+}
+#endif
+
 u64 execute(void* ctxt) {
   auto* c = (ExecutionContext*)ctxt;
   bool bc = false;
   u32 call_addr = 0;
+#if defined(__sh__) && defined(DC_MIPS2C_LEVEL)
+  bool sp2d_native = true, sp2d_checking = false;
+  u32 sp2d_check_hash = 0, sp2d_cpu = 0, sp2d_vec = 0, sp2d_count = 0;
+  u64 sp2d_regs[4] = {0, 0, 0, 0};
+#endif
   c->daddiu(sp, sp, -128);                          // daddiu sp, sp, -128
   c->sd(ra, 0, sp);                                 // sd ra, 0(sp)
   c->sq(s0, 16, sp);                                // sq s0, 16(sp)
@@ -403,6 +555,37 @@ u64 execute(void* ctxt) {
   c->lqc2(vf9, 0, v1);                              // lqc2 vf9, 0(v1)
   c->mov128_gpr_vf(v1, vf9);                        // qmfc2.i v1, vf9
   c->andi(s0, v1, 255);                             // andi s0, v1, 255
+#if defined(__sh__) && defined(DC_MIPS2C_LEVEL)
+  if (dc_sp2d_checked < 64 && c->gprs[s3].du64[0] && c->gprs[s3].du64[0] <= SP2D_CHECK_MAX) {
+    sp2d_cpu = c->gprs[s5].du32[0];
+    sp2d_vec = c->gprs[s4].du32[0];
+    sp2d_count = c->gprs[s3].du32[0];
+    sp2d_regs[0] = c->gprs[s5].du64[0];
+    sp2d_regs[1] = c->gprs[s4].du64[0];
+    sp2d_regs[2] = c->gprs[s3].du64[0];
+    sp2d_regs[3] = c->gprs[s1].du64[0];
+    memcpy(sp2d_before, (const void*)(uintptr_t)sp2d_cpu, 144 * sp2d_count);
+    memcpy(sp2d_before + 144 * sp2d_count, (const void*)(uintptr_t)sp2d_vec, 48 * sp2d_count);
+    if (sp2d_run(c, true) == SP2D_DONE) {
+      /* no particle needed a call: keep the C result's hash, then run the
+       * translation alone from the same memory and compare at the end */
+      sp2d_check_hash = sp2d_hash(sp2d_cpu, sp2d_vec, sp2d_count);
+      sp2d_checking = true;
+    }
+    sp2d_restore(c, sp2d_cpu, sp2d_vec, sp2d_count, sp2d_regs);
+    sp2d_native = false;  /* this block: the translation alone */
+  }
+  sp2d_loop:
+  if (sp2d_native) {
+    switch (sp2d_run(c, false)) {
+      case SP2D_AT_13: goto block_13;
+      case SP2D_AT_15: goto block_15;
+      case SP2D_AT_18: goto block_18;
+      case SP2D_AT_30: goto block_30;
+      default: goto sp2d_end;
+    }
+  }
+#endif
 
   block_1:
   c->lw(v1, 128, s5);                               // lw v1, 128(s5)
@@ -656,8 +839,18 @@ u64 execute(void* ctxt) {
   c->daddiu(s4, s4, 48);                            // daddiu s4, s4, 48
   bc = c->sgpr64(s3) != 0;                          // bne s3, r0, L85
   c->daddiu(s1, s1, 1);                             // daddiu s1, s1, 1
+#if defined(__sh__) && defined(DC_MIPS2C_LEVEL)
+  if (bc && sp2d_native) {goto sp2d_loop;}
+#endif
   if (bc) {goto block_1;}                           // branch non-likely
 
+#if defined(__sh__) && defined(DC_MIPS2C_LEVEL)
+  sp2d_end:
+  if (sp2d_checking) {
+    ++dc_sp2d_checked;
+    if (sp2d_hash(sp2d_cpu, sp2d_vec, sp2d_count) != sp2d_check_hash) ++dc_sp2d_mismatches;
+  }
+#endif
   c->mov64(v0, s1);                                 // or v0, s1, r0
   c->ld(ra, 0, sp);                                 // ld ra, 0(sp)
   c->lq(gp, 112, sp);                               // lq gp, 112(sp)

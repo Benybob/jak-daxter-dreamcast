@@ -1620,6 +1620,28 @@ static void release_moved_fibers(dc_goal_runtime *rt,uint32_t process){
 volatile uint32_t dc_goal_trans_fibers,dc_goal_main_rearms;
 static dc_goal_fiber hook_fiber;
 static void rearm_main(dc_goal_runtime *rt,dc_goal_fiber *fiber,uint32_t trans);
+#ifdef DC_ARENA_COEXIST
+/* Each process's run time, by its name (process +0, a GOAL string, or a
+ * symbol), summed while on: level_draw.c clears it and turns it on where its
+ * timing window starts (level_trip.py --time-from).
+ * --dump dc_goal_process_time 5132 */
+volatile dc_goal_process_time_t dc_goal_process_time;
+__attribute__((unused)) static void process_time(dc_goal_runtime *rt,uint32_t process,uint32_t us){
+  uint32_t name=0,length=0,n=dc_goal_process_time.count,i;const unsigned char *p=dc_goal_resolve(rt,process,4);
+  if(p)memcpy(&name,p,4);
+  for(i=0;i<n;++i)if(dc_goal_process_time.row[i].name==name){dc_goal_process_time.row[i].us+=us;++dc_goal_process_time.row[i].calls;return;}
+  if(n>=DC_PROCESS_TIME_ROWS){dc_goal_process_time.other_us+=us;return;}
+  dc_goal_process_time.row[n].name=name;dc_goal_process_time.row[n].us=us;dc_goal_process_time.row[n].calls=1;
+  for(i=0;i<sizeof dc_goal_process_time.row[n].text;++i)dc_goal_process_time.row[n].text[i]=0;
+  if(name && (p=dc_goal_resolve(rt,name,4)))memcpy(&length,p,4);
+  if(length && length<64 && (p=dc_goal_resolve(rt,name+4,length)))
+    for(i=0;i<length && i<sizeof dc_goal_process_time.row[n].text-1;++i)dc_goal_process_time.row[n].text[i]=(char)p[i];
+  else if(name){enum dc_goal_error prior=rt->error;const char *t=dc_goal_symbol_name(rt,name);  /* a symbol, as target's 'target */
+    rt->error=prior;
+    for(i=0;t && t[i] && i<sizeof dc_goal_process_time.row[n].text-1;++i)dc_goal_process_time.row[n].text[i]=t[i];}
+  dc_goal_process_time.count=n+1;
+}
+#endif
 static uint64_t thread_resume(uint64_t thread) {
   dc_goal_runtime *rt=active_runtime;
   dc_goal_fiber *fiber=NULL;
@@ -1680,6 +1702,11 @@ static uint64_t thread_resume(uint64_t thread) {
    event=dc_goal_fiber_step(fiber,0,&out);
    if(event==DC_FIBER_YIELDED && rt->error==DC_GOAL_OK && fiber->phase==DC_FIBER_SUSPENDED)
      dc_arena_camera_resume(rt,fiber->process,1);}
+#elif defined(DC_ARENA_COEXIST)
+  if(dc_goal_process_time.on){uint64_t start=timer_us_gettime64();
+   dc_goal_fiber_step(fiber,0,&out);
+   process_time(rt,fiber->process,(uint32_t)(timer_us_gettime64()-start));}
+  else dc_goal_fiber_step(fiber,0,&out);
 #else
   dc_goal_fiber_step(fiber,0,&out);
 #endif

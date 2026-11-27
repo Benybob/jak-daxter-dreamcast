@@ -2206,3 +2206,68 @@ Two things kept Jak out of sight in Citadel:
 Observed (play ELF, `citadel-start`, 900 frames): 9 STR chunks served, no
 model load failures, 2 models' geometry in VRAM, Jak and Daxter drawn in 864
 frames each, the worst skin 7.7 ms (as before), KOS heap low water 114,040.
+
+### Speed in Sandover: a profiler, particles in C, models skinned per list (Flycast, 2754 of 2754, 2026-11-27)
+
+The play ELF in Sandover Village (`village1-hut`, Jak standing, draw frames
+400 to 560 on the stock console) was **142.5 ms a frame (7.0 fps): 93.5 ms
+of game logic and 49.3 ms of draw.** Geyser Rock's 137 ms is the same order.
+
+**Tools** (play ELF; the level suite never turns them on):
+
+- `level_trip.py --time-from N` writes `dc_level_time_from`. At draw frame N,
+  `level_draw.c` restarts `dc_level_frame_timing` (sums, maxima, the 96
+  per-frame entries) and the script prints the window's medians and stage
+  averages. Two stages are new: the instances' and the terrain's share of
+  each PVR list.
+- **Per-process time** (`goal_bridge.c`, `dc_goal_process_time`): each
+  process's run in `thread_resume`, summed by its name (a string, or a symbol
+  such as `display`'s), on only inside the window.
+- **A sampling profiler** (`level_draw.c`): TMU1, which KOS uses only for
+  `timer_spin_sleep`, interrupts 4,000 times a second, and the handler counts
+  the interrupted pc in 32-byte buckets (a 2,048-slot table). A sample inside
+  `memcpy`/`memset`/`memmove` is charged to its caller (pr). After 96 frames
+  the buckets in GOAL code are summed into functions by the code registry
+  (GOAL runs at the P0 mirror, `0x0c...`), and the script names the native
+  ones with nm. `profile_lines.py` lists one function's buckets by source line.
+
+**What a Sandover frame spends.** By process: `display` 36 ms (the frame's
+passes: particles, joint math, the draw hooks), `camera-slave` 9.6 ms
+(collision probes), the particle launchers (`villagea-part-*`) 8.4 ms, the
+rest under 1.2 ms each. By function: particle block update 7.6% of all
+samples, `memcpy` called from C paths that copy aligned GOAL data
+(about 6%), the model draw 8.5%, the instance draw 8.5%, the clipper 4.4%.
+
+**Changed:**
+
+- **Models skin each list's own vertices.** The kept model whose joints were
+  in the scratch was remembered for the next list, but with Daxter and the
+  villagers drawn, a model in the opaque and punch-through lists was skinned
+  in full again for the second. A vertex is now skinned and projected the
+  first time a triangle of the list being drawn uses it (`VERTEX_DONE`), and
+  each joint row is one `fipr` (the SH-4's four-term inner product). Draw
+  49.3 to 45.0 ms (models 25.9 to 21.7 ms).
+- **The particle block loop in C** (`sp_process_block_2d`, sparticle.cpp,
+  level library only). A particle that needs no call is updated in C, with
+  the translation's arithmetic in its order; one that does (its callback,
+  a relaunch, an orbiter or a free) goes to the translated block where that
+  call is, and the translation's last block returns to the C loop. About a
+  third of Sandover's particles take a call. The first 64 blocks that need
+  none are also run by the translation alone from the same memory, and the
+  bytes are compared: 64 of 64 match. The level suite checks that at least 16
+  were compared and none differed (2752 to 2754 checks).
+- **Aligned copies stay inline.** KOS builds with `-fno-builtin`, and on the
+  SH-4 GCC calls `memcpy` for any copy whose alignment it cannot prove. The C
+  particle loop and collide-cache's strip walk (methods 26 and 27) and
+  transform (29) copy MIPS `lq`/`lw` operands, which the original's own
+  alignment guarantees; `__builtin_assume_aligned` says so and the copies
+  become word moves. Logic 94.2 to 89.3 (particles) to 86.6 ms (collide-cache).
+
+Sandover after these: **131.7 ms a frame (7.6 fps): 86.6 ms of logic and
+45.5 ms of draw.**
+
+Left, by size: the `display` process's passes; the camera's collision probes;
+the particle launchers' spawning; the model draw (about 50 instructions per
+submitted vertex: the texture coordinates and tint are recomputed for each
+triangle that shares the vertex); the punch-through instances (10.7 ms); and
+the fake-scratchpad copies of each particle block (`__mem-move`, 3.3%).

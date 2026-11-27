@@ -151,4 +151,8 @@ extern dc_goal_link_hook dc_goal_link_begin_handler;
  * chunks), both optional: without them port 4 answers error and link refuses. */
 extern dc_goal_rpc_hook dc_goal_str_handler;
 extern dc_goal_link_hook dc_goal_link_handler;
+/* Run time by process name (goal_bridge.c, the level ELFs). */
+enum {DC_PROCESS_TIME_ROWS=160};
+typedef struct {uint32_t count,other_us;struct {uint32_t name,us,calls;char text[20];} row[DC_PROCESS_TIME_ROWS];uint32_t on;} dc_goal_process_time_t;
+extern volatile dc_goal_process_time_t dc_goal_process_time;
 #endif

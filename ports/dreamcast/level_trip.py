@@ -14,6 +14,10 @@ the frames drawn, the renderer slab's peak and failures, and, when the slab
 failed, its block map at the first failure with each holder's function
 (dc_arena_slab_fail in arena_slab.c).
 
+--time-from N restarts the draw timing at draw frame N and prints the
+window's medians, stage averages, time by process and a sampling profile
+(level_draw.c; profile_lines.py names one function's lines).
+
 --gdi rebuilds build/play-gdi from build/level-disc (high-density area)
 before the run. The console is flycast_profile's (stock unless
 DC_FLYCAST_PROFILE says otherwise). Nothing from the run is kept outside
@@ -38,6 +42,11 @@ SLAB_MAP = 128
 SLAB_FAIL_BYTES = 32 + SLAB_MAP * 8
 HEAP_LOADS = 24
 HEAP_WATCH_BYTES = 32 + HEAP_LOADS * 24
+TIMING_BYTES = 1152
+PROCESS_TIME_BYTES = 8 + 160 * 32 + 4
+PROFILE_BYTES = 24 + 192 * 36 + 8
+PROFILE_PCS_BYTES = 2048 * 8
+STAGES = ('samp', 'cell', 'wind', 'base', 'prep', 'modl', 'rdy', 'OP', 'PT', 'TR', 'TA', 'rend', 'logc', 'mdrw', 'disp')
 
 LUA = r'''
 local OUT=OUTDIR
@@ -46,6 +55,8 @@ local WALK=WALK_POINT
 local function rf(a) return string.unpack('<f',string.pack('<I4',flycast.memory.read32(a))) end
 local GOAL,GOTOF,STOPF,STALL=GOAL_NAME,GOTO_FRAME,STOP_FRAME,STALL_VBLANKS
 local DUMPS=DUMP_LIST
+local TIMEFROM,TIMEADDR=TIME_FROM,TIME_ADDR
+local timeset=false
 local TRACES=TRACE_LIST
 local traced=-1
 local went,finished,after,lastf,still=false,false,0,-1,0
@@ -64,6 +75,7 @@ local function vblank()
   local s=flycast.memory.read32(BACKEND+8)
   if s==2 or s==3 then after=after+1; if after==4 then save('done') end; return end
   if f==lastf then still=still+1 else lastf=f; still=0 end
+  if TIMEFROM>0 and f>0 and not timeset then timeset=true; flycast.memory.write32(TIMEADDR,TIMEFROM) end
   if #TRACES>0 and f~=traced then traced=f
     local t=assert(io.open(OUT..'/trace.txt','a')); local line=tostring(f)
     for _,a in ipairs(TRACES) do line=line..' '..flycast.memory.read32(a) end
@@ -148,6 +160,67 @@ def slab_report(data, code, what='failure'):
     return '\n'.join(lines)
 
 
+def timing_report(data):
+    frames, start = struct.unpack_from('<2I', data)
+    sums = struct.unpack_from('<15I', data, 8)
+    maxima = struct.unpack_from('<15I', data, 68)
+    draw = struct.unpack_from('<96I', data, 128)
+    goal = struct.unpack_from('<96I', data, 512)
+    n = min(frames - start, 96)
+    if n <= 0:
+        return 'timing: no frames in the window'
+    med = lambda v: sorted(v[:n])[n // 2] / 1000
+    f = frames - start
+    lines = [f'timing: draw frames {start} to {frames - 1}; median logic {med(goal):.1f} ms, '
+             f'draw {med(draw):.1f} ms, frame {med([a + b for a, b in zip(goal, draw)]):.1f} ms']
+    lines.append('  average ' + '  '.join(f'{STAGES[k]} {sums[k] / f / 1000:.1f}' for k in range(15)))
+    lines.append('  max     ' + '  '.join(f'{STAGES[k]} {maxima[k] / 1000:.1f}' for k in range(15)))
+    if len(data) >= 1152:
+        inst = struct.unpack_from('<3I', data, 1128)
+        base = struct.unpack_from('<3I', data, 1140)
+        lines.append('  instances OP/PT/TR ' + ' '.join(f'{v / f / 1000:.1f}' for v in inst)
+                     + '  terrain ' + ' '.join(f'{v / f / 1000:.1f}' for v in base))
+    return chr(10).join(lines)
+
+
+def process_report(data, frames):
+    count, other = struct.unpack_from('<2I', data)
+    rows = []
+    for i in range(min(count, 160)):
+        _, us, calls = struct.unpack_from('<3I', data, 8 + 32 * i)
+        text = data[8 + 32 * i + 12:8 + 32 * i + 32].split(b'\x00')[0].decode('latin-1')
+        rows.append((us, calls, text))
+    rows.sort(reverse=True)
+    total = sum(r[0] for r in rows) + other
+    lines = [f'processes: {total / max(frames, 1) / 1000:.1f} ms a frame in {count} names (other {other / max(frames, 1) / 1000:.1f})']
+    for us, calls, text in rows[:25]:
+        lines.append(f'  {us / max(frames, 1) / 1000:6.2f} ms  {calls / max(frames, 1):5.1f} runs  {text}')
+    return chr(10).join(lines)
+
+
+def profile_report(data, pcs, code):
+    state, samples, lost, goal, unnamed, functions = struct.unpack_from('<6I', data)
+    if state != 2 or not samples:
+        return f'profile: state {state}, {samples} samples (not finished)'
+    rows = {}
+    for i in range(min(functions, 192)):
+        _, count = struct.unpack_from('<2I', data, 24 + 36 * i)
+        name = data[24 + 36 * i + 8:24 + 36 * i + 36].split(bytes(1))[0].decode('latin-1') or '(unnamed GOAL)'
+        rows['GOAL ' + name] = rows.get('GOAL ' + name, 0) + count
+    for i in range(2048):
+        key, count = struct.unpack_from('<I', pcs, 4 * i)[0], struct.unpack_from('<I', pcs, 8192 + 4 * i)[0]
+        if key and count:
+            name = function_at(code, (key << 5) & 0xffffffff).split('+')[0]
+            if key >> 31:
+                name = 'mem* from ' + name
+            rows[name] = rows.get(name, 0) + count
+    lines = [f'profile: {samples} samples, {lost} lost; GOAL code {100 * goal / samples:.1f}% '
+             f'({functions} functions, {100 * unnamed / samples:.1f}% unnamed)']
+    for name, count in sorted(rows.items(), key=lambda kv: -kv[1])[:40]:
+        lines.append(f'  {100 * count / samples:5.1f}%  {name}')
+    return chr(10).join(lines)
+
+
 def heap_report(data):
     low, low_frame, samples, loads = struct.unpack_from('<4I', data)
     lines = [f'KOS heap: low water {low} at frame {low_frame} ({samples} samples)']
@@ -173,6 +246,8 @@ def main():
     parser.add_argument('--audio', action='store_true',
                         help="capture what Flycast plays to sdlaudio.raw (SDL's disk driver: 16-bit stereo 44.1 kHz)")
     parser.add_argument('--dump', nargs=2, action='append', default=[], metavar=('SYMBOL', 'BYTES'))
+    parser.add_argument('--time-from', type=int, default=0,
+                        help='draw frame where dc_level_frame_timing starts; prints its report')
     parser.add_argument('--gdi', action='store_true', help='rebuild build/play-gdi first')
     parser.add_argument('--ip-template', type=Path, default=HERE.parents[2] / 'kos-source/utils/makeip/rsrc/templates/ip.tmpl')
     parser.add_argument('--output', type=Path, default=HERE / 'build/trip')
@@ -194,6 +269,12 @@ def main():
             dumps.append((name, SLAB_FAIL_BYTES))
     if 'dc_level_heap_watch' in table:
         dumps.append(('dc_level_heap_watch', HEAP_WATCH_BYTES))
+    if args.time_from:
+        dumps.append(('dc_level_frame_timing', TIMING_BYTES))
+        if 'dc_goal_process_time' in table:
+            dumps.append(('dc_goal_process_time', PROCESS_TIME_BYTES))
+        if 'dc_level_profile' in table:
+            dumps += [('dc_level_profile', PROFILE_BYTES), ('dc_level_profile_pcs', PROFILE_PCS_BYTES)]
     dumps += [(name, int(size)) for name, size in args.dump]
     for name, _ in dumps:
         if name not in table:
@@ -211,6 +292,8 @@ def main():
            .replace('GOAL_NAME', json.dumps(args.goal)).replace('GOTO_FRAME', str(args.goto_frame))
            .replace('STOP_FRAME', str(args.stop_frame)).replace('STALL_VBLANKS', str(args.stall))
            .replace('END_CHORD', str(END_CHORD))
+           .replace('TIME_FROM', str(args.time_from))
+           .replace('TIME_ADDR', str(table.get('dc_level_time_from', (0, 0))[0]))
            .replace('TRACE_LIST', '{' + ','.join(str(table[t.split(':')[0]][0] + int(t.split(':')[1] if ':' in t else 0)) for t in args.trace) + '}')
            .replace('DUMP_LIST', '{' + ','.join('{%s,%d,%d}' % (json.dumps(n), table[n][0], b) for n, b in dumps) + '}'))
     (out / 'trip.lua').write_text(lua)
@@ -256,6 +339,15 @@ def main():
     print(f'{args.goal or "(no goal)"}: {done.read_text()}; checks {passed}/{total}'
           + (f'; first failure {failed}: {text}' if passed != total or state == 3 else ''))
     print(f'frames {metrics[0]} drawn {metrics[2]} slab peak {metrics[3]} slab failures {metrics[4]}')
+    if args.time_from and (out / 'dc_level_frame_timing.bin').is_file():
+        timing = (out / 'dc_level_frame_timing.bin').read_bytes()
+        print(timing_report(timing))
+        if (out / 'dc_goal_process_time.bin').is_file():
+            frames, start = struct.unpack_from('<2I', timing)
+            print(process_report((out / 'dc_goal_process_time.bin').read_bytes(), frames - start))
+        if (out / 'dc_level_profile.bin').is_file():
+            print(profile_report((out / 'dc_level_profile.bin').read_bytes(),
+                                 (out / 'dc_level_profile_pcs.bin').read_bytes(), code))
     if metrics[4] and (out / 'dc_arena_slab_fail.bin').is_file():
         report = slab_report((out / 'dc_arena_slab_fail.bin').read_bytes(), code)
         (out / 'slab_failure.txt').write_text(report + '\n')

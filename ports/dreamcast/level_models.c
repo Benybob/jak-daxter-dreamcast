@@ -9,6 +9,7 @@
 #ifdef DC_LEVEL_DRAW
 #include "level_models.h"
 #include <kos.h>
+#include <dc/fmath_base.h>
 #include <malloc.h>
 #include <math.h>
 #include <stdio.h>
@@ -63,12 +64,13 @@ static unsigned kept_count;
  * vertex is in front of the near plane and within the guard band, else the
  * view position; and flags. One skin, one viewport test and one divide per
  * vertex serve every triangle that uses it (as instance_pass.c). */
-enum {VERTEX_GUARD=0x80};  /* else the low five bits are the planes it is clearly outside */
+enum {VERTEX_GUARD=0x80,VERTEX_DONE=0x40};  /* else the low five bits are the planes it is clearly outside */
 static float (*scratch)[3];
 static uint8_t *vertex_flags;
 static uint32_t scratch_verts;
-/* The kept model scratch and V now hold (NULL: none): a model drawn in more
- * than one list is skinned once a frame, in the first. */
+/* The kept model whose joints V and scratch now hold (NULL: none). A vertex
+ * is skinned the first time a triangle of the list being drawn uses it
+ * (VERTEX_DONE), so a model in two lists skins each list's own vertices. */
 static const kept *skinned;
 static uint32_t frame_triangles;
 static int frame_jak,frame_actor,frame_daxter;
@@ -459,9 +461,10 @@ static void skin(const model *m,uint32_t i,float o[3]){
  for(k=0;k<3;++k){const float *q;float f;
   if(!w[k])continue;
   q=V[v->joint[k]];f=w[k]*(1.f/255.f);
-  o[0]+=f*(q[0]*p[0]+q[1]*p[1]+q[2]*p[2]+q[3]);
-  o[1]+=f*(q[4]*p[0]+q[5]*p[1]+q[6]*p[2]+q[7]);
-  o[2]+=f*(q[8]*p[0]+q[9]*p[1]+q[10]*p[2]+q[11]);}
+  /* one fipr per row: the SH-4's four-term inner product */
+  o[0]+=f*__fipr(q[0],q[1],q[2],q[3],p[0],p[1],p[2],1.f);
+  o[1]+=f*__fipr(q[4],q[5],q[6],q[7],p[0],p[1],p[2],1.f);
+  o[2]+=f*__fipr(q[8],q[9],q[10],q[11],p[0],p[1],p[2],1.f);}
 }
 /* The planes a view position is clearly outside of, by dc_render_clip_viewport's
  * own single-precision test (instance_pass.c clearly_outside). */
@@ -478,6 +481,16 @@ static unsigned outside_planes(float x,float y,float z){
   if(a+b2< -((fabsf(a)+fabsf(b2))*(4.f*1.1920928955078125e-7f)))mask|=1u<<plane;
  }
  return mask;
+}
+/* One vertex skinned, tested and, inside the guard band, projected. */
+static void project(const model *m,uint32_t i){
+ float o[3];
+ skin(m,i,o);++dc_level_model_metrics.skinned_verts;
+ if(o[2]>=DC_SCENE_NEAR&&o[2]<=4e6f){float inv=1.f/o[2],px=320.f+390.f*o[0]*inv,py=260.f-390.f*o[1]*inv;
+  if(px>=-1024.f&&px<=1664.f&&py>=-1024.f&&py<=1504.f){
+   scratch[i][0]=px;scratch[i][1]=py;scratch[i][2]=inv;vertex_flags[i]=VERTEX_GUARD|VERTEX_DONE;return;}
+ }
+ vertex_flags[i]=(uint8_t)(outside_planes(o[0],o[1],o[2])|VERTEX_DONE);
 }
 static uint32_t tint(uint32_t argb,const uint16_t m[4]){
  uint32_t a=((argb>>24)*m[3])>>8,r=(((argb>>16)&255u)*m[0])>>8,g=(((argb>>8)&255u)*m[1])>>8,b=((argb&255u)*m[2])>>8;
@@ -498,22 +511,12 @@ int dc_level_models_draw(dc_goal_runtime *rt,const dc_instance_camera *cam,int l
   kept *kp=&frame_kept[e];model *m=&models[kp->model];uint32_t i,start;const void *current=NULL;
   if(!(m->lists&(1u<<li)))continue;
   if(kp!=skinned){
-  skinned=NULL;
-  if(!joints(rt,m,kp->proc,b,cam)){++dc_level_model_metrics.joint_misses;continue;}
+   skinned=NULL;
+   if(!joints(rt,m,kp->proc,b,cam)){++dc_level_model_metrics.joint_misses;continue;}
+   skinned=kp;
+  }
+  memset(vertex_flags,0,m->verts);
   start=(uint32_t)timer_us_gettime64();
-  for(i=0;i<m->verts;++i){
-   float o[3];
-   skin(m,i,o);
-   vertex_flags[i]=0;
-   if(o[2]>=DC_SCENE_NEAR&&o[2]<=4e6f){float inv=1.f/o[2],px=320.f+390.f*o[0]*inv,py=260.f-390.f*o[1]*inv;
-    if(px>=-1024.f&&px<=1664.f&&py>=-1024.f&&py<=1504.f){
-     scratch[i][0]=px;scratch[i][1]=py;scratch[i][2]=inv;vertex_flags[i]=VERTEX_GUARD;continue;}
-   }
-   vertex_flags[i]=(uint8_t)outside_planes(o[0],o[1],o[2]);
-  }
-  {uint32_t us=(uint32_t)timer_us_gettime64()-start;if(us>dc_level_model_metrics.skin_us_max)dc_level_model_metrics.skin_us_max=us;}
-  skinned=kp;
-  }
   if(!kp->drawn){kp->drawn=1;++dc_level_model_metrics.drawn;if(kp->target)frame_jak=1;else frame_actor=1;
    if(!strcmp(m->name,SIDEKICK_MODEL))frame_daxter=1;}
   for(i=0;i<m->batch_count;++i){
@@ -524,6 +527,7 @@ int dc_level_models_draw(dc_goal_runtime *rt,const dc_instance_camera *cam,int l
    for(k=0;k<bt->count;k+=3){
     const uint16_t *ix=&m->ix[bt->first+k];dc_clip_vertex input[3],poly[DC_RENDER_CLIP_CAP];
     float px[DC_RENDER_CLIP_CAP],py[DC_RENDER_CLIP_CAP],pz[DC_RENDER_CLIP_CAP];unsigned j;int n,fan;
+    for(j=0;j<3;++j)if(!(vertex_flags[ix[j]]&VERTEX_DONE))project(m,ix[j]);
     const unsigned f0=vertex_flags[ix[0]],f1=vertex_flags[ix[1]],f2=vertex_flags[ix[2]];
     if(f0&f1&f2&VERTEX_GUARD){  /* the PVR clips it to the screen */
      for(j=0;j<3;++j){const float *s=scratch[ix[j]];const dsk_vertex *v=&m->v[ix[j]];pvr_vertex_t *pv=pvr_dr_target(dr);
@@ -553,6 +557,8 @@ int dc_level_models_draw(dc_goal_runtime *rt,const dc_instance_camera *cam,int l
     }
    }
   }
+  {uint32_t us=(uint32_t)timer_us_gettime64()-start;if(us>dc_level_model_metrics.skin_us_max)dc_level_model_metrics.skin_us_max=us;
+   ++dc_level_model_metrics.skins;dc_level_model_metrics.skin_us+=us;}
  }
  if(frame_triangles>dc_level_model_metrics.max_triangles)dc_level_model_metrics.max_triangles=frame_triangles;
  rt->error=prior;return 1;

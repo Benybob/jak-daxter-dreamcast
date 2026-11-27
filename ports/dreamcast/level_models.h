@@ -17,7 +17,7 @@
  *
  * dc_level_models_draw draws the kept processes' batches of one PVR list
  * (opaque, punch-through or translucent) with the instance pass camera,
- * clipped and projected as instance_pass.c does. --dump dc_level_model_metrics 128 */
+ * clipped and projected as instance_pass.c does. --dump dc_level_model_metrics 148 */
 #ifndef DC_LEVEL_MODELS_H
 #define DC_LEVEL_MODELS_H
 #include <stddef.h>
@@ -32,6 +32,7 @@ typedef struct {
  char missing_name[32]; /* the first merc model a process showed that the bundle lacks */
  uint32_t daxter_frames; /* frames that drew the sidekick (Daxter on Jak's shoulder) */
  uint32_t vram_geometry; /* model loads whose geometry went to VRAM (no KOS heap room) */
+ uint32_t skins,skinned_verts,skin_us; /* model skins, their vertices and their time, summed */
 } dc_level_model_metrics_t;
 extern volatile dc_level_model_metrics_t dc_level_model_metrics;
 

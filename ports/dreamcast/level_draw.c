@@ -15,6 +15,7 @@
 #include <stdarg.h>
 #include "goal_runtime.h"
 #include "goal_module.h"
+#include "goal_bridge.h"
 #include "render_base.h"
 #include "render_block_cache.h"
 #include "instance_cells.h"
@@ -85,7 +86,10 @@ volatile struct {
  * skinned models' share of 7-9 (counted in both), 14 the kernel-dispatcher
  * call alone (dc_level_time_dispatch, part of 12). frame_us is
  * stages 0-11 of each of the first 96 draw frames, goal_us stage 12.
- * --dump dc_level_frame_timing 1128 */
+ * dc_level_time_from, when a script sets it, moves that window: the sums,
+ * maxima and per-frame arrays start again at that draw frame, and pad holds
+ * it (level_trip.py --time-from). --dump dc_level_frame_timing 1152 */
+volatile uint32_t dc_level_time_from;
 enum {TIME_STAGES=15,TIME_FRAMES=96};
 volatile struct {
  uint32_t frames,pad;uint32_t sum_us[TIME_STAGES],max_us[TIME_STAGES];
@@ -93,8 +97,90 @@ volatile struct {
  uint32_t submitted[3],triangles[3];  /* instance triangles per list, summed */
  uint16_t code_walks[TIME_FRAMES];    /* code-registry walks in each GOAL frame (goal_module.c) */
  uint32_t lods[4];                    /* instances drawn at each LOD, summed */
+ uint32_t instance_us[3],base_us[3];  /* the instances' and the terrain's share of each list, summed */
 } dc_level_frame_timing;
 static uint64_t time_at,time_frame_start,time_last_end;
+/* A sampling profile of the timing window (level_trip.py --time-from): TMU1,
+ * which KOS uses only for timer_spin_sleep, interrupts PROFILE_HZ times a
+ * second and the handler counts the interrupted pc in 32-byte buckets. When
+ * the window's 96 frames are in, sampling stops and the buckets in GOAL code
+ * (the arena and the resident region) are summed by the code registry's
+ * function names into dc_level_profile; the rest are native code, for the
+ * script to name with nm. --dump dc_level_profile 6944 and
+ * --dump dc_level_profile_pcs 16384 */
+enum {PROFILE_HZ=4000,PROFILE_SLOTS=2048,PROFILE_FUNCS=192};
+volatile struct {uint32_t key[PROFILE_SLOTS],count[PROFILE_SLOTS];} dc_level_profile_pcs;
+volatile struct {
+ uint32_t state,samples,lost,goal_samples,unnamed,functions;  /* state 1 sampling, 2 done */
+ struct {uint32_t symbol,count;char name[28];} f[PROFILE_FUNCS];
+ uint32_t pad[2];
+} dc_level_profile;
+static uintptr_t profile_mem[2][2];  /* memcpy (with memset after it) and memmove: charged to the caller */
+static void profile_tick(irq_t source,irq_context_t *context,void *data){
+ uint32_t pc=context->pc,key,h;unsigned n;
+ if((pc>=profile_mem[0][0]&&pc<profile_mem[0][1])||(pc>=profile_mem[1][0]&&pc<profile_mem[1][1]))
+  pc=context->pr|1u;  /* odd: "in mem* called from" */
+ key=pc>>5|(pc&1u)<<31;h=(key*2654435761u)>>21;
+ (void)source;(void)data;
+ timer_clear(TMU1);
+ ++dc_level_profile.samples;
+ for(n=0;n<32u;++n){uint32_t i=(h+n)&(PROFILE_SLOTS-1u);
+  if(dc_level_profile_pcs.key[i]==key){++dc_level_profile_pcs.count[i];return;}
+  if(!dc_level_profile_pcs.key[i]){dc_level_profile_pcs.key[i]=key;dc_level_profile_pcs.count[i]=1;return;}}
+ ++dc_level_profile.lost;
+}
+static void profile_start(void){
+ profile_mem[0][0]=(uintptr_t)&memcpy;profile_mem[0][1]=profile_mem[0][0]+0x200u;
+ profile_mem[1][0]=(uintptr_t)&memmove;profile_mem[1][1]=profile_mem[1][0]+0x100u;
+ irq_set_handler(EXC_TMU1_TUNI1,profile_tick,NULL);
+ dc_level_profile.state=1;
+ timer_prime(TMU1,PROFILE_HZ,1);timer_start(TMU1);
+}
+/* GOAL address of a native pc in the arena or the resident region, or 0. */
+static uint32_t profile_goal(const dc_goal_runtime *rt,uint32_t pc){
+ uintptr_t a=(uintptr_t)((pc&0xe0000000u)?pc:pc|0x80000000u);  /* GOAL code runs in the P0 mirror (0x0c...) */
+ if(rt->memory && a>=(uintptr_t)rt->memory && a<(uintptr_t)rt->memory+rt->capacity)return rt->base+(uint32_t)(a-(uintptr_t)rt->memory);
+ if(rt->resident_memory && a>=(uintptr_t)rt->resident_memory && a<(uintptr_t)rt->resident_memory+rt->resident_capacity)
+  return rt->resident_base+(uint32_t)(a-(uintptr_t)rt->resident_memory);
+ return 0;
+}
+static void profile_stop(dc_goal_runtime *rt){
+ static uint32_t at_goal[PROFILE_SLOTS];static uint16_t slot_of[PROFILE_SLOTS];
+ unsigned n=0,i,j;uint32_t record=rt->code_registry_head,walked;enum dc_goal_error prior=rt->error;
+ timer_stop(TMU1);timer_disable_ints(TMU1);
+ /* the GOAL buckets, by address */
+ for(i=0;i<PROFILE_SLOTS;++i){uint32_t g;
+  if(!dc_level_profile_pcs.key[i] || (dc_level_profile_pcs.key[i]>>31) || !(g=profile_goal(rt,dc_level_profile_pcs.key[i]<<5)))continue;
+  for(j=n;j && at_goal[j-1]>g;--j){at_goal[j]=at_goal[j-1];slot_of[j]=slot_of[j-1];}
+  at_goal[j]=g;slot_of[j]=(uint16_t)i;++n;
+  dc_level_profile.goal_samples+=dc_level_profile_pcs.count[i];}
+ /* each registered function's buckets (a bucket may start up to 31 bytes before it) */
+ for(walked=0;record && walked<rt->code_registry_count;++walked){
+  uint32_t r[4];const void *q=dc_goal_resolve(rt,record,16);unsigned lo=0,hi=n;
+  if(!q)break;
+  memcpy(r,q,16);
+  while(lo<hi){unsigned mid=(lo+hi)/2u;if(at_goal[mid]+32u<=r[0])lo=mid+1u;else hi=mid;}
+  for(i=lo;i<n && at_goal[i]<r[0]+r[1];++i){uint32_t c=dc_level_profile_pcs.count[slot_of[i]];unsigned k;
+   if(!c)continue;
+   for(k=0;k<dc_level_profile.functions && dc_level_profile.f[k].symbol!=r[2];++k){}
+   if(k==dc_level_profile.functions){
+    const char *name;unsigned m;
+    if(k>=PROFILE_FUNCS)continue;
+    dc_level_profile.f[k].symbol=r[2];dc_level_profile.f[k].count=0;
+    name=r[2]?dc_goal_symbol_name(rt,r[2]):NULL;
+    for(m=0;m<27u && name && name[m];++m)dc_level_profile.f[k].name[m]=name[m];
+    dc_level_profile.f[k].name[m]=0;
+    ++dc_level_profile.functions;}
+   dc_level_profile.f[k].count+=c;
+   dc_level_profile_pcs.count[slot_of[i]]=0;  /* named: not counted twice */
+  }
+  record=r[3];
+ }
+ for(i=0;i<n;++i)dc_level_profile.unnamed+=dc_level_profile_pcs.count[slot_of[i]];
+ /* what is left in the table is native code (and unnamed GOAL buckets, now 0) */
+ rt->error=prior;
+ dc_level_profile.state=2;
+}
 static void time_stage(unsigned stage){
  uint64_t now=timer_us_gettime64();uint32_t us=(uint32_t)(now-time_at);
  dc_level_frame_timing.sum_us[stage]+=us;
@@ -379,9 +465,12 @@ int dc_level_draw_frame(dc_goal_runtime *rt){
  for(i=0;i<sizeof lists/sizeof lists[0];++i){
   ok&=pvr_list_begin(lists[i])==0;
   if(lists[i]==PVR_LIST_OP_POLY)ok&=dc_level_ocean_draw(rt,&ic,c.eye);
-  if(window.count)ok&=dc_render_base_draw(&bank,&frame,lists[i],&base);
-  {uint32_t s0=inst.submitted,t0=inst.triangles;
+  {uint64_t t0=timer_us_gettime64();
+   if(window.count)ok&=dc_render_base_draw(&bank,&frame,lists[i],&base);
+   dc_level_frame_timing.base_us[i]+=(uint32_t)(timer_us_gettime64()-t0);}
+  {uint32_t s0=inst.submitted,t0=inst.triangles;uint64_t i0=timer_us_gettime64();
    if(lists[i]!=PVR_LIST_TR_POLY)ok&=dc_instance_draw_list(&pkg,&ic,view,&inst,lists[i],materials,FLY_MATERIAL_SLOTS);
+   dc_level_frame_timing.instance_us[i]+=(uint32_t)(timer_us_gettime64()-i0);
    dc_level_frame_timing.submitted[i]+=inst.submitted-s0;
    if(lists[i]==PVR_LIST_OP_POLY){unsigned k;for(k=0;k<4;++k)dc_level_frame_timing.lods[k]+=inst.lod_instances[k];}dc_level_frame_timing.triangles[i]+=inst.triangles-t0;}
   {uint64_t m0=timer_us_gettime64();uint32_t us;
@@ -402,9 +491,21 @@ int dc_level_draw_frame(dc_goal_runtime *rt){
  time_stage(11);
  {uint32_t n=dc_level_frame_timing.frames++,goal=time_last_end?(uint32_t)(time_frame_start-time_last_end):0;
   if(time_last_end){dc_level_frame_timing.sum_us[12]+=goal;if(goal>dc_level_frame_timing.max_us[12])dc_level_frame_timing.max_us[12]=goal;}
-  if(n<TIME_FRAMES){static uint32_t walks;
-   dc_level_frame_timing.frame_us[n]=(uint32_t)(time_at-time_frame_start);dc_level_frame_timing.goal_us[n]=goal;
-   dc_level_frame_timing.code_walks[n]=(uint16_t)(dc_goal_code_walks-walks);walks=dc_goal_code_walks;}
+  {uint32_t from=dc_level_time_from,k=n-(from&&n>=from?from:0);static uint32_t walks;
+   if(from&&n>=from&&k==TIME_FRAMES-1u&&dc_level_profile.state==1)profile_stop(rt);
+   if((!from||n>=from)&&k<TIME_FRAMES){
+    dc_level_frame_timing.frame_us[k]=(uint32_t)(time_at-time_frame_start);dc_level_frame_timing.goal_us[k]=goal;
+    dc_level_frame_timing.code_walks[k]=(uint16_t)(dc_goal_code_walks-walks);}
+   walks=dc_goal_code_walks;
+   if(from&&n+1u==from){unsigned j;  /* the window starts with the next frame */
+    for(j=0;j<TIME_STAGES;++j)dc_level_frame_timing.sum_us[j]=dc_level_frame_timing.max_us[j]=0;
+    for(j=0;j<3;++j)dc_level_frame_timing.submitted[j]=dc_level_frame_timing.triangles[j]=0;
+    for(j=0;j<4;++j)dc_level_frame_timing.lods[j]=0;
+    for(j=0;j<3;++j)dc_level_frame_timing.instance_us[j]=dc_level_frame_timing.base_us[j]=0;
+    dc_level_frame_timing.pad=from;
+    profile_start();
+    {volatile uint32_t *w=(volatile uint32_t *)&dc_goal_process_time;for(j=0;j<sizeof dc_goal_process_time/4u;++j)w[j]=0;}
+    dc_goal_process_time.on=1;}}
   time_last_end=time_at;}
  CHECK(pvr_get_stats(&stats),0,"level draw PVR stats");
  if((uint32_t)stats.vtx_buffer_used_max>dc_level_draw_metrics.max_vertex_bytes)
@@ -488,7 +589,7 @@ static uint64_t results_start_ms;
 static int results_row;
 static uint32_t median_of(const volatile uint32_t *v,unsigned from,unsigned to){
  uint32_t a[TIME_FRAMES];unsigned n=0,i,j;
- for(i=from;i<to&&i<TIME_FRAMES&&i<dc_level_frame_timing.frames;++i)a[n++]=v[i];
+ for(i=from;i<to&&i<TIME_FRAMES&&i<dc_level_frame_timing.frames-dc_level_frame_timing.pad;++i)a[n++]=v[i];
  if(!n)return 0;
  for(i=1;i<n;++i){uint32_t x=a[i];for(j=i;j&&a[j-1]>x;--j)a[j]=a[j-1];a[j]=x;}
  return n&1?a[n/2]:(a[n/2-1]+a[n/2])/2u;
@@ -509,7 +610,7 @@ static void screen(uint16_t background){
 }
 #define MS(us) (unsigned)((us)/1000u),(unsigned)((us)%1000u/100u)
 static void page_summary(const char *why,uint16_t background){
- const volatile uint32_t *t=results_t;unsigned frames=dc_level_frame_timing.frames,f=frames?frames:1,k;
+ const volatile uint32_t *t=results_t;unsigned frames=dc_level_frame_timing.frames-dc_level_frame_timing.pad,f=frames?frames:1,k;
  uint32_t goal=median_of(dc_level_frame_timing.goal_us,40,96),draw=median_of(dc_level_frame_timing.frame_us,40,96);
  uint32_t total=goal+draw;
  screen(background);

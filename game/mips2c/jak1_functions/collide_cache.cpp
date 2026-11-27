@@ -523,7 +523,11 @@ extern "C" {
 volatile u32 dc_m27_checked, dc_m27_mismatches, dc_m27_calls;
 volatile u32 dc_m26_checked, dc_m26_mismatches, dc_m29_checked, dc_m29_mismatches;
 }
-static inline void m27_ld(s32* d, u32 a) { memcpy(d, (const void*)(uintptr_t)a, 16); }
+/* Aligned operands (MIPS lq/lw would trap otherwise): GCC moves words inline
+ * instead of calling memcpy, which -fno-builtin and SH-4's alignment rules
+ * otherwise leave to the library. The triangle output (+4908) is 4-aligned. */
+#define M27_AT(a, n) __builtin_assume_aligned((void*)(uintptr_t)(a), n)
+static inline void m27_ld(s32* d, u32 a) { __builtin_memcpy(d, M27_AT(a, 16), 16); }
 static inline bool m27_out(const s32* A, const s32* B, const s32* C, const s32* lo, const s32* hi) {
   for (int k = 0; k < 3; ++k) {
     s32 mn = A[k] < B[k] ? A[k] : B[k], mx = A[k] > B[k] ? A[k] : B[k];
@@ -534,12 +538,12 @@ static inline bool m27_out(const s32* A, const s32* B, const s32* C, const s32* 
   return false;
 }
 static inline void m27_tri(u32 out, u32 a, u32 b, u32 cc, u32 pat) {
-  u8* o = (u8*)(uintptr_t)out;
-  memcpy(o, (const void*)(uintptr_t)(a + 16), 16);
-  memcpy(o + 16, (const void*)(uintptr_t)(b + 16), 16);
-  memcpy(o + 32, (const void*)(uintptr_t)(cc + 16), 16);
-  memset(o + 48, 0, 16);
-  memcpy(o + 48, &pat, 4);
+  u8* o = (u8*)M27_AT(out, 4);
+  __builtin_memcpy(o, M27_AT(a + 16, 16), 16);
+  __builtin_memcpy(o + 16, M27_AT(b + 16, 16), 16);
+  __builtin_memcpy(o + 32, M27_AT(cc + 16, 16), 16);
+  __builtin_memset(o + 48, 0, 16);
+  __builtin_memcpy(o + 48, &pat, 4);
 }
 /* The count to store at gp (max when the cache filled, as block_17 stores). */
 static u32 m27_walk(u32 spad, u32 bounds, u32 strips, u32 pats, u32 patidx, u32 mask, u32 count, u32 max,
@@ -555,7 +559,7 @@ static u32 m27_walk(u32 spad, u32 bounds, u32 strips, u32 pats, u32 patidx, u32 
     m27_ld(vB, B + bounds);
     m27_ld(vC, C + bounds);
     u32 pat;
-    memcpy(&pat, (const void*)(uintptr_t)(pats + 4u * *t2), 4);
+    __builtin_memcpy(&pat, M27_AT(pats + 4u * *t2, 4), 4);
     if (!m27_out(vA, vB, vC, lo, hi)) {
       if (count == max) return max;
       if (!(pat & mask)) { m27_tri(out, A, B, C, pat); out += 64; ++count; }
@@ -567,15 +571,15 @@ static u32 m27_walk(u32 spad, u32 bounds, u32 strips, u32 pats, u32 patidx, u32 
       s32 k = *a3++;
       if (k == 0) break;
       if (k < 0) k = -k;
-      else { memcpy(vA, vB, 16); A = B; wind = -wind; }
+      else { __builtin_memcpy(vA, vB, 16); A = B; wind = -wind; }
       --k;
       B = C;
-      memcpy(vB, vC, 16);
+      __builtin_memcpy(vB, vC, 16);
       C = spad + 32 * (u32)k;
       m27_ld(vC, C + bounds);
       u32 idx = *t2++;
       if (m27_out(vA, vB, vC, lo, hi)) continue;
-      memcpy(&pat, (const void*)(uintptr_t)(pats + 4u * idx), 4);
+      __builtin_memcpy(&pat, M27_AT(pats + 4u * idx, 4), 4);
       if (pat & mask) continue;
       if (count == max) return max;
       if (wind > 0) m27_tri(out, A, B, C, pat); else m27_tri(out, C, B, A, pat);
@@ -597,19 +601,19 @@ static u32 m27_hash(u32 gp, u32 first, u32 count) {
  * in the translation's order (built with -ffp-contract=off): the same bits. */
 static void m29_transform(u32 work, u32 spad, u32 count) {
   float m[4][4];
-  memcpy(m, (const void*)(uintptr_t)(work + 48), sizeof m);
+  __builtin_memcpy(m, M27_AT(work + 48, 16), sizeof m);
   u32 n = count <= 4 ? 4 : (count + 3u) & ~3u;
   for (u32 i = 0; i < n; ++i) {
     float v[4];
     s32 o[4];
-    memcpy(v, (const void*)(uintptr_t)(spad + 16 + 32 * i), 16);
+    __builtin_memcpy(v, M27_AT(spad + 16 + 32 * i, 16), 16);
     for (int k = 0; k < 4; ++k) {
       float acc = m[3][k] * 1.f;
       acc += m[0][k] * v[0];
       acc += m[1][k] * v[1];
       o[k] = (s32)(acc + m[2][k] * v[2]);
     }
-    memcpy((void*)(uintptr_t)(spad + 4096 + 32 * i), o, 16);
+    __builtin_memcpy(M27_AT(spad + 4096 + 32 * i, 16), o, 16);
   }
 }
 static u32 m29_hash(u32 spad, u32 count) {
