@@ -2628,26 +2628,27 @@ replacement's comparison counter is 0 in both levels: joint transform, box
 test, quaternions, orbiter, particle loop, method 27, 29 and 32, the joint
 decompressor, sp-get-particle, vector distance, length and cross.
 
-Every level's start continue point, frames 400-560 (2026-11-28, after the
-art lookup below; all with every C replacement's comparison counter at 0):
+Every level's start continue point, frames 400-560 (2026-11-28, with 320
+spawned fibers, below; all with every C replacement's comparison counter at
+0 and no import refused; Snow draws to frame 541 in the window):
 
 | continue point | logic ms | draw ms | frame ms |
 |---|---|---|---|
-| beach-start | 24.4 | 15.0 | 39.4 |
-| jungle-start | 61.0 | 47.5 | 108.6 |
-| misty-start | 41.4 | 42.9 | 84.3 |
-| firecanyon-start | 18.3 | 22.5 | 40.8 |
-| village2-start | 41.7 | 41.1 | 82.8 |
-| sunken-start | 59.7 | 47.4 | 107.0 |
-| swamp-start | 32.9 | 22.9 | 55.8 |
-| rolling-start | 23.0 | 18.5 | 41.6 |
-| ogre-start | 27.6 | 26.1 | 53.7 |
-| village3-start | 51.2 | 41.7 | 93.1 |
-| snow-start | 36.6 | 20.7 | 57.4 |
-| robocave-start | 68.3 | 45.4 | 113.7 |
-| lavatube-start | 25.9 | 24.4 | 50.3 |
-| citadel-start | 56.9 | 30.2 | 87.2 |
-| finalboss-start | 19.5 | 19.9 | 39.5 |
+| beach-start | 24.0 | 15.0 | 39.0 |
+| jungle-start | 66.4 | 53.7 | 120.3 |
+| misty-start | 40.8 | 42.9 | 83.7 |
+| firecanyon-start | 18.0 | 22.5 | 40.5 |
+| village2-start | 41.1 | 41.1 | 82.3 |
+| sunken-start | 60.9 | 49.6 | 110.5 |
+| swamp-start | 32.3 | 22.9 | 55.3 |
+| rolling-start | 22.6 | 18.5 | 41.1 |
+| ogre-start | 27.1 | 26.1 | 53.2 |
+| village3-start | 50.0 | 41.7 | 91.9 |
+| snow-start | 46.7 | 40.4 | 87.9 |
+| robocave-start | 77.2 | 45.4 | 122.7 |
+| lavatube-start | 24.4 | 24.4 | 48.8 |
+| citadel-start | 61.2 | 30.2 | 91.5 |
+| finalboss-start | 19.1 | 19.9 | 39.0 |
 
 Robot Cave's camera probes the collide cache's node tree each frame; the
 translated `collide-probe-node` (a MIPS2C function, 11.5% of the camera's
@@ -2694,6 +2695,21 @@ other op, a branch target, or a store to the slot forgets it. GOAL code
 5,838,285 -> 5,822,193 bytes; Sandover's time is the same (72.4 ms): most
 vector sequences go through swizzles and blends, whose permuted stores leave
 neither register set holding the result.
+
+### Actors that never ran: the spawned-fiber table (2026-11-28)
+
+A process spawned by GOAL gets its native fiber when its thread is first
+resumed (`import_spawned`, goal_bridge.c), from a table of 192. In Robot Cave
+every slot held a live process and 24,461 imports in a run were refused, so
+about 44 actors a frame never ran; Jungle refused 13,599, Sunken 24,400 and
+Citadel 9,013 (Sandover none). A sweep for dead processes' fibers freed one,
+so the table was simply too small. It is now 320 in the level ELF (the registry
+330; 43 KB of bss; the arena ELFs keep 192, as GAME.CGO's last objects need
+that memory there), and `dc_goal_spawned_full` counts refusals: none in any of the 15
+levels. Those levels' logic now includes the actors: Robot Cave 67.4 -> 77.2
+ms, Jungle 61.0 -> 66.4 ms, Sunken 59.7 -> 60.9, Citadel 56.9 -> 61.2, and
+Snow 57.4 -> 87.9 ms a frame. The KOS heap's low water falls from 83.6 KB to
+74.7 KB in Robot Cave (61.6 KB in Citadel).
 
 Next by size, and what each would take:
 

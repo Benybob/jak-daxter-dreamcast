@@ -1538,7 +1538,12 @@ static uint64_t suspend_current(void) {
   return rt->error==DC_GOAL_OK;
 }
 /* Original cpu-thread resume-hook targets: registered native fibers by thread. */
-#define DC_THREAD_FIBERS 200  /* a level's live actors, plus the player, cameras and the display */
+/* a level's live actors (every spawned slot), plus the player, cameras and the display */
+#if defined(DC_ARENA_JAK_PLAYER) && defined(DC_ARENA_COEXIST) && !defined(DC_ARENA_LIVE)  /* the level ELF */
+#define DC_THREAD_FIBERS 330
+#else
+#define DC_THREAD_FIBERS 200
+#endif
 static dc_goal_fiber *thread_fibers[DC_THREAD_FIBERS];
 /* One past the highest slot ever registered (AI-assisted): slots are filled
  * only by dc_goal_register_thread_fiber, so every registered fiber is below it
@@ -1574,7 +1579,15 @@ int dc_goal_unregister_thread_fiber(dc_goal_runtime *rt,dc_goal_fiber *fiber) {
  * shared fake-scratchpad stack is imported (activate's PC-port stack for
  * process-spawn's default *scratch-memory-top*). The extent is the process's own
  * record (allocated-length + 112), noted in the ledger when one is registered. */
-#define DC_SPAWNED_FIBERS 192  /* Geyser Rock with village1: 115 actors born; each slot is 336 bytes of bss */
+/* Geyser Rock with village1: 115 actors born; each slot is 336 bytes of bss.
+ * 192 left Robot Cave, Jungle, Sunken and Citadel short (2026-11-28, AI-assisted):
+ * every slot held a live process and 9,000-24,000 imports a run were refused,
+ * so those actors never ran. */
+#if defined(DC_ARENA_JAK_PLAYER) && defined(DC_ARENA_COEXIST) && !defined(DC_ARENA_LIVE)  /* the level ELF */
+#define DC_SPAWNED_FIBERS 320
+#else  /* the arena ELFs: one level's actors, and GAME.CGO needs the bss */
+#define DC_SPAWNED_FIBERS 192
+#endif
 static dc_goal_fiber spawned_fibers[DC_SPAWNED_FIBERS];
 /* The process status word (+32) is the named symbol; no intern. */
 static int process_status_is(dc_goal_runtime *rt,uint32_t process,const char *name) {
@@ -1584,6 +1597,9 @@ static int process_status_is(dc_goal_runtime *rt,uint32_t process,const char *na
   rt->error=prior;
   return symbol && p && status==symbol;
 }
+/* Imports refused with every spawned slot taken (AI-assisted): that thread's
+ * process does not run. --dump dc_goal_spawned_full 4 */
+volatile uint32_t dc_goal_spawned_full;
 static dc_goal_fiber *import_spawned(dc_goal_runtime *rt,uint32_t thread) {
   const unsigned char *p;uint32_t process,top,length,base,symbol;dc_goal_process_span span;unsigned i;
   enum dc_goal_error prior=rt->error;dc_goal_fiber *f=NULL;
@@ -1595,7 +1611,7 @@ static dc_goal_fiber *import_spawned(dc_goal_runtime *rt,uint32_t thread) {
   memcpy(&length,p,4);
   if(length>UINT32_MAX-112u)return NULL;
   for(i=0;i<DC_SPAWNED_FIBERS && !f;++i)if(spawned_fibers[i].runtime!=rt || !spawned_fibers[i].thread)f=&spawned_fibers[i];
-  if(!f)return NULL;
+  if(!f){++dc_goal_spawned_full;return NULL;}
   if(dc_goal_process_spans_registered(rt)==1 && !dc_goal_process_span_lookup(rt,process,&span)) {
     rt->error=prior;
     if(!dc_goal_process_span_note(rt,process,length+112u,&span))return NULL;
