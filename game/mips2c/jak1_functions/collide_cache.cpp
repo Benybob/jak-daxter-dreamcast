@@ -646,6 +646,7 @@ volatile u32 dc_m26_checked, dc_m26_mismatches, dc_m29_checked, dc_m29_mismatche
 #define M27_AT(a, n) __builtin_assume_aligned((void*)(uintptr_t)(a), n)
 static inline void m27_ld(s32* d, u32 a) { __builtin_memcpy(d, M27_AT(a, 16), 16); }
 static inline bool m27_out(const s32* A, const s32* B, const s32* C, const s32* lo, const s32* hi) {
+  _Pragma("GCC unroll 3")
   for (int k = 0; k < 3; ++k) {
     s32 mn = A[k] < B[k] ? A[k] : B[k], mx = A[k] > B[k] ? A[k] : B[k];
     if (C[k] < mn) mn = C[k];
@@ -724,6 +725,7 @@ static void m29_transform(u32 work, u32 spad, u32 count) {
     float v[4];
     s32 o[4];
     __builtin_memcpy(v, M27_AT(spad + 16 + 32 * i, 16), 16);
+    _Pragma("GCC unroll 4")
     for (int k = 0; k < 4; ++k) {
       float acc = m[3][k] * 1.f;
       acc += m[0][k] * v[0];

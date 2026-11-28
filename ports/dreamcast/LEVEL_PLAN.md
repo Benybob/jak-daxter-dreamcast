@@ -2466,6 +2466,15 @@ Logic 57.5 to 54.0 ms, draw 31.5 to 30.6 ms: Sandover **84.6 ms a frame
 (11.8 fps)**. Unrolling the instance, ocean, sprite and terrain draws' small
 loops as well changed nothing measurable (84.5 ms) and was dropped.
 
+The method 27 walker's and method 29's lane loops (`collide_cache.cpp`) take
+the same pragma: logic 54.0 to 53.3 ms (their comparisons still match).
+
+Tried and dropped: a `__mem-move` that claims destination lines with
+`movca.l` and prefetches the source (logic 53.3 to 54.1 ms: Flycast does not
+model the SH-4's cache, so those instructions only cost); skinning with `ftrv`
+(Sandover's characters change joint on about half of their weighted vertices
+in triangle order, so XMTRX would be reloaded nearly as often as it is used).
+
 Tried and dropped: sending guard-band triangles as strips when the next
 triangle holds the last two vertices (culling is off in every header, so the
 pixels are the same). As exported, 16% of model triangles and 31% of instance
