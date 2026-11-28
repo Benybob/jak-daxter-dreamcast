@@ -2597,8 +2597,29 @@ triangles continue a strip, and the draw did not get faster (34.1 against
 submission is about 6 ms; re-stripping the geometry offline is what could
 recover part of that.
 
-Next by size: the model draw (7.8%), the particle loop (3.6%), the clipper
-(3.1%), collide-probe-instance-tie (2.8%), `__mem-move` (2.4%: each particle
-block goes to the fake scratchpad and back), and the bridge's per-call
-validation (`read32`, `type_fields`, `dc_goal_resolve_other`, about 5%).
+### Where the night left Sandover (2026-11-28)
+
+**75.4 ms a frame (13.3 fps): 46.1 ms of logic and 29.4 ms of draw**, from
+114.3 ms on 2026-11-27 (Spider Cave's continue point: 82.5 ms). Every C
+replacement's comparison counter is 0 in both levels: joint transform, box
+test, quaternions, orbiter, particle loop, method 27, 29 and 32, the joint
+decompressor, sp-get-particle, vector distance, length and cross.
+
+Next by size, and what each would take:
+
+- The draw (about 29 ms) is mostly the PowerVR's per-vertex cost in Flycast:
+  with no guard-band vertices sent at all it is 6 ms shorter, while fewer
+  stores per vertex change nothing. Fewer vertices is the lever: strips need
+  the geometry re-ordered when the levels are staged (a greedy order reaches
+  2.1 vertices a triangle on Sandover's models, from 3).
+- GOAL code (about 16% of the frame) is spread over hundreds of functions;
+  the backend keeps every virtual register in a stack slot, so a cross product
+  is 268 instructions. A register allocator in `lower_sh4_ir.py` would speed
+  all of it, and would be checked by rebuilding every GOAL object.
+- The particle system: the C block loop (3.8%) and its scratchpad copies
+  (3.2%) process memory GOAL copies in and out; in-place processing would
+  change what callbacks see, so it stays a copy.
+- The bridge's per-process work (`thread_resume`, `reset_and_call`,
+  `current_process`, the diagnostic heartbeat): a few percent, in pieces of
+  0.1-0.3 ms each.
 
