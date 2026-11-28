@@ -1424,7 +1424,7 @@ static void jak_beat(uint32_t site,uint32_t process,uint32_t thread,uint32_t pha
      static struct {uint32_t process,type_address,name;char type_name[24],process_name[24];} names[64];
      const unsigned char *tag=process>=8u?dc_goal_resolve(rt,process-4u,4):NULL,*type=NULL,*text=NULL;
      uint32_t type_address=0,symbol=0,length=0;const char *n=NULL;size_t k=0;
-     unsigned slot_n=(process>>4)&63u;
+     unsigned slot_n=((process>>4)^(process>>10)^(process>>16))&63u;  /* processes sit at large alignments: mix the bits */
      if(tag)type_address=dc_goal_load_word(tag);
      if(!(names[slot_n].process==process && names[slot_n].type_address==type_address && names[slot_n].name==name &&
           process)) {

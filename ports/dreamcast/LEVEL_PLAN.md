@@ -2561,6 +2561,12 @@ translated file's C version of a function can be a slot's `direct` path in
 `dc_run` makes still runs first. Logic 47.9 to 46.5 ms: Sandover **75.8 ms
 a frame (13.2 fps)**.
 
+The thread-stack `inspect` (about 110 a frame) remembers its two type checks
+(the thread type and the installed cpu-thread type) the same way; its schema
+and the thread's own type are still checked every call, as the host
+thread-stack check's corrupted-schema case requires (4,216 of 4,216 pass).
+Logic 46.5 to 46.2 ms: Sandover **75.5 ms a frame**.
+
 Also measured and left: the store queue taking 64-bit `fmov` stores (six
 writes a vertex instead of eight) changes nothing in Flycast, whose cost is
 per 32-byte vertex.

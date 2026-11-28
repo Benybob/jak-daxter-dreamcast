@@ -56,10 +56,18 @@ static int inspect(dc_goal_runtime *rt,uint32_t process,uint32_t reservation,
   thread_type=dc_goal_symbol_value(rt,rt->s7+(uint32_t)DC_FIX_SYM_THREAD_TYPE);
   symbol=dc_goal_find(rt,"cpu-thread");
   installed=symbol?dc_goal_symbol_value(rt,symbol):0;
-  if(!thread_type || dc_goal_type_of(rt,thread_type)!=rt->type_type ||
-     !installed || dc_goal_type_of(rt,installed)!=rt->type_type) {
-    rt->error=DC_GOAL_BAD_TYPE; return 0;
-  }
+  /* The two type checks, remembered (AI-assisted): a pair that has passed
+   * passes again while no type is defined (dc_goal_type_generation). The
+   * schema and the thread's own type are still checked on every call. */
+  {static struct {const dc_goal_runtime *rt;uint32_t generation,thread_type,installed;} memo;
+   if(!(thread_type && installed && memo.rt==rt && memo.generation==dc_goal_type_generation &&
+        memo.thread_type==thread_type && memo.installed==installed)) {
+    if(!thread_type || dc_goal_type_of(rt,thread_type)!=rt->type_type ||
+       !installed || dc_goal_type_of(rt,installed)!=rt->type_type) {
+      rt->error=DC_GOAL_BAD_TYPE; return 0;
+    }
+    memo.rt=rt;memo.generation=dc_goal_type_generation;memo.thread_type=thread_type;memo.installed=installed;
+   }}
   schema_bytes=dc_goal_resolve(rt,installed,sizeof schema);
   if(!schema_bytes) return 0;
   memcpy(&schema,schema_bytes,sizeof schema);
