@@ -54,6 +54,11 @@ extern volatile dc_vlen_native_counts dc_vlen_native;
  * (the second of each pair is unused). */
 typedef struct {uint32_t calls[2],checked[2],mismatches[2];} dc_vops_native_counts;
 extern volatile dc_vops_native_counts dc_vops_native;
+/* art-group's lookup-art in C. --dump dc_art_native 40: calls, compared,
+ * mismatches, whether it is installed, and the first mismatch's group, name,
+ * type, C result and GOAL result (two words). */
+typedef struct {uint32_t calls,checked,mismatches,installed,first[6];} dc_art_native_counts;
+extern volatile dc_art_native_counts dc_art_native;
 /* cspace<-parented-transformq-joint! in C (mips2c_dc.cpp's dc_run calls it for
  * that function): its 80 bytes for the cspace's bone, from the cspace and the
  * transformq. --dump dc_cspace_native 12: calls, calls also run translated and

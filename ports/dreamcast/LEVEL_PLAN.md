@@ -2628,26 +2628,26 @@ replacement's comparison counter is 0 in both levels: joint transform, box
 test, quaternions, orbiter, particle loop, method 27, 29 and 32, the joint
 decompressor, sp-get-particle, vector distance, length and cross.
 
-Every level's start continue point, frames 400-560 (2026-11-28, all with
-every C replacement's comparison counter at 0):
+Every level's start continue point, frames 400-560 (2026-11-28, after the
+art lookup below; all with every C replacement's comparison counter at 0):
 
 | continue point | logic ms | draw ms | frame ms |
 |---|---|---|---|
-| beach-start | 25.5 | 15.0 | 40.6 |
-| jungle-start | 62.5 | 48.2 | 110.6 |
-| misty-start | 43.1 | 43.4 | 86.5 |
-| firecanyon-start | 19.1 | 23.0 | 42.1 |
-| village2-start | 43.5 | 42.1 | 85.6 |
-| sunken-start | 61.0 | 47.7 | 108.7 |
-| swamp-start | 34.2 | 23.4 | 57.6 |
-| rolling-start | 24.2 | 18.8 | 43.0 |
-| ogre-start | 28.8 | 26.5 | 55.3 |
-| village3-start | 53.4 | 41.8 | 95.4 |
-| snow-start | 38.0 | 20.8 | 58.8 |
-| robocave-start | 70.9 | 46.3 | 117.2 |
-| lavatube-start | 27.8 | 24.9 | 52.6 |
-| citadel-start | 59.5 | 30.7 | 90.2 |
-| finalboss-start | 20.5 | 19.9 | 40.5 |
+| beach-start | 24.4 | 15.0 | 39.4 |
+| jungle-start | 61.0 | 47.5 | 108.6 |
+| misty-start | 41.4 | 42.9 | 84.3 |
+| firecanyon-start | 18.3 | 22.5 | 40.8 |
+| village2-start | 41.7 | 41.1 | 82.8 |
+| sunken-start | 59.7 | 47.4 | 107.0 |
+| swamp-start | 32.9 | 22.9 | 55.8 |
+| rolling-start | 23.0 | 18.5 | 41.6 |
+| ogre-start | 27.6 | 26.1 | 53.7 |
+| village3-start | 51.2 | 41.7 | 93.1 |
+| snow-start | 36.6 | 20.7 | 57.4 |
+| robocave-start | 68.3 | 45.4 | 113.7 |
+| lavatube-start | 25.9 | 24.4 | 50.3 |
+| citadel-start | 56.9 | 30.2 | 87.2 |
+| finalboss-start | 19.5 | 19.9 | 39.5 |
 
 Robot Cave's camera probes the collide cache's node tree each frame; the
 translated `collide-probe-node` (a MIPS2C function, 11.5% of the camera's
@@ -2663,6 +2663,15 @@ ever filled and scan down to the first match, which is the match the forward
 search kept (the registry refuses a second fiber for a thread). The timing
 table's row for a process name is remembered by name. Robot Cave 115.3 ->
 114.3 ms; Sandover 74.1 -> 73.6 ms.
+
+art-group's `lookup-art` (method 10) runs in C (res_native.c): the scan of a
+group's elements by type and by `name=` or, past the group's name, by
+`string-charp=`, with the GOAL method's reads in its order. About 3 calls a
+frame in Sandover (ambient actors and spooled animations), each a scan of a
+group with string compares: with `name=`, `string=` and `string-charp=` about
+5% of the frame's samples. The first 256 calls also run the GOAL method and
+compare (`dc_art_native`; 0 mismatches, and level-suite checks). Sandover
+73.6 -> 72.9 ms.
 
 Next by size, and what each would take:
 

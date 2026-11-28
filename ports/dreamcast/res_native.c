@@ -738,6 +738,101 @@ static uint64_t vcross_native(uint64_t dst,uint64_t a0,uint64_t b0){
  d[0]=r[0];d[1]=r[1];d[2]=r[2];d[3]=r[3];
  return dst;
 }
+/* art-group's lookup-art (method 10, joint.gc) in C (AI-assisted): the scan of
+ * the group's elements for one of the type asked for whose name is the name
+ * asked for, by name= or, past the group's own name and a separator, by
+ * string-charp=; with no type, by name= alone. The same reads in the same
+ * order as the GOAL method, so an element the GOAL method would fault on is
+ * one this faults on. Ambient actors and the loader's spooled animations look
+ * art up by name every frame; with name=, string= and string-charp= it was
+ * about 5% of a Sandover frame. The first ART_CHECKED calls also run the GOAL
+ * method and compare. GOAL addresses are C addresses, 4 past a basic's start
+ * (deftype offsets count from the start): art name +4, length +8, an
+ * art-group's elements from +28; a string's characters from +4; a basic's
+ * type at -4. */
+enum {ART_LOOKUP_METHOD=10,ART_CHECKED=256};
+typedef uint64_t (*art_fn)(uint64_t,uint64_t,uint64_t);
+static art_fn art_goal;
+static uint32_t art_s7,art_string_type,art_symbol_type;
+volatile dc_art_native_counts dc_art_native;
+static inline uint32_t art_word(uint32_t a){uint32_t v;memcpy(&v,(const void *)(uintptr_t)a,4);return v;}
+static inline uint8_t art_byte(uint32_t a){return *(const uint8_t *)(uintptr_t)a;}
+/* string-charp=: the characters from a and from b */
+static int art_chars_equal(uint32_t a,uint32_t b){
+ for(;art_byte(a) && art_byte(b);++a,++b)if(art_byte(a)!=art_byte(b))return 0;
+ return !art_byte(a) && !art_byte(b);
+}
+/* string= */
+static int art_string_equal(uint32_t a,uint32_t b){
+ if(!a || !b)return 0;
+ return art_chars_equal(a+4u,b+4u);
+}
+/* name=: the result is truthy (not #f) */
+static int art_name_equal(uint32_t a,uint32_t b){
+ uint32_t ta,tb;
+ if(a==b)return 1;
+ ta=art_word(a-4u);
+ if(ta==art_string_type){
+  tb=art_word(b-4u);
+  if(tb==art_string_type)return art_string_equal(a,b);
+  if(tb==art_symbol_type)return art_string_equal(a,art_word(b+DC_GOAL_SYM_TO_STRING_OFFSET));
+ }
+ tb=art_word(b-4u);
+ if(tb==art_string_type && art_word(a-4u)==art_symbol_type)return art_string_equal(b,art_word(a+DC_GOAL_SYM_TO_STRING_OFFSET));
+ return 0;
+}
+static uint32_t art_lookup(uint32_t group,uint32_t name,uint32_t type){
+ const int32_t length=(int32_t)art_word(group+8u);int32_t i;
+ if(type!=art_s7){
+  uint32_t skip=0,own=art_word(group+4u)+4u;
+  while(art_byte(own+skip))++skip;
+  ++skip;
+  for(i=0;i<length;++i){
+   const uint32_t e=art_word(group+28u+4u*(uint32_t)i);uint32_t en;
+   if(e==art_s7 || art_word(e-4u)!=type)continue;
+   en=art_word(e+4u);
+   if(art_name_equal(name,en) || art_chars_equal(name+4u,en+4u+skip))return e;
+  }
+  return art_s7;
+ }
+ for(i=0;i<length;++i){
+  const uint32_t e=art_word(group+28u+4u*(uint32_t)i);
+  if(e!=art_s7 && art_name_equal(name,art_word(e+4u)))return e;
+ }
+ return art_s7;
+}
+static uint64_t art_native(uint64_t group,uint64_t name,uint64_t type){
+ const uint32_t got=art_lookup((uint32_t)group,(uint32_t)name,(uint32_t)type);
+ ++dc_art_native.calls;
+ if(dc_art_native.checked<ART_CHECKED){
+  const uint64_t want=art_goal(group,name,type);
+  ++dc_art_native.checked;
+  if((uint32_t)want!=got){if(!dc_art_native.mismatches){dc_art_native.first[0]=(uint32_t)group;dc_art_native.first[1]=(uint32_t)name;dc_art_native.first[2]=(uint32_t)type;dc_art_native.first[3]=got;dc_art_native.first[4]=(uint32_t)want;dc_art_native.first[5]=(uint32_t)(want>>32);}
+   ++dc_art_native.mismatches;return want;}
+ }
+ return got;
+}
+static int install_art_lookup(dc_goal_runtime *rt,dc_goal_cache_sync sync){
+ static unsigned char code[12]={1,0xd0,0x2b,0x40,9,0,9,0,0,0,0,0};
+ dc_goal_code_export function={"dc-native-art-group-lookup-art",code,12,NULL,0};
+ dc_goal_module_result result;dc_goal_code_entry_info info;
+ uint32_t target=(uint32_t)(uintptr_t)art_native,type,old,native,symbol,parent;
+ enum dc_goal_error prior=rt->error;
+ type=dc_goal_symbol_value(rt,dc_goal_find(rt,"art-group"));
+ art_string_type=dc_goal_symbol_value(rt,dc_goal_find(rt,"string"));
+ art_symbol_type=dc_goal_symbol_value(rt,dc_goal_find(rt,"symbol"));
+ parent=dc_goal_symbol_value(rt,dc_goal_find(rt,"art"));
+ old=type?dc_goal_get_method(rt,type,ART_LOOKUP_METHOD):0;
+ /* art-group's own method, not the one art leaves */
+ if(rt->error!=DC_GOAL_OK || !type || !parent || !art_string_type || !art_symbol_type || !old ||
+    !dc_goal_code_entry(rt,old,&info) || old==dc_goal_get_method(rt,parent,ART_LOOKUP_METHOD)){rt->error=prior;return 0;}
+ art_s7=rt->s7;art_goal=(art_fn)(uintptr_t)old;
+ memcpy(code+8,&target,4);
+ if(!dc_goal_load_module(rt,&function,1,sync,NULL,&result))return 0;
+ symbol=dc_goal_find(rt,"dc-native-art-group-lookup-art");native=symbol?dc_goal_symbol_value(rt,symbol):0;
+ if(!native || !dc_goal_method_set(rt,type,ART_LOOKUP_METHOD,native,1))return 0;
+ return dc_goal_get_method(rt,type,ART_LOOKUP_METHOD)==native;
+}
 int dc_res_native_install_decomp(dc_goal_runtime *rt,dc_goal_cache_sync sync){
  uint32_t a=0,b=0,g=0;
  if(!rebind(rt,sync,"decomp-fixed","dc-native-decomp-fixed",(uint32_t)(uintptr_t)decomp_fixed_native,&a))return 0;
@@ -755,5 +850,6 @@ int dc_res_native_install_decomp(dc_goal_runtime *rt,dc_goal_cache_sync sync){
  {uint32_t x=0;
   if(!rebind(rt,sync,"vector-cross!","dc-native-vector-cross!",(uint32_t)(uintptr_t)vcross_native,&x))return 0;
   vcross_goal=(vcross_fn)(uintptr_t)x;}
+ dc_art_native.installed=(uint32_t)install_art_lookup(rt,sync);
  return 1;
 }
