@@ -1664,12 +1664,21 @@ def lower_function(function,module,runtime,optimize,statics,excluded,wide_values
         for n in range(words):
             if n: e.add_immediate(8,4)
             e.store(8,0)
+    # Each stack slot is zeroed once (AI-assisted): with stack slot reuse several
+    # virtual registers share a slot, and zeroing it for each of them stored
+    # the same zeros again (vector-cross! zeroed each quad slot three times).
+    zeroed={}
+    def zero_once(index,words):
+        offset=slots.get(index)
+        if offset is not None and zeroed.get(offset,0)>=words: return
+        zero_slot(index,words)
+        if offset is not None: zeroed[offset]=max(zeroed.get(offset,0),words)
     if vectors:
         e.immediate(0,0)
-        for index in sorted(vectors): zero_slot(index,4)
+        for index in sorted(vectors): zero_once(index,4)
     if zero_entry:
         e.immediate(0,0)
-        for index in sorted(zero_entry): zero_slot(index,4 if index in quads else 2)
+        for index in sorted(zero_entry): zero_once(index,4 if index in quads else 2)
         for index in sorted(false_entry):  # reviewed stale truth tests start as #f
             e.literal(0,('symbol','pointer:#f')); e.immediate(1,0); store64(index)
     def outgoing_word(slot):

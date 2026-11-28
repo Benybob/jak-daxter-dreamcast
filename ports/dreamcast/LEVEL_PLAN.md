@@ -2530,6 +2530,21 @@ Fix: the C `sp-orbiter`'s sin converted the angle with C's float-to-int
 `dc-sh4-float-to-int` gives 0x80000000 for any angle not below 2^31 (and for a
 NaN). It now converts as GOAL does. The comparisons never met such an angle.
 
+### The backend zeroes each stack slot once (2026-11-28)
+
+`lower_sh4_ir.py` zeroes every vector virtual register (and the reviewed
+zero locals) in the prologue; with stack slot reuse several of them share a
+slot, and each got its own zero stores (`vector-cross!` zeroed each quad slot
+three times before reading any). Each slot is now zeroed once. The stack
+holds the same zeros. GOAL code: 3,631,642 to 3,598,362 bytes (33 KB of the
+arena back); Sandover logic 48.1 to 47.9 ms with GAME.CGO rebuilt (its level
+code was staged before this change). All suites pass; the port's Python tests
+fail only the five they failed before (test_arena_game, test_jak_art,
+test_arena_jak_player's boot tail, test_engine_entry_rules' reviewed
+reasons, test_skin_models' long names). The rest of that function's 268
+instructions are the backend's design: every virtual register lives in a
+stack slot, and each VU0 lane op is a load, an operation and a store.
+
 Tried and dropped: `sin` and `cos` in C (exact, about 350 and 330 calls a
 frame, but no time saved: the GOAL polynomial is short); re-stripping the
 geometry offline (a greedy strip order gets Sandover's models only from 3 to
