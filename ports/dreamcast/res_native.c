@@ -643,6 +643,74 @@ static uint64_t getp_native(uint64_t system,uint64_t group,uint64_t state){
  *(getp_u32 *)(uintptr_t)(cpu+128u)=getp_true;
  return cpu;
 }
+/* A float-returning GOAL function leaves its result in FR0 for native callers
+ * and its bits in R0:R1, sign extended, where mips2c's jalr reads v0
+ * (lower_sh4_ir.py's float return). A C function returns FR0 only, so its
+ * stub calls it and then copies FR0 the same way (AI-assisted):
+ *   sts.l pr,@-r15; mov.l @(target),r0; jsr @r0; nop; flds fr0,fpul;
+ *   sts fpul,r0; mov r0,r1; shll r1; subc r1,r1; lds.l @r15+,pr; rts; nop */
+static int rebind_float(dc_goal_runtime *rt,dc_goal_cache_sync sync,const char *name,const char *native_name,
+                        uint32_t target,uint32_t *original){
+ static unsigned char code[4][28] __attribute__((aligned(4)));static unsigned used;
+ static const uint16_t words[12]={0x4f22,0xd005,0x400b,0x0009,0xf01d,0x005a,0x6103,0x4100,0x311a,0x4f26,0x000b,0x0009};
+ dc_goal_code_export function;dc_goal_module_result result;dc_goal_code_entry_info info;
+ uint32_t symbol,old,native;enum dc_goal_error prior=rt->error;
+ if(used>=4)return 0;
+ symbol=dc_goal_find(rt,name);old=symbol?dc_goal_symbol_value(rt,symbol):0;
+ if(rt->error!=DC_GOAL_OK || !old || !dc_goal_code_entry(rt,old,&info) || info.symbol!=symbol){rt->error=prior;return 0;}
+ memcpy(code[used],words,24);memcpy(code[used]+24,&target,4);
+ function=(dc_goal_code_export){native_name,code[used],28,NULL,0};++used;
+ if(!dc_goal_load_module(rt,&function,1,sync,NULL,&result))return 0;
+ native=dc_goal_symbol_value(rt,dc_goal_find(rt,native_name));
+ if(!native || !dc_goal_set_symbol(rt,symbol,native))return 0;
+ *original=old;
+ return 1;
+}
+/* vector-vector-distance and vector-length (vector.gc) in C (AI-assisted):
+ * VU0 code the SH-4 backend lowers lane by lane, each lane one binary32
+ * operation. The squared lanes' w-sum is ((1*x2 + 1*y2) + 1*z2) (mula.x,
+ * madda.y, madd.z with vf0.w), Q its square root, and the result (0+1)*Q (vf1.x
+ * is vf0.x + vf0.w). vf0.w is a value, so 1*x is not folded. The distance is
+ * of arg1 - arg0. The first VLEN_CHECKED calls of each also run the GOAL
+ * function and compare the bits. */
+enum {VLEN_CHECKED=256};
+volatile dc_vlen_native_counts dc_vlen_native;
+typedef float (*vdist_fn)(uint64_t,uint64_t);
+typedef float (*vlen_fn)(uint64_t);
+static vdist_fn vdist_goal;
+static vlen_fn vlen_goal;
+static volatile float vlen_one=1.f,vlen_zero=0.f;
+static float vlen_of(float x,float y,float z){
+ const float one=vlen_one,zero=vlen_zero;
+ const float x2=x*x,y2=y*y,z2=z*z;
+ float acc=one*x2;
+ {const float t=one*y2;acc=acc+t;}
+ {const float t=one*z2;acc=acc+t;}
+ {const float q=__builtin_sqrtf(acc),lane=zero+one;return lane*q;}
+}
+static int same_float(float a,float b){uint32_t x,y;memcpy(&x,&a,4);memcpy(&y,&b,4);return x==y;}
+static float vdist_native(uint64_t a0,uint64_t a1){
+ const float *a=QUAT_AT(a0),*b=QUAT_AT(a1);
+ const float r=vlen_of(b[0]-a[0],b[1]-a[1],b[2]-a[2]);
+ ++dc_vlen_native.calls[0];
+ if(dc_vlen_native.checked[0]<VLEN_CHECKED){
+  const float g=vdist_goal(a0,a1);
+  ++dc_vlen_native.checked[0];if(!same_float(r,g))++dc_vlen_native.mismatches[0];
+  return g;
+ }
+ return r;
+}
+static float vlen_native(uint64_t a0){
+ const float *a=QUAT_AT(a0);
+ const float r=vlen_of(a[0],a[1],a[2]);
+ ++dc_vlen_native.calls[1];
+ if(dc_vlen_native.checked[1]<VLEN_CHECKED){
+  const float g=vlen_goal(a0);
+  ++dc_vlen_native.checked[1];if(!same_float(r,g))++dc_vlen_native.mismatches[1];
+  return g;
+ }
+ return r;
+}
 int dc_res_native_install_decomp(dc_goal_runtime *rt,dc_goal_cache_sync sync){
  uint32_t a=0,b=0,g=0;
  if(!rebind(rt,sync,"decomp-fixed","dc-native-decomp-fixed",(uint32_t)(uintptr_t)decomp_fixed_native,&a))return 0;
@@ -652,5 +720,10 @@ int dc_res_native_install_decomp(dc_goal_runtime *rt,dc_goal_cache_sync sync){
  getp_true=rt->s7+DC_FIX_SYM_TRUE;getp_false=rt->s7;
  if(!rebind(rt,sync,"sp-get-particle","dc-native-sp-get-particle",(uint32_t)(uintptr_t)getp_native,&g))return 0;
  getp_goal=(getp_fn)(uintptr_t)g;
+ {uint32_t d=0,l=0;
+  if(!rebind_float(rt,sync,"vector-vector-distance","dc-native-vector-vector-distance",(uint32_t)(uintptr_t)vdist_native,&d))return 0;
+  vdist_goal=(vdist_fn)(uintptr_t)d;
+  if(!rebind_float(rt,sync,"vector-length","dc-native-vector-length",(uint32_t)(uintptr_t)vlen_native,&l))return 0;
+  vlen_goal=(vlen_fn)(uintptr_t)l;}
  return 1;
 }

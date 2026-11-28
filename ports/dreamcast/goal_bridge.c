@@ -1417,17 +1417,34 @@ static void jak_beat(uint32_t site,uint32_t process,uint32_t thread,uint32_t pha
       memcpy(&name,fields,4);memcpy(&status,fields+32,4);
     }
     {/* type tag at process-4, its name symbol at type+0; the process name
-      * field (process+0) is a GOAL string: length word, then bytes. */
+      * field (process+0) is a GOAL string: length word, then bytes.
+      * The two names are looked up once per process, type and name string
+      * and kept (AI-assisted): the lookups on every beat were about 1% of a
+      * Sandover frame. The heartbeat records the same names. */
+     static struct {uint32_t process,type_address,name;char type_name[24],process_name[24];} names[64];
      const unsigned char *tag=process>=8u?dc_goal_resolve(rt,process-4u,4):NULL,*type=NULL,*text=NULL;
      uint32_t type_address=0,symbol=0,length=0;const char *n=NULL;size_t k=0;
-     if(tag){memcpy(&type_address,tag,4);type=type_address>=4u?dc_goal_resolve(rt,type_address,4):NULL;}
-     if(type){memcpy(&symbol,type,4);n=dc_goal_symbol_name(rt,symbol);}
-     for(;n && n[k] && k<23;++k)dc_arena_jak_player_heartbeat.type_name[k]=n[k];
-     for(;k<24;++k)dc_arena_jak_player_heartbeat.type_name[k]=0;
-     if(name>=4u && dc_goal_resolve(rt,name,4)){memcpy(&length,dc_goal_resolve(rt,name,4),4);
-       if(length<64u)text=dc_goal_resolve(rt,name+4u,length?length:1u);}
-     for(k=0;text && k<length && k<23;++k)dc_arena_jak_player_heartbeat.process_name[k]=(char)text[k];
-     for(;k<24;++k)dc_arena_jak_player_heartbeat.process_name[k]=0;}
+     unsigned slot_n=(process>>4)&63u;
+     if(tag)type_address=dc_goal_load_word(tag);
+     if(!(names[slot_n].process==process && names[slot_n].type_address==type_address && names[slot_n].name==name &&
+          process)) {
+      char *tn=names[slot_n].type_name,*pn=names[slot_n].process_name;
+      type=type_address>=4u?dc_goal_resolve(rt,type_address,4):NULL;
+      if(type){symbol=dc_goal_load_word(type);n=dc_goal_symbol_name(rt,symbol);}
+      for(k=0;n && n[k] && k<23;++k)tn[k]=n[k];
+      for(;k<24;++k)tn[k]=0;
+      if(name>=4u && dc_goal_resolve(rt,name,4)){length=dc_goal_load_word(dc_goal_resolve(rt,name,4));
+        if(length<64u)text=dc_goal_resolve(rt,name+4u,length?length:1u);}
+      for(k=0;text && k<length && k<23;++k)pn[k]=(char)text[k];
+      for(;k<24;++k)pn[k]=0;
+      names[slot_n].process=process;names[slot_n].type_address=type_address;names[slot_n].name=name;
+     }
+     /* the heartbeat already holds them when the last beat was this entry */
+     {static int last_slot=-1;static uint32_t last_process,last_type,last_name;
+      if(last_slot!=(int)slot_n || last_process!=process || last_type!=type_address || last_name!=name || !process){
+       for(k=0;k<24;++k)dc_arena_jak_player_heartbeat.type_name[k]=names[slot_n].type_name[k];
+       for(k=0;k<24;++k)dc_arena_jak_player_heartbeat.process_name[k]=names[slot_n].process_name[k];
+       last_slot=(int)slot_n;last_process=process;last_type=type_address;last_name=name;}}}
     rt->error=saved;
   }
   jak_reloc_note(rt,site);

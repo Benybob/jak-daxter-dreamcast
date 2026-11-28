@@ -2513,6 +2513,18 @@ Sandover **78.2 ms a frame**. Suite: 2771 checks.
 `pc-rand`, so a C version could not be compared call for call without saving
 and restoring both generators.
 
+`vector-vector-distance` and `vector-length` are C as well (about 255 and 200
+calls a frame), with the backend's lane order: ((1*x2 + 1*y2) + 1*z2), its
+square root, times (0+1). A float-returning GOAL function leaves its result
+in FR0 and its bits in R0:R1 (sign extended) for mips2c's jalr, so
+`rebind_float`'s stub calls the C function and then copies FR0 the same way.
+The first 256 calls of each also run GOAL's: 256 of 256 bit-identical. And
+the Jak player's heartbeat (`jak_beat`, a diagnostic on every process step)
+keeps each process's type and name strings, looked up once per process, type
+and name string, and writes them into the heartbeat only when the process
+changes: the lookups and byte copies were about 1% of the frame. Logic 48.8 to
+47.8 ms: Sandover **77.1 ms a frame (13.0 fps)**. Suite: 2772 checks.
+
 Tried and dropped: a `__mem-move` that claims destination lines with
 `movca.l` and prefetches the source (logic 53.3 to 54.1 ms: Flycast does not
 model the SH-4's cache, so those instructions only cost); skinning with `ftrv`
