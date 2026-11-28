@@ -2673,6 +2673,13 @@ group with string compares: with `name=`, `string=` and `string-charp=` about
 compare (`dc_art_native`; 0 mismatches, and level-suite checks). Sandover
 73.6 -> 72.9 ms.
 
+`vector-matrix*!` (about 190 calls a frame) and `mem-copy!` run in C too
+(res_native.c): the matrix product as the vector unit's multiply-accumulate,
+each step one binary32 operation with fused multiply-add turned off, and the
+ascending byte copy as a memmove where it cannot read a byte it wrote. Their
+first 256 calls also run GOAL's and compare (0 mismatches). Sandover 72.9 ->
+72.6 ms.
+
 Next by size, and what each would take:
 
 - The draw (about 29 ms) is mostly the PowerVR's per-vertex cost in Flycast:

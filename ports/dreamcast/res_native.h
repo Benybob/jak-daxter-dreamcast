@@ -50,10 +50,14 @@ extern volatile dc_getp_native_counts dc_getp_native;
  * calls, calls also run in GOAL and compared, mismatches; distance then length. */
 typedef struct {uint32_t calls[2],checked[2],mismatches[2];} dc_vlen_native_counts;
 extern volatile dc_vlen_native_counts dc_vlen_native;
-/* vector-cross! in C. --dump dc_vops_native 24: calls, compared, mismatches
- * (the second of each pair is unused). */
+/* vector-cross! and vector-matrix*! in C. --dump dc_vops_native 24: calls,
+ * compared, mismatches (each a pair: cross, then matrix). */
 typedef struct {uint32_t calls[2],checked[2],mismatches[2];} dc_vops_native_counts;
 extern volatile dc_vops_native_counts dc_vops_native;
+/* mem-copy! in C. --dump dc_mcopy_native 16: calls, compared, mismatches,
+ * installed. */
+typedef struct {uint32_t calls,checked,mismatches,installed;} dc_mcopy_native_counts;
+extern volatile dc_mcopy_native_counts dc_mcopy_native;
 /* art-group's lookup-art in C. --dump dc_art_native 40: calls, compared,
  * mismatches, whether it is installed, and the first mismatch's group, name,
  * type, C result and GOAL result (two words). */

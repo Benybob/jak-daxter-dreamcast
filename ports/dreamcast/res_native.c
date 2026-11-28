@@ -318,11 +318,11 @@ static uint64_t qnorm_native(uint64_t quat){
  * replacement above); the function it held is returned in *original. */
 static int rebind(dc_goal_runtime *rt,dc_goal_cache_sync sync,const char *name,const char *native_name,
                   uint32_t target,uint32_t *original){
- static unsigned char code[8][12];static unsigned used;
+ static unsigned char code[12][12];static unsigned used;
  static const unsigned char stub[12]={1,0xd0,0x2b,0x40,9,0,9,0,0,0,0,0};
  dc_goal_code_export function;dc_goal_module_result result;dc_goal_code_entry_info info;
  uint32_t symbol,old,native;enum dc_goal_error prior=rt->error;
- if(used>=8)return 0;
+ if(used>=12)return 0;
  symbol=dc_goal_find(rt,name);old=symbol?dc_goal_symbol_value(rt,symbol):0;
  if(rt->error!=DC_GOAL_OK || !old || !dc_goal_code_entry(rt,old,&info) || info.symbol!=symbol){rt->error=prior;return 0;}
  memcpy(code[used],stub,12);memcpy(code[used]+8,&target,4);
@@ -812,6 +812,56 @@ static uint64_t art_native(uint64_t group,uint64_t name,uint64_t type){
  }
  return got;
 }
+/* vector-matrix*! (matrix.gc) in C (AI-assisted): dst = vec * mat as the
+ * vector unit does it, acc = row0 * x, + row1 * y, + row2 * z, then the result
+ * acc + row3 * w, each multiply and add a binary32 operation. dst may be vec.
+ * dc_vops_native's second counters; the first 256 calls also run GOAL's. */
+typedef uint64_t (*vmat_fn)(uint64_t,uint64_t,uint64_t);
+static vmat_fn vmat_goal;
+/* GCC would fuse a multiply and add into FMAC (one rounding) */
+__attribute__((optimize("fp-contract=off")))
+static uint64_t vmat_native(uint64_t dst,uint64_t vec,uint64_t mat){
+ const float *v=QUAT_AT(vec),*m=QUAT_AT(mat);float r[4],*d=QUAT_AT(dst);unsigned i;
+ const float x=v[0],y=v[1],z=v[2],w=v[3];
+ _Pragma("GCC unroll 4")for(i=0;i<4;++i){
+  float acc=m[i]*x;
+  acc=acc+m[4+i]*y;
+  acc=acc+m[8+i]*z;
+  r[i]=acc+m[12+i]*w;
+ }
+ ++dc_vops_native.calls[1];
+ if(dc_vops_native.checked[1]<256u){
+  vmat_goal(dst,vec,mat);
+  ++dc_vops_native.checked[1];if(memcmp(r,d,16))++dc_vops_native.mismatches[1];
+  return dst;
+ }
+ d[0]=r[0];d[1]=r[1];d[2]=r[2];d[3]=r[3];
+ return dst;
+}
+/* mem-copy! (gcommon.gc) in C (AI-assisted): an ascending byte copy of size
+ * bytes (none when size is not positive), returning dst. Where the ascending
+ * copy cannot read a byte it wrote (dst not inside (src, src+size)), it is a
+ * memmove; otherwise the byte loop. The first 256 non-overlapping calls of up
+ * to 4096 bytes also run GOAL's and compare dst with src's bytes before. */
+typedef uint64_t (*mcopy_fn)(uint64_t,uint64_t,uint64_t);
+static mcopy_fn mcopy_goal;
+volatile dc_mcopy_native_counts dc_mcopy_native;
+static uint64_t mcopy_native(uint64_t dst,uint64_t src,uint64_t size){
+ const int64_t n=(int64_t)size;
+ unsigned char *d=(unsigned char *)(uintptr_t)(uint32_t)dst;const unsigned char *s=(const unsigned char *)(uintptr_t)(uint32_t)src;
+ ++dc_mcopy_native.calls;
+ if(n<=0)return dst;
+ if(d>s && d<s+n){int64_t i;for(i=0;i<n;++i)d[i]=s[i];return dst;}
+ if(dc_mcopy_native.checked<256u && n<=4096){
+  static unsigned char before[4096];
+  memcpy(before,s,(size_t)n);
+  mcopy_goal(dst,src,size);
+  ++dc_mcopy_native.checked;if(memcmp(d,before,(size_t)n))++dc_mcopy_native.mismatches;
+  return dst;
+ }
+ memmove(d,s,(size_t)n);
+ return dst;
+}
 static int install_art_lookup(dc_goal_runtime *rt,dc_goal_cache_sync sync){
  static unsigned char code[12]={1,0xd0,0x2b,0x40,9,0,9,0,0,0,0,0};
  dc_goal_code_export function={"dc-native-art-group-lookup-art",code,12,NULL,0};
@@ -851,5 +901,8 @@ int dc_res_native_install_decomp(dc_goal_runtime *rt,dc_goal_cache_sync sync){
   if(!rebind(rt,sync,"vector-cross!","dc-native-vector-cross!",(uint32_t)(uintptr_t)vcross_native,&x))return 0;
   vcross_goal=(vcross_fn)(uintptr_t)x;}
  dc_art_native.installed=(uint32_t)install_art_lookup(rt,sync);
+ {uint32_t m=0,c=0;
+  if(rebind(rt,sync,"vector-matrix*!","dc-native-vector-matrix*!",(uint32_t)(uintptr_t)vmat_native,&m))vmat_goal=(vmat_fn)(uintptr_t)m;
+  if(rebind(rt,sync,"mem-copy!","dc-native-mem-copy!",(uint32_t)(uintptr_t)mcopy_native,&c)){mcopy_goal=(mcopy_fn)(uintptr_t)c;dc_mcopy_native.installed=1;}}
  return 1;
 }
