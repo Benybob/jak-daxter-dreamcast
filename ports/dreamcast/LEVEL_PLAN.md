@@ -2545,6 +2545,26 @@ reasons, test_skin_models' long names). The rest of that function's 268
 instructions are the backend's design: every virtual register lives in a
 stack slot, and each VU0 lane op is a load, an operation and a store.
 
+### Process-heap type checks remembered; a direct path for C slots (2026-11-28)
+
+The process-heap `validate` (each heap open and allocation, about 260 a
+frame, `inspect` included) checked the process's type against `process` with
+`dc_goal_type_of` and a parent-chain `dc_goal_is_subtype` every time: without
+those checks Sandover's logic is 1.4 ms shorter. A tag that has passed them
+against this `process` type is now remembered (16 entries) and passes again
+while no type is defined: `dc_goal_define_type` and `dc_goal_new_type` count
+`dc_goal_type_generation`, which every entry carries. A tag not remembered
+takes the checks as before, so a refusal is refused the same way. And a
+translated file's C version of a function can be a slot's `direct` path in
+`dc_run`, run from the arguments without the 1.2 KB context cleared for it
+(`__pc-upload-collide-frag`, 66 calls a frame); the current-process check
+`dc_run` makes still runs first. Logic 47.9 to 46.5 ms: Sandover **75.8 ms
+a frame (13.2 fps)**.
+
+Also measured and left: the store queue taking 64-bit `fmov` stores (six
+writes a vertex instead of eight) changes nothing in Flycast, whose cost is
+per 32-byte vertex.
+
 Tried and dropped: `sin` and `cos` in C (exact, about 350 and 330 calls a
 frame, but no time saved: the GOAL polynomial is short); re-stripping the
 geometry offline (a greedy strip order gets Sandover's models only from 3 to

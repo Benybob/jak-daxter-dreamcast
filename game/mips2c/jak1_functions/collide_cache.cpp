@@ -56,8 +56,30 @@ u64 execute(void* ctxt) {
   // mesh vertex-count))
 }
 
+#if defined(__sh__) && defined(DC_MIPS2C_LEVEL)
+extern "C" void dc_mips2c_direct(const char* name, bool (*direct)(const u64*, u64*));
+/* The same unpack from its arguments, for dc_run's direct path (AI-assisted). */
+static bool direct(const u64* args, u64* result) {
+  const int qw_to_write = (int)(s64)args[2];
+  const u16* data_in = (const u16*)(g_ee_main_mem + args[0]);
+  int in_idx = 0, out_idx = 0;
+  ASSERT(qw_to_write <= 128);
+  while (out_idx < qw_to_write * 4) {
+    vu0_buffer[out_idx++] = 0x4d000000 + data_in[in_idx++];
+    vu0_buffer[out_idx++] = 0x4d000000 + data_in[in_idx++];
+    vu0_buffer[out_idx++] = 0x4d000000 + data_in[in_idx++];
+    vu0_buffer[out_idx++] = 0x3f800000;
+  }
+  *result = 0;
+  return true;
+}
+#endif
+
 void link() {
   gLinkedFunctionTable.reg("__pc-upload-collide-frag", execute, 128);
+#if defined(__sh__) && defined(DC_MIPS2C_LEVEL)
+  dc_mips2c_direct("__pc-upload-collide-frag", direct);
+#endif
 }
 
 }  // namespace pc_upload_collide_frag

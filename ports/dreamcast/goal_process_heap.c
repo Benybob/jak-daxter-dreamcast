@@ -22,10 +22,24 @@ static unsigned char *validate(const dc_goal_process_heap *heap,uint32_t *cur,ui
     (DC_GOAL_NOTE_SITE(3),fail(rt,DC_GOAL_BAD_ARGUMENT)); return NULL;
   }
   process_type=dc_goal_symbol_value(rt,rt->s7+DC_FIX_SYM_PROCESS_TYPE);
-  if(!process_type || dc_goal_type_of(rt,process_type)!=rt->type_type ||
-     !dc_goal_is_subtype(rt,type=dc_goal_type_of(rt,heap->process),process_type)) {
-    fail(rt,DC_GOAL_BAD_TYPE); return NULL;
-  }
+  /* The type checks below, remembered (AI-assisted): a process's tag that has
+   * passed them against this process type passes them again while no type is
+   * defined. They were about 2% of a Sandover frame (validate runs for each
+   * heap open and allocation, about 260 a frame). */
+  {static struct {const dc_goal_runtime *rt;uint32_t generation,process_type,tag;} memo[16];
+   const unsigned char *tag_at=(heap->process&7u)==4u?dc_goal_resolve(rt,heap->process-4u,4):NULL;
+   const uint32_t tag=tag_at?dc_goal_load_word(tag_at):0;
+   const unsigned slot=(tag>>4)&15u;
+   if(process_type && tag && memo[slot].rt==rt && memo[slot].generation==dc_goal_type_generation &&
+      memo[slot].process_type==process_type && memo[slot].tag==tag) type=tag;
+   else {
+    if(!process_type || dc_goal_type_of(rt,process_type)!=rt->type_type ||
+       !dc_goal_is_subtype(rt,type=dc_goal_type_of(rt,heap->process),process_type)) {
+      fail(rt,DC_GOAL_BAD_TYPE); return NULL;
+    }
+    if(tag==type){memo[slot].rt=rt;memo[slot].generation=dc_goal_type_generation;
+     memo[slot].process_type=process_type;memo[slot].tag=tag;}
+   }}
   schema=dc_goal_resolve(rt,process_type,sizeof(*schema));
   if(!schema || schema->allocated_size!=PROCESS_BYTES) {
     fail(rt,DC_GOAL_BAD_TYPE); return NULL;

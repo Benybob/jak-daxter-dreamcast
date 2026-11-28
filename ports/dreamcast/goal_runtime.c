@@ -467,8 +467,10 @@ int dc_goal_is_subtype(dc_goal_runtime *rt,uint32_t type,uint32_t ancestor) {
   }
   fail(rt,DC_GOAL_BAD_TYPE); return 0;
 }
+uint32_t dc_goal_type_generation;
 uint32_t dc_goal_define_type(dc_goal_runtime *rt,const char *name,uint32_t parent,
                              uint16_t bytes,uint16_t heap_base,uint16_t methods) {
+  ++dc_goal_type_generation;
   dc_goal_type_fields *source=type_fields(rt,parent),*fields;
   uint32_t symbol,type,memory;
   uint16_t i;
@@ -520,6 +522,7 @@ uint32_t dc_goal_intern_type(dc_goal_runtime *rt,const char *name,uint16_t metho
 }
 
 uint32_t dc_goal_new_type(dc_goal_runtime *rt,uint32_t symbol,uint32_t parent,uint64_t flags) {
+  ++dc_goal_type_generation;
   dc_goal_type_fields *source,*fields;
   const char *name;
   uint32_t type;

@@ -45,6 +45,10 @@ struct Slot {
   u64 (*exec)(void*);
   u32 stack;
   bool skip;  /* dc_mips2c_skip: return 0 without running */
+  /* A function whose work is C reads only its arguments: it runs from them,
+   * without the 1.2 KB context cleared for it (AI-assisted). It returns false
+   * to run the translation instead (method 32's comparisons). */
+  bool (*direct)(const u64* args, u64* result);
 };
 
 u64 to_bits(float f) {
@@ -165,6 +169,11 @@ u64 dc_run(unsigned index, const u64* args) {
     }
   }
 #endif
+  if (slot.direct) {
+    u64 result = 0;
+    (void)dc_goal_mips2c_current_process();  /* as below: its checks stay */
+    if (slot.direct(args, &result)) return result;
+  }
   ExecutionContext c;
   clear_context(&c);
   const int positions[8] = {Mips2C::a0, Mips2C::a1, Mips2C::a2, Mips2C::a3,
@@ -191,6 +200,11 @@ u64 dc_run(unsigned index, const u64* args) {
 }
 }  // namespace
 
+/* A translated file's C version of one of its functions (Slot::direct). */
+extern "C" void dc_mips2c_direct(const char* name, bool (*direct)(const u64*, u64*)) {
+  for (unsigned i = 0; i < kEntries; ++i)
+    if (!strcmp(name, dc_entries[i].name)) g_slots[i].direct = direct;
+}
 /* kscheme intern_from_c: the symbol's native (P0) address, as an offset from 0. */
 Ptr<jak1::Symbol> jak1::intern_from_c(const char* name) {
   return Ptr<jak1::Symbol>(g_rt ? dc_goal_intern(g_rt, name) : 0);
