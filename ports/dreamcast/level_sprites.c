@@ -30,7 +30,7 @@ static dc_goal_runtime *runtime;
 static uint32_t system_symbol,adgif_base,slot_total,group0;
 static pvr_dr_state_t dr;
 
-static uint32_t rd32(uint32_t at){uint32_t v=0;const void *p=dc_goal_resolve(runtime,at,4);if(p)memcpy(&v,p,4);return v;}
+static uint32_t rd32(uint32_t at){const void *p=dc_goal_resolve(runtime,at,4);return p?dc_goal_load_word(p):0;}
 static int locate_system(void){
   uint32_t sys;
   if(adgif_base)return 1;

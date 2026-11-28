@@ -2484,6 +2484,22 @@ compares when aligned); the model and instance draws' plane test called
 `fabsf` (now `__builtin_fabsf`). Draw 30.6 to 29.4 ms, logic 53.3 to 52.8 ms:
 Sandover **82.2 ms a frame (12.2 fps)**.
 
+### The joint decompressor in C (Flycast, 2026-11-27)
+
+`decomp-fixed` and `decomp-frame` (`engine/anim/joint.gc`) add each
+animated actor's compressed joint data into its frame, once or twice a
+request: about 2% of a Sandover frame in GOAL, plus the 64-bit shift and
+modulus helpers their control words called. `res_native.c` now binds both
+symbols to C with GOAL's operations in their order, each one binary32
+operation ((* a b c) is (a*b)*c, the quaternion dot is ((a+b)+c)+d,
+add-scaled-matrix! is dst + scale*src a float). They take a float among
+integer arguments; GOAL passes those as GCC does (MIXED_STACK_ABI.md), so the C
+functions have the GOAL prototypes. The first 256 calls of each also run the
+GOAL function on the same frame: 256 of 256 match byte for byte for both.
+`rebind`'s stub table grows from 4 to 8. Logic 52.7 to 49.5 ms: Sandover
+**78.9 ms a frame (12.7 fps)**. The level suite checks the install, the
+comparisons and that they never differed (2766 to 2770).
+
 Tried and dropped: a `__mem-move` that claims destination lines with
 `movca.l` and prefetches the source (logic 53.3 to 54.1 ms: Flycast does not
 model the SH-4's cache, so those instructions only cost); skinning with `ftrv`

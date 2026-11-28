@@ -45,7 +45,8 @@ static int by_index(const void *a,const void *b) {
  unsigned x=((const dc_instance *)a)->pad,y=((const dc_instance *)b)->pad;
  return (x>y)-(x<y);
 }
-static uint32_t rd32(const unsigned char *p){uint32_t v;memcpy(&v,p,4);return v;}
+/* one load when aligned: memcpy is a library call under -fno-builtin (AI-assisted) */
+static uint32_t rd32(const unsigned char *p){uint32_t v;if(!((uintptr_t)p&3u))return *(const uint32_t __attribute__((may_alias)) *)(const void *)p;memcpy(&v,p,4);return v;}
 static const char *read_palette_cell(dc_instance_cells *c,const dc_instance_package *pkg,FILE *file,
                                     long size,int32_t ix,int32_t iz) {
  unsigned char *data=c->lighting+c->lighting_used;uint32_t n,i;dc_instance *in=c->records+c->count;

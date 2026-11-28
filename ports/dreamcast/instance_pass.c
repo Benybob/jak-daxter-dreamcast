@@ -12,7 +12,8 @@ static const char *palette_read(const unsigned char *,size_t,const dc_instance_p
 static const dc_instance_package *palette_package;
 static const dc_instance_palette *palette_active;
 
-static uint32_t rd32(const unsigned char *p){uint32_t v;memcpy(&v,p,4);return v;}
+/* one load when aligned: memcpy is a library call under -fno-builtin (AI-assisted) */
+static uint32_t rd32(const unsigned char *p){uint32_t v;if(!((uintptr_t)p&3u))return *(const uint32_t __attribute__((may_alias)) *)(const void *)p;memcpy(&v,p,4);return v;}
 
 const char *dc_instance_package_open(const void *data,size_t size,dc_instance_package *out) {
  const unsigned char *p=data;dc_instance_package made;uint32_t np,ng,ni,i,nv=0,nx=0,maxv=0;size_t head,at,need,stride;int v2,v3,v4;

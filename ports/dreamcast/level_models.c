@@ -328,7 +328,7 @@ void dc_level_models_close(void){
 
 /* GOAL memory reads: 0 for anything that does not resolve. */
 static uint32_t rd(dc_goal_runtime *rt,uint32_t at){
- uint32_t v=0;const void *p=dc_goal_resolve(rt,at,4);if(p)memcpy(&v,p,4);return v;
+ const void *p=dc_goal_resolve(rt,at,4);return p?dc_goal_load_word(p):0;
 }
 static int ptr(dc_goal_runtime *rt,uint32_t v){return v>4u && v!=rt->s7 && !(v&3u);}
 static uint32_t named(dc_goal_runtime *rt,const char *name){

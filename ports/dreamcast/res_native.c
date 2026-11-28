@@ -318,11 +318,11 @@ static uint64_t qnorm_native(uint64_t quat){
  * replacement above); the function it held is returned in *original. */
 static int rebind(dc_goal_runtime *rt,dc_goal_cache_sync sync,const char *name,const char *native_name,
                   uint32_t target,uint32_t *original){
- static unsigned char code[4][12];static unsigned used;
+ static unsigned char code[8][12];static unsigned used;
  static const unsigned char stub[12]={1,0xd0,0x2b,0x40,9,0,9,0,0,0,0,0};
  dc_goal_code_export function;dc_goal_module_result result;dc_goal_code_entry_info info;
  uint32_t symbol,old,native;enum dc_goal_error prior=rt->error;
- if(used>=4)return 0;
+ if(used>=8)return 0;
  symbol=dc_goal_find(rt,name);old=symbol?dc_goal_symbol_value(rt,symbol):0;
  if(rt->error!=DC_GOAL_OK || !old || !dc_goal_code_entry(rt,old,&info) || info.symbol!=symbol){rt->error=prior;return 0;}
  memcpy(code[used],stub,12);memcpy(code[used]+8,&target,4);
@@ -494,4 +494,111 @@ void dc_native_sp_orbiter(uint32_t cpuinfo,uint32_t sprite,float frame_y){
   {const float p=m[12+i]*v[3];r[i]=acc+p;}
  }
  out[0]=r[0]+user[0];out[1]=r[1]+user[1];out[2]=r[2]+user[2];
+}
+
+/* decomp-fixed and decomp-frame in C (AI-assisted). Every animated actor's
+ * joint decompressor runs them each frame (decomp-fixed once and decomp-frame
+ * once or twice a request): about 2% of a Sandover frame in GOAL, plus the
+ * shift and modulus helpers their control words call. These are the GOAL
+ * functions' operations (engine/anim/joint.gc) in their order, each one
+ * binary32 operation: (* a b c) is (a*b)*c, (+ a b c d) is ((a+b)+c)+d,
+ * fderef-s16 is an int16 converted, and add-scaled-matrix! adds scale*src to
+ * each of the 16 floats. The data is read with GOAL's own loads (floats where
+ * GOAL loads a float, int16 where it loads an int16), at the same addresses.
+ * The callers' arguments arrive as GOAL passes them, which is GCC's
+ * convention for these prototypes (MIXED_STACK_ABI.md). The first
+ * DECOMP_CHECKED calls of each also run the GOAL function on the same frame
+ * and compare the bytes. */
+enum {DECOMP_CHECKED=256};
+volatile dc_decomp_native_counts dc_decomp_native;
+typedef uint64_t (*decomp_fixed_fn)(uint64_t,uint64_t,uint64_t,float);
+typedef uint64_t (*decomp_frame_fn)(uint64_t,uint64_t,uint64_t,float,uint64_t);
+static decomp_fixed_fn decomp_fixed_goal;
+static decomp_frame_fn decomp_frame_goal;
+typedef float __attribute__((may_alias)) decomp_f32;
+typedef int16_t __attribute__((may_alias)) decomp_s16;
+typedef uint32_t __attribute__((may_alias)) decomp_u32;
+static void add_scaled(float *dst,const float *src,float scale){
+ unsigned i;
+ _Pragma("GCC unroll 16")
+ for(i=0;i<16;++i){const float t=scale*src[i];dst[i]=dst[i]+t;}
+}
+/* want: 1 for decomp-frame (a set bit means the data is there), 0 for
+ * decomp-fixed (a clear bit means it is) */
+static void decomp(uint32_t out,uint32_t joints,const uint32_t *ctrl,uint32_t mbits,uint32_t data,
+                   const uint32_t *offsets,float amount,unsigned want){
+ uint32_t d64=data+offsets[0],d32=data+offsets[1],d16=data+offsets[2],i;
+ float *frame=(float *)(uintptr_t)out;
+ if(((mbits&1u)!=0)==want){add_scaled(frame,(const float *)(uintptr_t)d64,amount);d64+=64;}
+ if(((mbits&2u)!=0)==want){add_scaled(frame+16,(const float *)(uintptr_t)d64,amount);d64+=64;}
+ for(i=0;i<joints;++i){
+  const uint32_t c=(ctrl[i>>3]>>(4u*(i&7u)))&15u;
+  float *tq=frame+32+12*i;
+  if(((c&1u)!=0)==want){
+   if(c&8u){
+    tq[0]=tq[0]+amount**(const decomp_f32 *)(uintptr_t)d64;d64+=4;
+    tq[1]=tq[1]+amount**(const decomp_f32 *)(uintptr_t)d64;d64+=4;
+    tq[2]=tq[2]+amount**(const decomp_f32 *)(uintptr_t)d32;d32+=4;
+   }else{
+    {const float t=amount*(float)*(const decomp_s16 *)(uintptr_t)d32;tq[0]=tq[0]+t*4.f;}d32+=2;
+    {const float t=amount*(float)*(const decomp_s16 *)(uintptr_t)d32;tq[1]=tq[1]+t*4.f;}d32+=2;
+    {const float t=amount*(float)*(const decomp_s16 *)(uintptr_t)d16;tq[2]=tq[2]+t*4.f;}d16+=2;
+   }
+  }
+  if(((c&2u)!=0)==want){
+   float t[4],dot;unsigned k;
+   for(k=0;k<4;++k){t[k]=(float)*(const decomp_s16 *)(uintptr_t)d64;d64+=2;}
+   {const float p0=t[0]*tq[4],p1=t[1]*tq[5],p2=t[2]*tq[6],p3=t[3]*tq[7];dot=p0+p1;dot=dot+p2;dot=dot+p3;}
+   if(dot<0.f){t[0]=t[0]*-1.f;t[1]=t[1]*-1.f;t[2]=t[2]*-1.f;t[3]=t[3]*-1.f;}
+   _Pragma("GCC unroll 4")
+   for(k=0;k<4;++k){const float a=amount*t[k];tq[4+k]=tq[4+k]+a*0.000030517578125f;}
+  }
+  if(((c&4u)!=0)==want){
+   {const float t=amount*(float)*(const decomp_s16 *)(uintptr_t)d32;tq[8]=tq[8]+t*0.000244140625f;}d32+=2;
+   {const float t=amount*(float)*(const decomp_s16 *)(uintptr_t)d32;tq[9]=tq[9]+t*0.000244140625f;}d32+=2;
+   {const float t=amount*(float)*(const decomp_s16 *)(uintptr_t)d16;tq[10]=tq[10]+t*0.000244140625f;}d16+=2;
+  }
+ }
+}
+static unsigned char decomp_saved[128+48*128] __attribute__((aligned(16)));
+static unsigned char decomp_mine[128+48*128] __attribute__((aligned(16)));
+static uint64_t decomp_fixed_native(uint64_t out,uint64_t joints,uint64_t anim,float amount){
+ const uint32_t a=(uint32_t)anim;const uint32_t *hdr=(const uint32_t *)(uintptr_t)a;
+ const uint32_t n=(uint32_t)joints,bytes=128u+48u*n;
+ ++dc_decomp_native.calls[0];
+ if(dc_decomp_native.checked[0]<DECOMP_CHECKED && n<=128u){
+  void *frame=(void *)(uintptr_t)(uint32_t)out;
+  memcpy(decomp_saved,frame,bytes);
+  decomp((uint32_t)out,n,hdr,hdr[15],a+80u,hdr+16,amount,0);
+  memcpy(decomp_mine,frame,bytes);memcpy(frame,decomp_saved,bytes);
+  decomp_fixed_goal(out,joints,anim,amount);
+  ++dc_decomp_native.checked[0];if(memcmp(decomp_mine,frame,bytes))++dc_decomp_native.mismatches[0];
+  return 0;
+ }
+ decomp((uint32_t)out,n,hdr,hdr[15],a+80u,hdr+16,amount,0);
+ return 0;
+}
+static uint64_t decomp_frame_native(uint64_t out,uint64_t joints,uint64_t anim,float amount,uint64_t hdr_address){
+ const uint32_t a=(uint32_t)anim;const uint32_t *hdr=(const uint32_t *)(uintptr_t)(uint32_t)hdr_address;
+ const uint32_t n=(uint32_t)joints,bytes=128u+48u*n;
+ ++dc_decomp_native.calls[1];
+ if(dc_decomp_native.checked[1]<DECOMP_CHECKED && n<=128u){
+  void *frame=(void *)(uintptr_t)(uint32_t)out;
+  memcpy(decomp_saved,frame,bytes);
+  decomp((uint32_t)out,n,hdr,hdr[15],a+16u,(const uint32_t *)(uintptr_t)a,amount,1);
+  memcpy(decomp_mine,frame,bytes);memcpy(frame,decomp_saved,bytes);
+  decomp_frame_goal(out,joints,anim,amount,hdr_address);
+  ++dc_decomp_native.checked[1];if(memcmp(decomp_mine,frame,bytes))++dc_decomp_native.mismatches[1];
+  return 0;
+ }
+ decomp((uint32_t)out,n,hdr,hdr[15],a+16u,(const uint32_t *)(uintptr_t)a,amount,1);
+ return 0;
+}
+int dc_res_native_install_decomp(dc_goal_runtime *rt,dc_goal_cache_sync sync){
+ uint32_t a=0,b=0;
+ if(!rebind(rt,sync,"decomp-fixed","dc-native-decomp-fixed",(uint32_t)(uintptr_t)decomp_fixed_native,&a))return 0;
+ decomp_fixed_goal=(decomp_fixed_fn)(uintptr_t)a;
+ if(!rebind(rt,sync,"decomp-frame","dc-native-decomp-frame",(uint32_t)(uintptr_t)decomp_frame_native,&b))return 0;
+ decomp_frame_goal=(decomp_frame_fn)(uintptr_t)b;
+ return 1;
 }
