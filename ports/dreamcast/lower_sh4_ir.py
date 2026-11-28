@@ -1429,7 +1429,9 @@ def lower_function(function,module,runtime,optimize,statics,excluded,wide_values
             e.immediate(high,0); return
         if at is not None:
             b,d=at; e.word(0x5000|low<<8|b<<4|d); e.word(0x5000|high<<8|b<<4|(d+1)); return  # mov.l @(disp,Rb),Rn
-        address(index); e.load(low,8); e.add_immediate(8,4); e.load(high,8)
+        address(index)
+        if low!=8: e.rr(0x6006,low,8); e.load(high,8)  # MOV.L @R8+,Rlow (AI-assisted)
+        else: e.load(low,8); e.add_immediate(8,4); e.load(high,8)
     def load_address(index,reg=2):
         # The low word of a 64-bit base: native addresses are 32 bits.
         if registers[index]['class']!='gpr64': raise ValueError('expected integer virtual value')
@@ -1519,6 +1521,11 @@ def lower_function(function,module,runtime,optimize,statics,excluded,wide_values
             for n,reg in enumerate(regs): e.word(0x5000|reg<<8|b<<4|(d+n))
             return
         address(index)
+        if 8 not in regs:  # post-increment loads, no ADD between words (AI-assisted)
+            for n,reg in enumerate(regs):
+                if n<3: e.rr(0x6006,reg,8)  # MOV.L @R8+,Rn
+                else: e.load(reg,8)
+            return
         for n,reg in enumerate(regs):
             if n: e.add_immediate(8,4)
             e.load(reg,8)
@@ -1530,6 +1537,10 @@ def lower_function(function,module,runtime,optimize,statics,excluded,wide_values
             for n,reg in enumerate(regs): e.word(0x1000|b<<8|reg<<4|(d+n))
             return
         address(index)
+        if 8 not in regs:  # pre-decrement stores from the slot's end (AI-assisted)
+            e.add_immediate(8,16)
+            for reg in reversed(regs): e.rr(0x2006,8,reg)  # MOV.L Rm,@-R8
+            return
         for n,reg in enumerate(regs):
             if n: e.add_immediate(8,4)
             e.store(8,reg)
@@ -1537,15 +1548,15 @@ def lower_function(function,module,runtime,optimize,statics,excluded,wide_values
         """The four float lanes of a vf slot into FR(base)..FR(base+3)."""
         if registers[index]['class']!='vector_float': raise ValueError('expected vector float value')
         address(index)
-        for n in range(4):
-            if n: e.add_immediate(8,4)
-            e.rr(0xf008,base+n,8)  # FMOV.S @R8,FRn
+        # post-increment loads: no ADD between lanes (AI-assisted); R8 ends past
+        # the slot, and nothing reads R8 after a lane access
+        for n in range(4): e.rr(0xf009,base+n,8)  # FMOV.S @R8+,FRn
     def store_lanes(index,base=0):
         if registers[index]['class']!='vector_float': raise ValueError('expected vector float value')
         address(index)
-        for n in range(4):
-            if n: e.add_immediate(8,4)
-            e.rr(0xf00a,8,base+n)  # FMOV.S FRm,@R8
+        # pre-decrement stores from the slot's end, the last lane first (AI-assisted)
+        e.add_immediate(8,16)
+        for n in (3,2,1,0): e.rr(0xf00b,8,base+n)  # FMOV.S FRm,@-R8
     # Float slots index R14 by R0 (FMOV.S has no displacement form). No caller
     # holds a value in R0 across a float slot access.
     def float_base(index):

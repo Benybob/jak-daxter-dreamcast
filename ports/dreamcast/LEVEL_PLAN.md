@@ -2609,6 +2609,16 @@ slot's name string object is the one it had (a rebound or rolled-back slot
 takes the full lookup). Logic 46.0 to 45.4 ms: Sandover **74.7 ms a frame**.
 `dc_run` also loads the scratchpad symbol directly instead of with `memcpy`.
 
+### Post-increment and pre-decrement slot accesses (2026-11-28)
+
+`lower_sh4_ir.py` moved a vector's four lanes, and a far slot's words, with an
+`ADD #4,R8` between each load or store. Loads now use `FMOV.S @R8+` /
+`MOV.L @R8+` and stores `FMOV.S`/`MOV.L` to `@-R8` from the slot's end (the
+emitter's operand table already knows both forms as read-write). GOAL code:
+3,598,362 to 3,528,406 bytes (70 KB more arena); Sandover's time is the same
+within noise (logic 45.3 ms). All suites pass; the port's Python tests fail
+only the five they failed before.
+
 ### Where the night left Sandover (2026-11-28)
 
 **74.7 ms a frame (13.4 fps): 45.4 ms of logic and 29.4 ms of draw**, from
@@ -2617,6 +2627,27 @@ literal lookups). Every C
 replacement's comparison counter is 0 in both levels: joint transform, box
 test, quaternions, orbiter, particle loop, method 27, 29 and 32, the joint
 decompressor, sp-get-particle, vector distance, length and cross.
+
+Every level's start continue point, frames 400-560 (2026-11-28, all with
+every C replacement's comparison counter at 0):
+
+| continue point | logic ms | draw ms | frame ms |
+|---|---|---|---|
+| beach-start | 25.5 | 15.0 | 40.6 |
+| jungle-start | 62.5 | 48.2 | 110.6 |
+| misty-start | 43.1 | 43.4 | 86.5 |
+| firecanyon-start | 19.1 | 23.0 | 42.1 |
+| village2-start | 43.5 | 42.1 | 85.6 |
+| sunken-start | 61.0 | 47.7 | 108.7 |
+| swamp-start | 34.2 | 23.4 | 57.6 |
+| rolling-start | 24.2 | 18.8 | 43.0 |
+| ogre-start | 28.8 | 26.5 | 55.3 |
+| village3-start | 53.4 | 41.8 | 95.4 |
+| snow-start | 38.0 | 20.8 | 58.8 |
+| robocave-start | 70.9 | 46.3 | 117.2 |
+| lavatube-start | 27.8 | 24.9 | 52.6 |
+| citadel-start | 59.5 | 30.7 | 90.2 |
+| finalboss-start | 20.5 | 19.9 | 40.5 |
 
 Next by size, and what each would take:
 
