@@ -1540,6 +1540,10 @@ static uint64_t suspend_current(void) {
 /* Original cpu-thread resume-hook targets: registered native fibers by thread. */
 #define DC_THREAD_FIBERS 200  /* a level's live actors, plus the player, cameras and the display */
 static dc_goal_fiber *thread_fibers[DC_THREAD_FIBERS];
+/* One past the highest slot ever registered (AI-assisted): slots are filled
+ * only by dc_goal_register_thread_fiber, so every registered fiber is below it
+ * and searches stop there instead of at DC_THREAD_FIBERS. */
+static unsigned thread_fibers_high;
 int dc_goal_register_thread_fiber(dc_goal_runtime *rt,dc_goal_fiber *fiber) {
   unsigned i,free_slot=DC_THREAD_FIBERS;
   if(!rt || active_runtime!=rt || !fiber || fiber->runtime!=rt || !fiber->thread || dc_goal_fiber_current()) {
@@ -1555,12 +1559,14 @@ int dc_goal_register_thread_fiber(dc_goal_runtime *rt,dc_goal_fiber *fiber) {
     if(!thread_fibers[i] && free_slot==DC_THREAD_FIBERS)free_slot=i;
   }
   if(free_slot==DC_THREAD_FIBERS){if(rt->error==DC_GOAL_OK)rt->error=DC_GOAL_OUT_OF_MEMORY;return 0;}
-  thread_fibers[free_slot]=fiber;return 1;
+  thread_fibers[free_slot]=fiber;
+  if(free_slot>=thread_fibers_high)thread_fibers_high=free_slot+1u;
+  return 1;
 }
 int dc_goal_unregister_thread_fiber(dc_goal_runtime *rt,dc_goal_fiber *fiber) {
   unsigned i;
   if(!rt || dc_goal_fiber_current())return 0;
-  for(i=0;i<DC_THREAD_FIBERS;++i)if(thread_fibers[i]==fiber){thread_fibers[i]=NULL;return 1;}
+  for(i=0;i<thread_fibers_high;++i)if(thread_fibers[i]==fiber){thread_fibers[i]=NULL;return 1;}
   return 0;
 }
 /* A process spawned by original GOAL (process-spawn) gets its native main fiber
@@ -1615,7 +1621,7 @@ static void release_moved_fibers(dc_goal_runtime *rt,uint32_t process){
     if(ppointer && (p=dc_goal_resolve(rt,ppointer,4)))memcpy(&named,p,4);}
   rt->error=prior;
   {uint32_t pid=0;const unsigned char *q=process>=4u?dc_goal_resolve(rt,process+36u,4):NULL;if(q)memcpy(&pid,q,4);rt->error=prior;
-  for(i=0;i<DC_THREAD_FIBERS;++i){
+  for(i=0;i<thread_fibers_high;++i){
     dc_goal_fiber *fiber=thread_fibers[i];
     /* still that live process: its ppointer names it and the fiber was imported
      * for its PID (a newer process carved at the same address has another) */
@@ -1653,7 +1659,12 @@ volatile uint32_t dc_goal_profile_in_process;
 __attribute__((unused)) static uint32_t process_row(dc_goal_runtime *rt,uint32_t process){
   uint32_t name=0,length=0,n=dc_goal_process_time.count,i;const unsigned char *p=dc_goal_resolve(rt,process,4);
   if(p)memcpy(&name,p,4);
-  for(i=0;i<n;++i)if(dc_goal_process_time.row[i].name==name)return i;
+  /* the row a name had last (AI-assisted): rows are only added or all cleared,
+   * so a remembered row that still names it is the one the search finds */
+  {static uint8_t remembered[256];uint8_t *r=&remembered[(name>>3^name>>11)&255u];
+   if(*r<n && dc_goal_process_time.row[*r].name==name)return *r;
+   for(i=0;i<n;++i)if(dc_goal_process_time.row[i].name==name){*r=(uint8_t)i;return i;}
+   if(n<DC_PROCESS_TIME_ROWS && n<256u)*r=(uint8_t)n;}
   if(n>=DC_PROCESS_TIME_ROWS)return n;
   dc_goal_process_time.row[n].name=name;dc_goal_process_time.row[n].us=0;dc_goal_process_time.row[n].calls=0;
   for(i=0;i<sizeof dc_goal_process_time.row[n].text;++i)dc_goal_process_time.row[n].text[i]=0;
@@ -1680,7 +1691,8 @@ static uint64_t thread_resume(uint64_t thread) {
   dc_goal_fiber *fiber=NULL;
   uint32_t symbol,context,current;unsigned char *fields;uint64_t out=0;unsigned i;
   if(!rt)return 0;
-  for(i=0;i<DC_THREAD_FIBERS;++i)if(thread_fibers[i] && thread_fibers[i]->thread==thread)fiber=thread_fibers[i];
+  /* the last match, as a forward search keeps it: the first from the top */
+  for(i=thread_fibers_high;i-- >0;)if(thread_fibers[i] && thread_fibers[i]->thread==thread){fiber=thread_fibers[i];break;}
   /* A go another process delivered (an event: enter-state's branch for a
    * process other than the current one) re-armed this main thread with
    * set-to-run while its fiber was suspended; import the armed image again so
@@ -1889,7 +1901,7 @@ static uint64_t reset_and_call(uint64_t thread,uint64_t func) {
   if(thread>UINT32_MAX || func>UINT32_MAX || dc_goal_fiber_current() || execution_context)goto unsupported;
   if(!(p=dc_goal_resolve(rt,(uint32_t)thread+4,4)))goto unsupported;
   memcpy(&process,p,4);
-  for(i=0;i<DC_THREAD_FIBERS;++i)if(thread_fibers[i] && thread_fibers[i]->process==process)fiber=thread_fibers[i];
+  for(i=thread_fibers_high;i-- >0;)if(thread_fibers[i] && thread_fibers[i]->process==process){fiber=thread_fibers[i];break;}  /* the last match */
   if(!fiber || fiber->runtime!=rt || (fiber->phase!=DC_FIBER_SUSPENDED && fiber->phase!=DC_FIBER_NEW))goto unsupported;
   if(!dc_goal_fiber_ownership_check(fiber,rt))return 0;
   if(!(p=dc_goal_resolve(rt,(uint32_t)thread+28,4)))goto unsupported;
@@ -2870,7 +2882,7 @@ static uint64_t new_catch_frame(uint64_t allocation,uint64_t type,uint64_t name,
 static int process_held(uint32_t process){
  const native_catch_frame *f;unsigned i;
  for(f=native_catch_top;f;f=f->previous)if(f->process==process)return 1;
- for(i=0;i<DC_THREAD_FIBERS;++i)if(thread_fibers[i] && thread_fibers[i]->process==process)return 1;
+ for(i=0;i<thread_fibers_high;++i)if(thread_fibers[i] && thread_fibers[i]->process==process)return 1;
  return 0;
 }
 static uint64_t catch_throw_dispatch(uint64_t object,uint64_t value){

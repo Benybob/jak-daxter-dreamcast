@@ -2657,6 +2657,13 @@ also run the translation from the same memory and compare the output list and
 the probe stack (`dc_probe_node_native`; 0 mismatches, and a level-suite
 check). Robot Cave 116.1 -> 115.3 ms; Sandover 74.3 -> 74.1 ms.
 
+The bridge's fiber registry (200 slots) was searched end to end on every
+thread resume and trans/post hook: the searches now stop at the highest slot
+ever filled and scan down to the first match, which is the match the forward
+search kept (the registry refuses a second fiber for a thread). The timing
+table's row for a process name is remembered by name. Robot Cave 115.3 ->
+114.3 ms; Sandover 74.1 -> 73.6 ms.
+
 Next by size, and what each would take:
 
 - The draw (about 29 ms) is mostly the PowerVR's per-vertex cost in Flycast:
