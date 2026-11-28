@@ -2680,6 +2680,13 @@ ascending byte copy as a memmove where it cannot read a byte it wrote. Their
 first 256 calls also run GOAL's and compare (0 mismatches). Sandover 72.9 ->
 72.6 ms.
 
+`lower_sh4_ir.py` zero-fills only the vf slots some path can read before
+writing them (definite assignment run with the others unassigned; a write
+that keeps lanes already lists its destination as a read). It zeroed every
+vf slot on entry, 4 stores each, though most functions load or compute their
+vectors first. `vector.dcsh` 34,316 -> 33,304 bytes; Sandover logic 43.7 ->
+43.4 ms (72.4 ms a frame).
+
 Next by size, and what each would take:
 
 - The draw (about 29 ms) is mostly the PowerVR's per-vertex cost in Flycast:

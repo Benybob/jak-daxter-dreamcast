@@ -1103,6 +1103,19 @@ def lower_function(function,module,runtime,optimize,statics,excluded,wide_values
             dict(op,reads=[]) if op['kind']=='return' else op for op in function['instructions']])
         void_return=True
         validate_definitions(function,set(registers),vf_entry|zero_entry)
+    # The vf values some path can read before any write (AI-assisted): only
+    # their slots need the entry zero fill. definite assignment with the others
+    # left unassigned names them; a vf write that keeps lanes lists its
+    # destination as a read, so a partly written value counts as read. A
+    # failure on anything else keeps every vf slot zero-filled.
+    vf_zero=set()
+    if vf_entry and runtime:
+        while True:
+            try:
+                validate_definitions(function,set(registers),vf_zero|zero_entry); break
+            except UninitializedRead as error:
+                if not error.missing<=vf_entry-vf_zero: vf_zero=set(vf_entry); break
+                vf_zero|=error.missing
     module=module or {}
     statics=statics or {}
     writers={index:[] for index in registers}
@@ -1684,9 +1697,9 @@ def lower_function(function,module,runtime,optimize,statics,excluded,wide_values
         if offset is not None and zeroed.get(offset,0)>=words: return
         zero_slot(index,words)
         if offset is not None: zeroed[offset]=max(zeroed.get(offset,0),words)
-    if vectors:
+    if vectors&vf_zero:
         e.immediate(0,0)
-        for index in sorted(vectors): zero_once(index,4)
+        for index in sorted(vectors&vf_zero): zero_once(index,4)
     if zero_entry:
         e.immediate(0,0)
         for index in sorted(zero_entry): zero_once(index,4 if index in quads else 2)
