@@ -241,38 +241,37 @@ static goal_fn3 qmul_goal;
 static goal_fn1 qnorm_goal;
 #define QUAT_AT(a) ((float *)__builtin_assume_aligned((void *)(uintptr_t)(uint32_t)(a),16))
 
+/* Straight-line scalars (AI-assisted): as 4-lane loops over stack arrays GCC
+ * kept every lane in memory. The operations and their order are unchanged. */
 static void q2m(float m[16],const float q[4]){
  const float x=q[0],y=q[1],z=q[2],w=q[3];
- const float v5[4]={x+x,y+y,z+z,w+w};
+ const float v0=x+x,v1=y+y,v2=z+z,v3=w+w;
  /* vf2, vf3, vf4 before the outer products (vf0 is <0, 0, 0, 1>) */
- const float r[3][4]={{0.f+w,0.f+z,0.f-y,1.f-1.f},{0.f-z,0.f+w,0.f+x,1.f-1.f},{0.f+y,0.f-x,0.f+w,1.f-1.f}};
- unsigned k,i;
- for(k=0;k<3;++k){
-  const float *v=r[k];
-  const float acc[4]={v5[1]*v[2],v5[2]*v[0],v5[0]*v[1],v5[0]*v[0]};
-  const float t[4]={v[1]*v5[2],v[2]*v5[0],v[0]*v5[1],v[0]*v5[0]};
-  for(i=0;i<4;++i)m[4*k+i]=acc[i]-t[i];
- }
+ const float r00=0.f+w,r01=0.f+z,r02=0.f-y,r03=1.f-1.f;
+ const float r10=0.f-z,r11=0.f+w,r12=0.f+x,r13=1.f-1.f;
+ const float r20=0.f+y,r21=0.f-x,r22=0.f+w,r23=1.f-1.f;
+ (void)v3;(void)r03;(void)r13;(void)r23;
+#define Q2M_ROW(k,a,b,c) do{   const float acc0=v1*(c),acc1=v2*(a),acc2=v0*(b),acc3=v0*(a);   const float t0=(b)*v2,t1=(c)*v0,t2=(a)*v1,t3=(a)*v0;   m[4*(k)]=acc0-t0;m[4*(k)+1]=acc1-t1;m[4*(k)+2]=acc2-t2;m[4*(k)+3]=acc3-t3;}while(0)
+ Q2M_ROW(0,r00,r01,r02);Q2M_ROW(1,r10,r11,r12);Q2M_ROW(2,r20,r21,r22);
+#undef Q2M_ROW
  m[0]=m[0]+1.f;m[5]=m[5]+1.f;m[10]=m[10]+1.f;
  m[12]=0.f;m[13]=0.f;m[14]=0.f;m[15]=1.f;
 }
 static void qmul(float o[4],const float a[4],const float b[4]){
- float v3[4],v4[4],acc[4];unsigned i;
- for(i=0;i<4;++i)v3[i]=a[i]*b[i];
- {const float pa[4]={a[1]*b[2],a[2]*b[0],a[0]*b[1],a[0]*b[0]};
-  const float pb[4]={b[1]*a[2],b[2]*a[0],b[0]*a[1],b[0]*a[0]};
-  for(i=0;i<4;++i)v4[i]=pa[i]-pb[i];}
- for(i=0;i<4;++i)acc[i]=a[i]*b[3];
- for(i=0;i<4;++i){float t=b[i]*a[3];acc[i]=acc[i]+t;}
- acc[3]=acc[3]-v3[3];acc[3]=acc[3]-v3[2];acc[3]=acc[3]-v3[1];acc[3]=acc[3]-v3[0];
- for(i=0;i<4;++i)o[i]=acc[i]+v4[i];
+ const float a0=a[0],a1=a[1],a2=a[2],a3=a[3],b0=b[0],b1=b[1],b2=b[2],b3=b[3];
+ const float v30=a0*b0,v31=a1*b1,v32=a2*b2,v33=a3*b3;
+ const float v40=a1*b2-b1*a2,v41=a2*b0-b2*a0,v42=a0*b1-b0*a1,v43=a0*b0-b0*a0;
+ float c0=a0*b3,c1=a1*b3,c2=a2*b3,c3=a3*b3;
+ c0=c0+b0*a3;c1=c1+b1*a3;c2=c2+b2*a3;c3=c3+b3*a3;
+ c3=c3-v33;c3=c3-v32;c3=c3-v31;c3=c3-v30;
+ o[0]=c0+v40;o[1]=c1+v41;o[2]=c2+v42;o[3]=c3+v43;
 }
 static void qnorm(float o[4],const float q[4]){
- float v2[4],s,r;unsigned i;
- for(i=0;i<4;++i)v2[i]=q[i]*q[i];
- s=v2[3]+v2[2];s=s+v2[1];s=s+v2[0];
+ const float q0=q[0],q1=q[1],q2=q[2],q3=q[3];
+ const float s0=q0*q0,s1=q1*q1,s2=q2*q2,s3=q3*q3;
+ float s=s3+s2,r;s=s+s1;s=s+s0;
  r=1.f/__builtin_sqrtf(s);
- for(i=0;i<4;++i)o[i]=q[i]*r;
+ o[0]=q0*r;o[1]=q1*r;o[2]=q2*r;o[3]=q3*r;
 }
 static int same(const float *a,const float *b,unsigned n){return !__builtin_memcmp(a,b,4u*n);}
 
@@ -281,7 +280,7 @@ static uint64_t q2m_native(uint64_t dst,uint64_t quat){
  ++dc_quat_native.calls[0];
  if(dc_quat_native.checked[0]<QUAT_CHECKED){
   float in[4],mine[16];unsigned i;
-  for(i=0;i<4;++i)in[i]=q[i];
+  _Pragma("GCC unroll 16")for(i=0;i<4;++i)in[i]=q[i];
   q2m(mine,in);q2m_goal(dst,quat);
   ++dc_quat_native.checked[0];if(!same(mine,m,16))++dc_quat_native.mismatches[0];
   return dst;
@@ -292,27 +291,27 @@ static uint64_t q2m_native(uint64_t dst,uint64_t quat){
 static uint64_t qmul_native(uint64_t dst,uint64_t qa,uint64_t qb){
  float *o=QUAT_AT(dst);const float *a=QUAT_AT(qa),*b=QUAT_AT(qb);float in_a[4],in_b[4],out[4];unsigned i;
  ++dc_quat_native.calls[1];
- for(i=0;i<4;++i){in_a[i]=a[i];in_b[i]=b[i];}  /* dst may be either input */
+ _Pragma("GCC unroll 16")for(i=0;i<4;++i){in_a[i]=a[i];in_b[i]=b[i];}  /* dst may be either input */
  qmul(out,in_a,in_b);
  if(dc_quat_native.checked[1]<QUAT_CHECKED){
   qmul_goal(dst,qa,qb);
   ++dc_quat_native.checked[1];if(!same(out,o,4))++dc_quat_native.mismatches[1];
   return dst;
  }
- for(i=0;i<4;++i)o[i]=out[i];
+ _Pragma("GCC unroll 16")for(i=0;i<4;++i)o[i]=out[i];
  return dst;
 }
 static uint64_t qnorm_native(uint64_t quat){
  float *q=QUAT_AT(quat),in[4],out[4];unsigned i;
  ++dc_quat_native.calls[2];
- for(i=0;i<4;++i)in[i]=q[i];
+ _Pragma("GCC unroll 16")for(i=0;i<4;++i)in[i]=q[i];
  qnorm(out,in);
  if(dc_quat_native.checked[2]<QUAT_CHECKED){
   qnorm_goal(quat);
   ++dc_quat_native.checked[2];if(!same(out,q,4))++dc_quat_native.mismatches[2];
   return quat;
  }
- for(i=0;i<4;++i)q[i]=out[i];
+ _Pragma("GCC unroll 16")for(i=0;i<4;++i)q[i]=out[i];
  return quat;
 }
 /* Binds the GOAL symbol `name` to a trampoline into target (as the bones
@@ -365,7 +364,7 @@ static uint64_t box_test_native(uint64_t sphere){
  const float *a=QUAT_AT(sphere);
  const float *n=QUAT_AT(*(const volatile uint32_t *)(uintptr_t)box_work_slot);
  float d[4],r;unsigned i;uint32_t bits;uint64_t answer;
- for(i=0;i<4;++i){d[i]=a[i]-n[i];d[i]=d[i]*d[i];}
+ _Pragma("GCC unroll 16")for(i=0;i<4;++i){d[i]=a[i]-n[i];d[i]=d[i]*d[i];}
  r=d[0]+d[1];r=r+d[2];r=r-d[3];
  __builtin_memcpy(&bits,&r,4);
  answer=(int32_t)bits<=0?box_true:box_false;
@@ -407,41 +406,50 @@ void dc_native_cspace_ptq(uint32_t cspace,uint32_t transformq,float out[20]){
  const float *pm=QUAT_AT(*(const uint32_t *)(uintptr_t)(parent+16u));  /* t0: the parent's bone */
  const float *tq=QUAT_AT(transformq);
  float q[4],sc[4],tr[4],six[4],r[3][4],inv[3],m[16];uint32_t flag;unsigned i,k;
- for(i=0;i<4;++i){tr[i]=tq[i];q[i]=tq[4+i];sc[i]=tq[8+i];}
+ _Pragma("GCC unroll 16")
+ _Pragma("GCC unroll 16")for(i=0;i<4;++i){tr[i]=tq[i];q[i]=tq[4+i];sc[i]=tq[8+i];}
+ _Pragma("GCC unroll 16")
  for(i=0;i<16;++i)m[i]=pm[i];
  __builtin_memcpy(&flag,pm+19,4);
- for(i=0;i<3;++i)inv[i]=divs_accurate(1.f,pm[16+i]);
- for(i=0;i<4;++i)six[i]=q[i]+q[i];
+ _Pragma("GCC unroll 16")
+ _Pragma("GCC unroll 16")for(i=0;i<3;++i)inv[i]=divs_accurate(1.f,pm[16+i]);
+ _Pragma("GCC unroll 16")
+ _Pragma("GCC unroll 16")for(i=0;i<4;++i)six[i]=q[i]+q[i];
  r[0][0]=0.f+q[3];r[0][1]=0.f+q[2];r[0][2]=0.f-q[1];r[0][3]=1.f-1.f;
  r[1][0]=0.f-q[2];r[1][1]=0.f+q[3];r[1][2]=0.f+q[0];r[1][3]=1.f-1.f;
  r[2][0]=0.f+q[1];r[2][1]=0.f-q[0];r[2][2]=0.f+q[3];r[2][3]=1.f-1.f;
- for(k=0;k<3;++k){  /* vopmula acc, vf6, v; vopmsub v, v, vf6 */
+ _Pragma("GCC unroll 16")
+ _Pragma("GCC unroll 16")for(k=0;k<3;++k){  /* vopmula acc, vf6, v; vopmsub v, v, vf6 */
   const float v0=r[k][0],v1=r[k][1],v2=r[k][2];
   const float a0=six[1]*v2,a1=six[2]*v0,a2=six[0]*v1;
   const float t0=v1*six[2],t1=v2*six[0],t2=v0*six[1];
   r[k][0]=a0-t0;r[k][1]=a1-t1;r[k][2]=a2-t2;
  }
  r[0][0]=r[0][0]+1.f;r[1][1]=r[1][1]+1.f;r[2][2]=r[2][2]+1.f;
- for(k=0;k<3;++k)for(i=0;i<4;++i)r[k][i]=r[k][i]*sc[k];
+ _Pragma("GCC unroll 16")
+ for(k=0;k<3;++k)_Pragma("GCC unroll 16")for(i=0;i<4;++i)r[k][i]=r[k][i]*sc[k];
  if(flag){uint32_t bits[4];float v16[4];
   __builtin_memcpy(&bits[0],&inv[0],4);__builtin_memcpy(&bits[1],&inv[1],4);__builtin_memcpy(&bits[2],&inv[2],4);
   bits[3]=(bits[2]&0x80000000u)?0xffffffffu:0u;
   __builtin_memcpy(v16,bits,16);
-  for(k=0;k<3;++k)for(i=0;i<4;++i)r[k][i]=r[k][i]*v16[i];
+  for(k=0;k<3;++k)_Pragma("GCC unroll 16")for(i=0;i<4;++i)r[k][i]=r[k][i]*v16[i];
  }
- for(k=0;k<3;++k)for(i=0;i<4;++i){
+ _Pragma("GCC unroll 16")
+ for(k=0;k<3;++k)_Pragma("GCC unroll 16")for(i=0;i<4;++i){
   float acc=m[i]*r[k][0];
   {const float p=m[4+i]*r[k][1];acc=acc+p;}
   {const float p=m[8+i]*r[k][2];acc=acc+p;}
   {const float p=m[12+i]*r[k][3];out[4*k+i]=acc+p;}
  }
- for(i=0;i<4;++i){
+ _Pragma("GCC unroll 16")
+ _Pragma("GCC unroll 16")for(i=0;i<4;++i){
   float acc=m[i]*tr[0];
   {const float p=m[4+i]*tr[1];acc=acc+p;}
   {const float p=m[8+i]*tr[2];acc=acc+p;}
   {const float p=m[12+i]*1.f;out[12+i]=acc+p;}
  }
- for(i=0;i<4;++i)out[16+i]=sc[i];
+ _Pragma("GCC unroll 16")
+ _Pragma("GCC unroll 16")for(i=0;i<4;++i)out[16+i]=sc[i];
 }
 
 /* sp-orbiter in C (AI-assisted). Orbiting particles (Sandover's fireflies and
@@ -473,13 +481,13 @@ void dc_native_sp_orbiter(uint32_t cpuinfo,uint32_t sprite,float frame_y){
  s=goal_sin(omega);co=goal_sin(16384.f+omega);
  {const float half=.5f*info[5];hs=goal_sin(half);hc=goal_sin(16384.f+half);}
  a[0]=hs*co;a[1]=0.f;a[2]=hs*s;a[3]=hc;
- for(i=0;i<4;++i)in[i]=rotvel[i];
+ _Pragma("GCC unroll 16")for(i=0;i<4;++i)in[i]=rotvel[i];
  qmul(r,a,in);
  qnorm(in,r);
- for(i=0;i<4;++i)rotvel[i]=in[i];
+ _Pragma("GCC unroll 16")for(i=0;i<4;++i)rotvel[i]=in[i];
  v[0]=s*radius;v[1]=0.f;v[2]=co*radius;v[3]=1.f;
  q2m(m,in);
- for(i=0;i<4;++i){
+ _Pragma("GCC unroll 16")for(i=0;i<4;++i){
   float acc=m[i]*v[0];
   {const float p=m[4+i]*v[1];acc=acc+p;}
   {const float p=m[8+i]*v[2];acc=acc+p;}

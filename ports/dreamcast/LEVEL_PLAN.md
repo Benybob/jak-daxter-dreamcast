@@ -2443,6 +2443,27 @@ results and errors are unchanged. Logic 66.5 to 63.7 ms; Sandover **97.8 ms a
 frame (10.2 fps)**. (The host module check's five failures, cases 42-44 and
 54-55, are there before this change too.)
 
+### Lane loops unrolled (Flycast, 2026-11-27)
+
+The C replacements and the model draw wrote VU0's four lanes as small `for`
+loops over stack arrays, and at -O2 GCC neither unrolled them nor kept the
+lanes in registers: every lane was a load, an operation and a store. The
+quaternion functions are now straight-line scalars, and the other lane loops
+(the joint transform, the orbiter, the box test, the particle block loop,
+collide-cache method 32, and the model draw's skinning and vertex loops)
+carry `#pragma GCC unroll`. The operations and their order are unchanged, and
+every comparison still matches (quaternions, joint transform, orbiter, box
+test, particle loop and method 32: 0 mismatches). Logic 63.7 to 57.5 ms,
+draw 34.1 to 31.5 ms: Sandover **88.9 ms a frame (11.2 fps)**.
+
+Tried and dropped: sending guard-band triangles as strips when the next
+triangle holds the last two vertices (culling is off in every header, so the
+pixels are the same). As exported, 16% of model triangles and 31% of instance
+triangles continue a strip, and the draw did not get faster (34.1 against
+34.4 ms). Without the guard-band vertex writes at all the draw is 28.1 ms, so
+submission is about 6 ms; re-stripping the geometry offline is what could
+recover part of that.
+
 Next by size: the model draw (7.8%), the particle loop (3.6%), the clipper
 (3.1%), collide-probe-instance-tie (2.8%), `__mem-move` (2.4%: each particle
 block goes to the fake scratchpad and back), and the bridge's per-call

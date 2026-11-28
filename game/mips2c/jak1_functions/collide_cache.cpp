@@ -107,18 +107,21 @@ static u32 m32_run(ExecutionContext* c, u8* out, u32* vi1_end) {
   const u32 n = *(const u8*)(uintptr_t)(frag + 24);
   float off[4], m18[4], m15[4], m16[4], m17[4];
   const float one = m32_one;
+  _Pragma("GCC unroll 4")
   for (int i = 0; i < 4; ++i) {
     const float v14 = (float)m32_w(frag + 12 + 4 * i);
     off[i] = (i < 3 ? 134217728.f : 0.f) - v14;
   }
   u32 groups, per;
   if (matrix) {
+    _Pragma("GCC unroll 4")
     for (int i = 0; i < 4; ++i) {
       m18[i] = (float)(m32_h(inst + 52 + 2 * i) * 64);
       m15[i] = ((float)m32_h(inst + 28 + 2 * i)) * (1.f / 4096.f);
       m16[i] = ((float)m32_h(inst + 36 + 2 * i)) * (1.f / 4096.f);
       m17[i] = ((float)m32_h(inst + 44 + 2 * i)) * (1.f / 4096.f);
     }
+    _Pragma("GCC unroll 4")
     for (int i = 0; i < 3; ++i) m18[i] = m18[i] + m32_f(inst + 12 + 4 * i);
     per = 4;
     groups = n > 4 ? (n + 3) / 4 : 1;
@@ -136,9 +139,12 @@ static u32 m32_run(ExecutionContext* c, u8* out, u32* vi1_end) {
   const af* const in = (const af*)vu0_buffer;
   for (u32 v = 0; v < count; ++v) {
     float q[4], r[4];
+    _Pragma("GCC unroll 4")
     for (int i = 0; i < 4; ++i) q[i] = in[4 * v + i];
+    _Pragma("GCC unroll 4")
     for (int i = 0; i < 3; ++i) q[i] = q[i] - off[i];
     if (matrix) {
+      _Pragma("GCC unroll 4")
       for (int i = 0; i < 4; ++i) {
         float acc = m18[i] * one;
         acc = acc + m15[i] * q[0];
@@ -146,11 +152,14 @@ static u32 m32_run(ExecutionContext* c, u8* out, u32* vi1_end) {
         r[i] = acc + m17[i] * q[2];
       }
     } else {
+      _Pragma("GCC unroll 4")
       for (int i = 0; i < 4; ++i) r[i] = q[i];
     }
     aw* const wo = (aw*)(void*)(out + 32 * v);
     af* const fo = (af*)(void*)(out + 32 * v + 16);
+    _Pragma("GCC unroll 4")
     for (int i = 0; i < 4; ++i) wo[i] = (s32)r[i];
+    _Pragma("GCC unroll 4")
     for (int i = 0; i < 4; ++i) fo[i] = r[i];
   }
   return 32 * count;

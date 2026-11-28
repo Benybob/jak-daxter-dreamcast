@@ -440,7 +440,7 @@ static int joints(dc_goal_runtime *rt,model *m,uint32_t proc,const float b[10],c
   }
   {float t[3]={S[3][0]/4096.f-cam->tx,S[3][1]/4096.f-cam->ty,S[3][2]/4096.f-cam->tz};
    for(r=0;r<3;++r){
-    for(k=0;k<3;++k)V[n][4*r+k]=b[3*r]*S[k][0]+b[3*r+1]*S[k][1]+b[3*r+2]*S[k][2];
+    _Pragma("GCC unroll 4")for(k=0;k<3;++k)V[n][4*r+k]=b[3*r]*S[k][0]+b[3*r+1]*S[k][1]+b[3*r+2]*S[k][2];
     V[n][4*r+3]=b[3*r]*t[0]+b[3*r+1]*t[1]+b[3*r+2]*t[2]+(r==2?b[9]:0.f);
    }}
   have[n>>5]|=1u<<(n&31u);
@@ -457,7 +457,7 @@ static void skin(const model *m,uint32_t i,float o[3]){
  const unsigned w[3]={v->weight[0],v->weight[1],255u-v->weight[0]-v->weight[1]};
  o[0]=o[1]=o[2]=0;
  p[0]=m->centre[0]+v->x*m->scale;p[1]=m->centre[1]+v->y*m->scale;p[2]=m->centre[2]+v->z*m->scale;
- for(k=0;k<3;++k){const float *q;float f;
+ _Pragma("GCC unroll 4")for(k=0;k<3;++k){const float *q;float f;
   if(!w[k])continue;
   q=V[v->joint[k]];f=w[k]*(1.f/255.f);
   /* one fipr per row: the SH-4's four-term inner product */
@@ -536,7 +536,7 @@ int dc_level_models_draw(dc_goal_runtime *rt,const dc_instance_camera *cam,int l
     if(!(flags[i2]&VERTEX_DONE))project(m,i2);
     if(flags[i0]&flags[i1]&flags[i2]&VERTEX_GUARD){  /* the PVR clips it to the screen */
      const unsigned id[3]={i0,i1,i2};
-     for(j=0;j<3;++j){const float *s=screen[id[j]];const dsk_vertex *v=&verts[id[j]];pvr_vertex_t *pv=pvr_dr_target(dr);
+     _Pragma("GCC unroll 4")for(j=0;j<3;++j){const float *s=screen[id[j]];const dsk_vertex *v=&verts[id[j]];pvr_vertex_t *pv=pvr_dr_target(dr);
       pv->flags=j==2?PVR_CMD_VERTEX_EOL:PVR_CMD_VERTEX;pv->x=s[0];pv->y=s[1];pv->z=s[2];
       pv->u=v->u*uv;pv->v=v->v*uv;pv->argb=tinted?tint(v->argb,kp->mult):v->argb;pv->oargb=0;pvr_dr_commit(pv);}
      ++tris;
@@ -545,7 +545,7 @@ int dc_level_models_draw(dc_goal_runtime *rt,const dc_instance_camera *cam,int l
     {const unsigned f0=flags[i0],f1=flags[i1],f2=flags[i2];
     if(f0&f1&f2&31u)continue;}  /* wholly outside one plane: the clipper returns it empty */
     /* crosses the near plane or leaves the guard band: the clipper, from view positions */
-    for(j=0;j<3;++j){float s[3];const dsk_vertex *v=&m->v[ix[j]];
+    _Pragma("GCC unroll 4")for(j=0;j<3;++j){float s[3];const dsk_vertex *v=&m->v[ix[j]];
      skin(m,ix[j],s);
      input[j]=(dc_clip_vertex){s[0],s[1],s[2],textured?v->u*(1.f/1024.f):0.f,textured?v->v*(1.f/1024.f):0.f,kp->tinted?tint(v->argb,kp->mult):v->argb};}
     n=dc_render_clip_viewport(input,poly);

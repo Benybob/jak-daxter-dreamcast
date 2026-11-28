@@ -509,17 +509,23 @@ static int sp2d_run(ExecutionContext* c, bool dry, int stage) {
       __builtin_memcpy(r7, SP2D_AT(p + 64, 16), 16);
       float f0;
       __builtin_memcpy(&f0, SP2D_AT(p + 96, 4), 4);
+      _Pragma("GCC unroll 4")
       for (int k = 0; k < 4; ++k) r7[k] = r7[k] * fv9[2];
+      _Pragma("GCC unroll 4")
       for (int k = 0; k < 3; ++k) r4[k] = r4[k] + r7[k];
       if (sp2d_bits(f0) != 0) {
         float w = 1.f - f0;
         w = w * fv9[3];
         w = 1.f - w;
+        _Pragma("GCC unroll 4")
         for (int k = 0; k < 3; ++k) r4[k] = r4[k] * w;
       }
       float m;
+      _Pragma("GCC unroll 4")
       for (int k = 0; k < 4; ++k) { m = r4[k] * fv9[1]; r1[k] = r1[k] + m; }
+      _Pragma("GCC unroll 4")
       for (int k = 2; k < 4; ++k) { m = r5[k] * fv9[1]; r2[k] = r2[k] + m; }
+      _Pragma("GCC unroll 4")
       for (int k = 0; k < 4; ++k) {
         m = r6[k] * fv9[1];
         r3[k] = r3[k] + m;
