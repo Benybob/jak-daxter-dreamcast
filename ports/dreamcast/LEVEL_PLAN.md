@@ -2649,6 +2649,14 @@ every C replacement's comparison counter at 0):
 | citadel-start | 59.5 | 30.7 | 90.2 |
 | finalboss-start | 20.5 | 19.9 | 40.5 |
 
+Robot Cave's camera probes the collide cache's node tree each frame; the
+translated `collide-probe-node` (a MIPS2C function, 11.5% of the camera's
+time) now runs as C through `dc_run`'s direct path, with the same float
+operations in the same order and the same memory writes. Its first 256 calls
+also run the translation from the same memory and compare the output list and
+the probe stack (`dc_probe_node_native`; 0 mismatches, and a level-suite
+check). Robot Cave 116.1 -> 115.3 ms; Sandover 74.3 -> 74.1 ms.
+
 Next by size, and what each would take:
 
 - The draw (about 29 ms) is mostly the PowerVR's per-vertex cost in Flycast:

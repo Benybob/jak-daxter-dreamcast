@@ -202,6 +202,8 @@ u64 dc_run(unsigned index, const u64* args) {
 }
 }  // namespace
 
+/* s7, for C versions that store #f as the translation does (AI-assisted). */
+extern "C" u32 dc_mips2c_s7(void) { return g_rt ? g_rt->s7 : 0; }
 /* A translated file's C version of one of its functions (Slot::direct). */
 extern "C" void dc_mips2c_direct(const char* name, bool (*direct)(const u64*, u64*)) {
   for (unsigned i = 0; i < kEntries; ++i)

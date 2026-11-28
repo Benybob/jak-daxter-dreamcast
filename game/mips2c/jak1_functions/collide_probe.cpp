@@ -343,10 +343,154 @@ u64 execute(void* ctxt) {
   return c->gprs[v0].du64[0];
 }
 
+
+#if defined(__sh__) && defined(DC_MIPS2C_LEVEL)
+/* Dreamcast level ELF (AI-assisted): collide-probe-node in C, dc_run's direct
+ * path. A walk of the probe's node tree on *collide-probe-stack*: each node's
+ * children four at a time, each child's sphere (at +12) transformed by
+ * *collide-work*'s matrix (acc = row4 * vf0.w, + row1 x, + row2 y, + row3 z,
+ * each one binary32 operation, as the translation's ExecutionContext does it),
+ * its box centre -+ radius truncated to integers (vftoi0) and tested against
+ * the work's box in x, y and z (pcgtw, por, ppach and dsll drop w). An
+ * overlapping child of an inner node is pushed; of a leaf node, appended to
+ * the output list with #f. The count is decremented before it is tested, as
+ * the translation does, so a group of four is always visited. The same memory
+ * writes as the translation (the stack's entries, the list's entries and its
+ * count). The first PROBE_CHECKED calls also run the translation from the same
+ * memory and compare the list and the stack (dc_probe_node_native: calls,
+ * checked, mismatches). */
+}  // namespace collide_probe_node
+}  // namespace Mips2C::jak1
+extern "C" {
+volatile u32 dc_probe_node_native[3];
+u32 dc_mips2c_s7(void);
+void dc_mips2c_direct(const char* name, bool (*direct)(const u64*, u64*));
+}
+namespace Mips2C::jak1 {
+namespace collide_probe_node {
+constexpr u32 PROBE_CHECKED = 256;
+static volatile float probe_one = 1.f;
+typedef u32 __attribute__((may_alias)) pw;
+typedef u16 __attribute__((may_alias)) ph;
+typedef s32 __attribute__((may_alias)) pi;
+typedef float __attribute__((may_alias)) pf;
+static inline u32 rw(u32 a) { return *(const pw*)(uintptr_t)a; }
+/* the walk; returns the stack's highest end and the list's end, for the check */
+static void walk(u32 root, u32 count0, u32 list, u32 false_v, u32* stack_end, u32* list_end) {
+  const u32 work = *(const u32*)cache.collide_work, stack = *(const u32*)cache.collide_probe_stack;
+  const pi* bmin = (const pi*)(uintptr_t)(work + 16);
+  const pi* bmax = (const pi*)(uintptr_t)(work + 32);
+  const pf* m = (const pf*)(uintptr_t)(work + 48);
+  const float one = probe_one;
+  s32 lo[3], hi[3];
+  float r1[4], r2[4], r3[4], r4[4];
+  for (int i = 0; i < 4; ++i) { r1[i] = m[i]; r2[i] = m[4 + i]; r3[i] = m[8 + i]; r4[i] = m[12 + i]; }
+  for (int i = 0; i < 3; ++i) { lo[i] = bmin[i]; hi[i] = bmax[i]; }
+  u32 top = stack, highest = stack;
+  *(pw*)(uintptr_t)top = root;
+  *(ph*)(uintptr_t)(top + 4) = (u16)count0;
+  *(ph*)(uintptr_t)(top + 6) = 1;
+  top += 8;
+  if (top > highest) highest = top;
+  s32 n_out = (s32)rw(list);
+  u32 out = list + 16 + ((u32)n_out << 4);
+  while (top != stack) {
+    top -= 8;
+    u32 node = rw(top);
+    s64 left = *(const ph*)(uintptr_t)(top + 4);
+    const u32 inner = *(const ph*)(uintptr_t)(top + 6);
+    for (;;) {
+      bool sep[4];
+      _Pragma("GCC unroll 4")
+      for (int k = 0; k < 4; ++k) {
+        const pf* sp = (const pf*)(uintptr_t)(node + 12 + 32 * k);
+        const float x = sp[0], y = sp[1], z = sp[2], r = sp[3];
+        bool any = false;
+        _Pragma("GCC unroll 3")
+        for (int i = 0; i < 3; ++i) {
+          float acc = r4[i] * one;
+          acc = acc + r1[i] * x;
+          acc = acc + r2[i] * y;
+          const float c = acc + r3[i] * z;
+          const s32 mn = (s32)(c - r), mx = (s32)(c + r);
+          any = any || mn > hi[i] || lo[i] > mx;
+        }
+        sep[k] = any;
+      }
+      for (int k = 0; k < 4; ++k) {
+        if (k && left == 0) break;
+        --left;
+        if (sep[k]) continue;
+        const u32 child = node + 32 * k;
+        if (inner) {
+          *(pw*)(uintptr_t)top = rw(child + 4);
+          *(ph*)(uintptr_t)(top + 4) = *(const u8*)(uintptr_t)(child + 2);
+          *(ph*)(uintptr_t)(top + 6) = *(const u8*)(uintptr_t)(child + 3);
+          top += 8;
+          if (top > highest) highest = top;
+        } else {
+          ++n_out;
+          *(pw*)(uintptr_t)out = rw(child + 4);
+          *(pw*)(uintptr_t)(out + 4) = false_v;
+          out += 16;
+        }
+      }
+      if (left > 0) { node += 128; continue; }
+      break;
+    }
+  }
+  *(pw*)(uintptr_t)list = (u32)n_out;
+  *stack_end = highest;
+  *list_end = out;
+}
+enum { PROBE_LIST_BYTES = 4096, PROBE_STACK_BYTES = 2048 };
+static u8 probe_list_before[PROBE_LIST_BYTES], probe_list_mine[PROBE_LIST_BYTES];
+static u8 probe_stack_before[PROBE_STACK_BYTES], probe_stack_mine[PROBE_STACK_BYTES];
+static bool direct(const u64* args, u64* result) {
+  const u32 root = (u32)args[0], count0 = (u32)args[1], list = (u32)args[2], false_v = dc_mips2c_s7();
+  const u32 stack = *(const u32*)cache.collide_probe_stack;
+  u32 stack_end = 0, list_end = 0;
+  *result = 0;
+  ++dc_probe_node_native[0];
+  if (dc_probe_node_native[1] >= PROBE_CHECKED) {
+    walk(root, count0, list, false_v, &stack_end, &list_end);
+    return true;
+  }
+  memcpy(probe_list_before, (const void*)(uintptr_t)list, PROBE_LIST_BYTES);
+  memcpy(probe_stack_before, (const void*)(uintptr_t)stack, PROBE_STACK_BYTES);
+  walk(root, count0, list, false_v, &stack_end, &list_end);
+  if (list_end - list > PROBE_LIST_BYTES || stack_end - stack > PROBE_STACK_BYTES) return true;  /* beyond the check's copies */
+  memcpy(probe_list_mine, (const void*)(uintptr_t)list, PROBE_LIST_BYTES);
+  memcpy(probe_stack_mine, (const void*)(uintptr_t)stack, PROBE_STACK_BYTES);
+  memcpy((void*)(uintptr_t)list, probe_list_before, PROBE_LIST_BYTES);
+  memcpy((void*)(uintptr_t)stack, probe_stack_before, PROBE_STACK_BYTES);
+  {
+    static ExecutionContext ctx;
+    static u8 ctx_stack[512] __attribute__((aligned(16)));
+    memset(&ctx, 0, sizeof ctx);
+    ctx.gprs[a0].du64[0] = args[0];
+    ctx.gprs[a1].du64[0] = args[1];
+    ctx.gprs[a2].du64[0] = args[2];
+    ctx.gprs[a3].du64[0] = args[3];
+    ctx.gprs[s7].du64[0] = false_v;
+    ctx.gprs[sp].du64[0] = (uintptr_t)(ctx_stack + sizeof ctx_stack);
+    execute(&ctx);
+  }
+  ++dc_probe_node_native[1];
+  if (memcmp(probe_list_mine, (const void*)(uintptr_t)list, list_end - list) ||
+      memcmp(probe_stack_mine, (const void*)(uintptr_t)stack, stack_end - stack))
+    ++dc_probe_node_native[2];
+  return true;
+}
+#endif
+
 void link() {
   cache.collide_probe_stack = intern_from_c("*collide-probe-stack*").c();
   cache.collide_work = intern_from_c("*collide-work*").c();
   gLinkedFunctionTable.reg("collide-probe-node", execute, 256);
+#if defined(__sh__) && defined(DC_MIPS2C_LEVEL)
+  dc_mips2c_direct("collide-probe-node", direct);
+#endif
 }
 
 } // namespace collide_probe_node
