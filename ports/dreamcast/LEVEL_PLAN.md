@@ -2469,6 +2469,21 @@ loops as well changed nothing measurable (84.5 ms) and was dropped.
 The method 27 walker's and method 29's lane loops (`collide_cache.cpp`) take
 the same pragma: logic 54.0 to 53.3 ms (their comparisons still match).
 
+### Library calls out of the hot paths (Flycast, 2026-11-27)
+
+KOS builds with `-fno-builtin`, so a 4-byte `memcpy`, an 8-byte `memcmp` or a
+`fabsf` is a call into the library. The hottest ones: the sprite draw read
+each of its 2,048 slots' words with `memcpy` (now word moves from the arrays,
+which are GOAL allocations and checked aligned once a frame); `read32`,
+`write32`, `type_fields`, `dc_goal_symbol_value` and the process-heap
+`validate` read words with `memcpy` (now `dc_goal_load_word` /
+`dc_goal_store_word` in `goal_runtime.h`: one load or store when the address
+is word-aligned, a byte copy otherwise); `dc_mips2c_jalr` compared the 8-byte
+GOAL stub with `memcmp` on every call from translated code (now two word
+compares when aligned); the model and instance draws' plane test called
+`fabsf` (now `__builtin_fabsf`). Draw 30.6 to 29.4 ms, logic 53.3 to 52.8 ms:
+Sandover **82.2 ms a frame (12.2 fps)**.
+
 Tried and dropped: a `__mem-move` that claims destination lines with
 `movca.l` and prefetches the source (logic 53.3 to 54.1 ms: Flycast does not
 model the SH-4's cache, so those instructions only cost); skinning with `ftrv`

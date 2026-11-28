@@ -325,9 +325,21 @@ extern "C" uint32_t dc_mips2c_typed_calls(void) {
 extern "C" bool dc_mips2c_jalr(u32 addr, const u64* args, u64* result) {
   static const unsigned char stub[8] = {1, 0xd0, 0x2b, 0x40, 9, 0, 9, 0};
   uint32_t target;
-  if (addr && !(addr & 1) && memcmp((const void*)(uintptr_t)addr, stub, 8) && typed_callee(addr, args, result))
+  /* the stub's two words compared as words (AI-assisted): memcmp is a library
+   * call under -fno-builtin, and translated code makes this call thousands
+   * of times a frame */
+  bool is_stub = false;
+  if (addr && !(addr & 1)) {
+    if (!(addr & 3)) {
+      const u32* w = (const u32*)(uintptr_t)addr;
+      is_stub = w[0] == 0x402bd001u && w[1] == 0x00090009u;
+    } else {
+      is_stub = !memcmp((const void*)(uintptr_t)addr, stub, 8);
+    }
+  }
+  if (addr && !(addr & 1) && !is_stub && typed_callee(addr, args, result))
     return true;
-  if (!addr || (addr & 1) || memcmp((const void*)(uintptr_t)addr, stub, 8)) return false;
+  if (!is_stub) return false;
   memcpy(&target, (const void*)(uintptr_t)(addr + 8), 4);
   for (unsigned i = 0; i < kEntries; ++i) {
     if (dc_entries[i].entry == target) {

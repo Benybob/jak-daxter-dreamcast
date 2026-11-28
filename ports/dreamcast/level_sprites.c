@@ -139,18 +139,21 @@ int dc_level_sprites_draw(dc_goal_runtime *rt,const dc_instance_camera *cam){
   /* The system's three arrays resolved once, not three times a slot. */
   {const unsigned char *const cpu_at=dc_goal_resolve(rt,cpu,CPUINFO*slot_total),
     *const vec_at=dc_goal_resolve(rt,vec,VECDATA*slot_total),*const adg_at=dc_goal_resolve(rt,adg,ADGIF*slot_total);
-  if(!cpu_at || !vec_at || !adg_at){++dc_level_sprite_metrics.unresolved;rt->error=prior;return 1;}
+  /* the arrays are GOAL allocations, 16-byte aligned: the per-slot reads below
+   * are word moves (a memcpy is a library call under KOS's -fno-builtin) */
+  if(!cpu_at || !vec_at || !adg_at || (((uintptr_t)cpu_at|(uintptr_t)vec_at|(uintptr_t)adg_at)&3u)){
+    ++dc_level_sprite_metrics.unresolved;rt->error=prior;return 1;}
   for(i=0;i<slot_total;++i){
     const unsigned char *cp=cpu_at+CPUINFO*i+VALID,*vp;uint32_t valid,matrix,alpha;float s[12],w[3],o[3],half_x,half_y,cs,sn;
     sprite_texture *t;int k2;
-    memcpy(&valid,cp,4);
+    __builtin_memcpy(&valid,__builtin_assume_aligned(cp,4),4);
     if(!valid || valid==rt->s7)continue;
     ++dc_level_sprite_metrics.valid;
-    {const unsigned char *tp=adg_at+ADGIF*i;uint32_t tex0,tbp;memcpy(&tex0,tp,4);tbp=tex0&0x3fffu;
+    {const unsigned char *tp=adg_at+ADGIF*i;uint32_t tex0,tbp;__builtin_memcpy(&tex0,__builtin_assume_aligned(tp,4),4);tbp=tex0&0x3fffu;
      if(tbp<MARKER || tbp-MARKER>=texture_count){++dc_level_sprite_metrics.no_texture;continue;}
      t=&textures[tbp-MARKER];if(tbp-MARKER<64u)++dc_level_sprite_metrics.live[tbp-MARKER];}
     vp=vec_at+VECDATA*i;
-    memcpy(s,vp,48);memcpy(&matrix,vp+20,4);
+    __builtin_memcpy(s,__builtin_assume_aligned(vp,4),48);__builtin_memcpy(&matrix,__builtin_assume_aligned(vp+20,4),4);
     /* group 1 is the HUD's (screen space); a world sprite's matrix only turns its fog off */
     (void)matrix;if(i>=group0){++dc_level_sprite_metrics.screen;continue;}
     w[0]=s[0]/4096.f;w[1]=s[1]/4096.f;w[2]=s[2]/4096.f;
@@ -159,7 +162,7 @@ int dc_level_sprites_draw(dc_goal_runtime *rt,const dc_instance_camera *cam){
     half_x=0.5f*s[3]/4096.f*k;half_y=0.5f*s[7]/4096.f*k;
     /* rot in 65,536ths of a turn (sprite.gc deg-to-rad); the SH-4's fsca, not libm */
     {float r=s[6]*9.5873795e-5f;__fsincosr(r,sn,cs);}
-    memcpy(&alpha,adg_at+ADGIF*i+64u,4);
+    __builtin_memcpy(&alpha,__builtin_assume_aligned(adg_at+ADGIF*i+64u,4),4);
     k2=((alpha>>2)&3u)==2u;  /* b = 0: additive */
     if(!drawn && (dc_level_sprite_metrics.frames&31u)==0u){memcpy((void *)dc_level_sprite_metrics.sample,s,48);dc_level_sprite_metrics.sample_texture=(uint32_t)(t-textures);
       dc_level_sprite_metrics.sample_alpha=alpha;memcpy((void *)dc_level_sprite_metrics.sample_view,o,12);}

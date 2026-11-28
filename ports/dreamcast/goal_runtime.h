@@ -87,6 +87,19 @@ int dc_goal_init_native(dc_goal_runtime *rt,void *memory,uint32_t capacity);
  * otherwise. The arena's allocated part is tested in line: a level frame
  * resolves about 70,000 addresses, nearly all of them there. */
 void *dc_goal_resolve_other(dc_goal_runtime *rt,uint32_t address,uint32_t size);
+/* A 32-bit word at p, as memcpy(&v,p,4) reads it: one load when p is
+ * word-aligned (GOAL's words nearly always are), a byte copy otherwise. KOS
+ * builds with -fno-builtin, where memcpy is a library call (AI-assisted). */
+typedef uint32_t __attribute__((may_alias)) dc_goal_word_view;
+static inline uint32_t dc_goal_load_word(const void *p) {
+  uint32_t v;
+  if (!((uintptr_t)p&3u)) return *(const dc_goal_word_view *)p;
+  __builtin_memcpy(&v,p,4); return v;
+}
+static inline void dc_goal_store_word(void *p,uint32_t v) {
+  if (!((uintptr_t)p&3u)) { *(dc_goal_word_view *)p=v; return; }
+  __builtin_memcpy(p,&v,4);
+}
 static inline void *dc_goal_resolve(dc_goal_runtime *rt,uint32_t address,uint32_t size) {
   if (rt && rt->memory && rt->temporary<=rt->capacity && rt->used<=rt->capacity-rt->temporary &&
       address>=rt->base) {

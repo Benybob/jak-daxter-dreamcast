@@ -38,12 +38,12 @@ void *dc_goal_resolve_other(dc_goal_runtime *rt,uint32_t address,uint32_t size) 
 static int read32(dc_goal_runtime *rt,uint32_t at,uint32_t *value) {
   void *p=dc_goal_resolve(rt,at,4);
   if (!p) return 0;
-  memcpy(value,p,4); return 1;
+  *value=dc_goal_load_word(p); return 1;
 }
 static int write32(dc_goal_runtime *rt,uint32_t at,uint32_t value) {
   void *p=dc_goal_resolve(rt,at,4);
   if (!p) return 0;
-  memcpy(p,&value,4); return 1;
+  dc_goal_store_word(p,value); return 1;
 }
 enum dc_goal_error dc_goal_sticky_error=DC_GOAL_OK;
 uint32_t dc_goal_error_site;
@@ -197,7 +197,7 @@ static dc_goal_type_fields *type_fields(dc_goal_runtime *rt,uint32_t type) {
   if ((type&15u)==DC_GOAL_BASIC_OFFSET) {
     unsigned char *span=arena_span(rt,type-4u,TYPE_SPAN);
     if (span) {
-      memcpy(&tag,span,4);
+      tag=dc_goal_load_word(span);
       fields=(dc_goal_type_fields *)(void *)(span+4);
       if (tag!=rt->type_type || !fields->num_methods || fields->num_methods>=127) {
         fail(rt,DC_GOAL_BAD_TYPE); return NULL;
@@ -233,9 +233,9 @@ uint32_t dc_goal_symbol_value(dc_goal_runtime *rt,uint32_t symbol) {
     const unsigned char *span=arena_span(rt,symbol-4u,DC_GOAL_SYM_INFO_OFFSET+8u);
     if (span) {
       uint32_t header,hash;
-      memcpy(&header,span,4);memcpy(&hash,span+4u+DC_GOAL_SYM_INFO_OFFSET,4);
+      header=dc_goal_load_word(span);hash=dc_goal_load_word(span+4u+DC_GOAL_SYM_INFO_OFFSET);
       if (header!=rt->symbol_type || !hash) return fail(rt,DC_GOAL_BAD_OBJECT);
-      memcpy(&value,span+4,4);
+      value=dc_goal_load_word(span+4);
       return value;
     }
   }

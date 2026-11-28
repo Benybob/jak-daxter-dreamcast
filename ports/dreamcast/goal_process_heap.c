@@ -9,7 +9,7 @@ static uint32_t fail(dc_goal_runtime *rt,enum dc_goal_error error) {
   return 0;
 }
 static uint32_t read_word(const unsigned char *p,unsigned offset) {
-  uint32_t result; memcpy(&result,p+offset,4); return result;
+  return dc_goal_load_word(p+offset);
 }
 static unsigned char *validate(const dc_goal_process_heap *heap,uint32_t *cur,uint32_t *top) {
   dc_goal_runtime *rt;

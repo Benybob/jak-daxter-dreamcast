@@ -477,7 +477,7 @@ static unsigned outside_planes(float x,float y,float z){
   case 3:a=-390.f*y;b2=260.f*z;break;
   default:a=390.f*y;b2=220.f*z;break;
   }
-  if(a+b2< -((fabsf(a)+fabsf(b2))*(4.f*1.1920928955078125e-7f)))mask|=1u<<plane;
+  if(a+b2< -((__builtin_fabsf(a)+__builtin_fabsf(b2))*(4.f*1.1920928955078125e-7f)))mask|=1u<<plane;
  }
  return mask;
 }
