@@ -600,6 +600,7 @@ uint32_t dc_kernel_boot_cases(void *memory,uint32_t capacity,dc_runtime_check ch
        CHECK(!dc_decomp_native.calls[0]||dc_decomp_native.checked[0]>=64u,1,"the C decomp-fixed, once called, was compared with GOAL's");
        CHECK(!dc_decomp_native.calls[1]||dc_decomp_native.checked[1]>=64u,1,"the C decomp-frame, once called, was compared with GOAL's");
        CHECK(dc_decomp_native.mismatches[0]+dc_decomp_native.mismatches[1],0,"the C decomp-fixed and decomp-frame match GOAL's");
+       CHECK(dc_getp_native.mismatches,0,"the C sp-get-particle matches GOAL's");
        {extern volatile uint32_t dc_m32_native[3];  /* collide_cache.cpp, SH-4 */
         CHECK(!dc_m32_native[0]||dc_m32_native[1]>=64u,1,"the C collide-cache method 32, once called, was compared with the translation");
         CHECK(dc_m32_native[2],0,"the C collide-cache method 32 matches the translation");}

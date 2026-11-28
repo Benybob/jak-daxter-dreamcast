@@ -2500,6 +2500,19 @@ GOAL function on the same frame: 256 of 256 match byte for byte for both.
 **78.9 ms a frame (12.7 fps)**. The level suite checks the install, the
 comparisons and that they never differed (2766 to 2770).
 
+`sp-get-particle` is C too (`res_native.c`): the same scan of the group's
+64-bit allocation words, the lowest set bit of the first nonzero one, the
+group's count, and the slot marked valid; in GOAL each bit test was a call to
+the 64-bit shift helper. Its first 256 calls predict the slot and run GOAL's
+instead: 256 of 256 agree (about 40 calls a frame). And `dc_mips2c_jalr`'s
+typed-callee test keeps each callee symbol's value cell once resolved (a cell
+does not move) instead of resolving it on every call. Logic 49.5 to 48.8 ms:
+Sandover **78.2 ms a frame**. Suite: 2771 checks.
+
+`sp-init-fields!` stays in GOAL: it draws from `rand-vu`, which mixes in
+`pc-rand`, so a C version could not be compared call for call without saving
+and restoring both generators.
+
 Tried and dropped: a `__mem-move` that claims destination lines with
 `movca.l` and prefetches the source (logic 53.3 to 54.1 ms: Flycast does not
 model the SH-4's cache, so those instructions only cost); skinning with `ftrv`

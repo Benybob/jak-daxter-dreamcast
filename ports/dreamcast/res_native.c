@@ -594,11 +594,63 @@ static uint64_t decomp_frame_native(uint64_t out,uint64_t joints,uint64_t anim,f
  decomp((uint32_t)out,n,hdr,hdr[15],a+16u,(const uint32_t *)(uintptr_t)a,amount,1);
  return 0;
 }
+
+/* sp-get-particle in C (AI-assisted). Every particle launch asks it for a free
+ * slot: in GOAL its scan tests the 64-bit allocation words a bit at a time
+ * with (ash 1 bit), each a call to the 64-bit shift helper. The same scan:
+ * the group's blocks from the first, the lowest set bit of the first nonzero
+ * word, cleared; the group's num-alloc counted; the slot's cpuinfo marked
+ * valid (#t) and returned, or #f when every word is zero. The first
+ * GETP_CHECKED calls predict the slot, run the GOAL function instead and
+ * compare its answer and the cleared bit. */
+enum {GETP_CHECKED=256};
+volatile dc_getp_native_counts dc_getp_native;
+typedef uint64_t (*getp_fn)(uint64_t,uint64_t,uint64_t);
+static getp_fn getp_goal;
+static uint32_t getp_true,getp_false;
+typedef uint64_t __attribute__((may_alias)) getp_u64;
+typedef int32_t __attribute__((may_alias)) getp_s32;
+typedef uint32_t __attribute__((may_alias)) getp_u32;
+/* the slot's block and bit, or -1 */
+static int32_t getp_find(uint32_t sys,int group,uint32_t *word_at,uint32_t *bit_out){
+ const getp_s32 *blocks=(const getp_s32 *)(uintptr_t)sys;
+ const int32_t first=group==1?blocks[0]:0,count=group==1?blocks[1]:blocks[0];
+ const uint32_t table=*(const getp_u32 *)(uintptr_t)(sys+32u);
+ int32_t b;
+ for(b=0;b<count;++b){
+  const uint32_t at=table+8u*(uint32_t)(first+b);
+  const uint64_t w=*(const getp_u64 *)(uintptr_t)at;
+  if(w){*word_at=at;*bit_out=(uint32_t)__builtin_ctzll(w);return first+b;}
+ }
+ return -1;
+}
+static uint64_t getp_native(uint64_t system,uint64_t group,uint64_t state){
+ const uint32_t sys=(uint32_t)system;uint32_t at=0,bit=0;
+ const int g=(int64_t)group==1?1:0;
+ const int32_t block=getp_find(sys,(int64_t)group==1?1:0,&at,&bit);
+ uint32_t cpu;
+ ++dc_getp_native.calls;
+ cpu=block<0?getp_false:*(const getp_u32 *)(uintptr_t)(sys+36u)+144u*(bit+64u*(uint32_t)block);
+ if(dc_getp_native.checked<GETP_CHECKED){
+  const uint64_t r=getp_goal(system,group,state);
+  ++dc_getp_native.checked;
+  if((uint32_t)r!=cpu || (block>=0 && ((*(const getp_u64 *)(uintptr_t)at>>bit)&1u)))++dc_getp_native.mismatches;
+  return r;
+ }
+ if(block<0)return getp_false;
+ *(getp_u64 *)(uintptr_t)at^=(uint64_t)1u<<bit;
+ ((getp_s32 *)(uintptr_t)(sys+16u))[g]+=1;
+ *(getp_u32 *)(uintptr_t)(cpu+128u)=getp_true;
+ return cpu;
+}
 int dc_res_native_install_decomp(dc_goal_runtime *rt,dc_goal_cache_sync sync){
- uint32_t a=0,b=0;
+ uint32_t a=0,b=0,g=0;
  if(!rebind(rt,sync,"decomp-fixed","dc-native-decomp-fixed",(uint32_t)(uintptr_t)decomp_fixed_native,&a))return 0;
  decomp_fixed_goal=(decomp_fixed_fn)(uintptr_t)a;
  if(!rebind(rt,sync,"decomp-frame","dc-native-decomp-frame",(uint32_t)(uintptr_t)decomp_frame_native,&b))return 0;
  decomp_frame_goal=(decomp_frame_fn)(uintptr_t)b;
+ getp_true=rt->s7+DC_FIX_SYM_TRUE;getp_false=rt->s7;
+ if(!rebind(rt,sync,"sp-get-particle","dc-native-sp-get-particle",(uint32_t)(uintptr_t)getp_native,&g))return 0;
+ getp_goal=(getp_fn)(uintptr_t)g;
  return 1;
 }

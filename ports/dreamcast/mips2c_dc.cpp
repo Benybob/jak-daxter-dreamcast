@@ -244,6 +244,10 @@ static uint32_t g_callee_addr[sizeof dc_callees / sizeof dc_callees[0]];
  * looked up again only after the symbol table grows. */
 static uint32_t g_callee_symbol[sizeof dc_callees / sizeof dc_callees[0]];
 static uint32_t g_callee_symbols_seen[sizeof dc_callees / sizeof dc_callees[0]];
+/* Each found symbol's value cell, resolved once (AI-assisted): a symbol's cell
+ * does not move, and the checked resolve for each unbound callee on every
+ * jalr was most of dc_mips2c_jalr's time. */
+static const u32* g_callee_cell[sizeof dc_callees / sizeof dc_callees[0]];
 extern "C" unsigned dc_mips2c_install(dc_goal_runtime* rt) {
   unsigned i, linked = 0;
   if (!rt) return 0;
@@ -251,6 +255,7 @@ extern "C" unsigned dc_mips2c_install(dc_goal_runtime* rt) {
   memset(g_callee_addr, 0, sizeof g_callee_addr);
   memset(g_callee_symbol, 0, sizeof g_callee_symbol);
   memset(g_callee_symbols_seen, 0, sizeof g_callee_symbols_seen);
+  memset(g_callee_cell, 0, sizeof g_callee_cell);
   g_spad_symbol = dc_goal_intern(rt, "*fake-scratchpad-data*");
   for (i = 0; i < sizeof dc_links / sizeof dc_links[0]; ++i) dc_links[i]();
   for (i = 0; i < kEntries; ++i) linked += g_slots[i].exec != nullptr;
@@ -284,16 +289,19 @@ static bool typed_callee(u32 addr, const u64* args, u64* result) {
        * bounds-checked loads) ran for every unresolved callee on every jalr,
        * about 1,600 a frame. The slot's raw word says whether this is it. */
       if (symbol) {
-        const void* cell = dc_goal_resolve(g_rt, symbol, 4);
-        uint32_t raw = 0;
-        if (cell) memcpy(&raw, cell, 4);
-        g_rt->error = prior;
-        if (raw != addr) continue;
+        const u32* cell = g_callee_cell[i];
+        if (!cell) {
+          cell = (const u32*)dc_goal_resolve(g_rt, symbol, 4);
+          g_rt->error = prior;
+          if (!cell) continue;  /* raw 0: never this address */
+          g_callee_cell[i] = cell;
+        }
+        if (*cell != addr) continue;
       } else {
         continue;
       }
       uint32_t value = symbol ? dc_goal_symbol_value(g_rt, symbol) : 0;
-      if (symbol && g_rt->error != DC_GOAL_OK) g_callee_symbol[i] = 0;  /* no longer a symbol */
+      if (symbol && g_rt->error != DC_GOAL_OK) { g_callee_symbol[i] = 0; g_callee_cell[i] = nullptr; }  /* no longer a symbol */
       if (value && value == addr && dc_goal_code_entry(g_rt, value, &info) && info.symbol == symbol)
         g_callee_addr[i] = value;
       g_rt->error = prior;
