@@ -2612,6 +2612,13 @@ Next by size, and what each would take:
   stores per vertex change nothing. Fewer vertices is the lever: strips need
   the geometry re-ordered when the levels are staged (a greedy order reaches
   2.1 vertices a triangle on Sandover's models, from 3).
+  Measured the same night, and not yet explained: skipping the model draw's
+  guard-band emission loop takes 3 ms off the draw, but keeping the loop and
+  skipping only the hand-off (`pref`) takes 0.5 ms; a 4 KB cache of prepared
+  model vertices (word copies, the tint and UV made once a vertex) and 64-bit
+  stores into the store queue both change nothing; instances writing their
+  vertices to RAM instead of the store queue change nothing either. The
+  model draw is about 14 ms of the 29 (the `mdrw` stage).
 - GOAL code (about 16% of the frame) is spread over hundreds of functions;
   the backend keeps every virtual register in a stack slot, so a cross product
   is 268 instructions. A register allocator in `lower_sh4_ir.py` would speed
