@@ -715,6 +715,29 @@ static float vlen_native(uint64_t a0){
  }
  return r;
 }
+/* vector-cross! (vector.gc) in C (AI-assisted), from its IR as the backend
+ * lowers it lane by lane, each lane one binary32 operation: (a.y b.z, a.z b.x,
+ * a.x b.y, a.x b.x) less (b.y a.z, b.z a.x, b.x a.y, b.x a.x), all four lanes
+ * stored (about 255 calls a frame). The first 256 calls also run GOAL's and
+ * compare the 16 bytes it stores. (vector-float*! is not rebound: its symbol
+ * does not hold a code entry registered under that name.) */
+volatile dc_vops_native_counts dc_vops_native;
+typedef uint64_t (*vcross_fn)(uint64_t,uint64_t,uint64_t);
+static vcross_fn vcross_goal;
+static uint64_t vcross_native(uint64_t dst,uint64_t a0,uint64_t b0){
+ const float *a=QUAT_AT(a0),*b=QUAT_AT(b0);float r[4],*d=QUAT_AT(dst);
+ const float ax=a[0],ay=a[1],az=a[2],bx=b[0],by=b[1],bz=b[2];
+ {const float p0=ay*bz,p1=az*bx,p2=ax*by,p3=ax*bx,q0=by*az,q1=bz*ax,q2=bx*ay,q3=bx*ax;
+  r[0]=p0-q0;r[1]=p1-q1;r[2]=p2-q2;r[3]=p3-q3;}
+ ++dc_vops_native.calls[0];
+ if(dc_vops_native.checked[0]<256u){
+  vcross_goal(dst,a0,b0);
+  ++dc_vops_native.checked[0];if(memcmp(r,d,16))++dc_vops_native.mismatches[0];
+  return dst;
+ }
+ d[0]=r[0];d[1]=r[1];d[2]=r[2];d[3]=r[3];
+ return dst;
+}
 int dc_res_native_install_decomp(dc_goal_runtime *rt,dc_goal_cache_sync sync){
  uint32_t a=0,b=0,g=0;
  if(!rebind(rt,sync,"decomp-fixed","dc-native-decomp-fixed",(uint32_t)(uintptr_t)decomp_fixed_native,&a))return 0;
@@ -729,5 +752,8 @@ int dc_res_native_install_decomp(dc_goal_runtime *rt,dc_goal_cache_sync sync){
   vdist_goal=(vdist_fn)(uintptr_t)d;
   if(!rebind_float(rt,sync,"vector-length","dc-native-vector-length",(uint32_t)(uintptr_t)vlen_native,&l))return 0;
   vlen_goal=(vlen_fn)(uintptr_t)l;}
+ {uint32_t x=0;
+  if(!rebind(rt,sync,"vector-cross!","dc-native-vector-cross!",(uint32_t)(uintptr_t)vcross_native,&x))return 0;
+  vcross_goal=(vcross_fn)(uintptr_t)x;}
  return 1;
 }

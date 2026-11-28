@@ -2567,6 +2567,13 @@ and the thread's own type are still checked every call, as the host
 thread-stack check's corrupted-schema case requires (4,216 of 4,216 pass).
 Logic 46.5 to 46.2 ms: Sandover **75.5 ms a frame**.
 
+`vector-cross!` is C as well (about 255 calls a frame, from its IR: each lane
+a product less a product, w = a.x b.x - b.x a.x; 256 of 256 compared calls
+match). Logic 46.2 to 46.1 ms. `rebind` refuses `vector-float*!`,
+`string=` and `name=`: their symbols' values are not code entries registered
+under those names (the kernel's functions are not), so they stay in GOAL.
+Suite: 2773 checks.
+
 Also measured and left: the store queue taking 64-bit `fmov` stores (six
 writes a vertex instead of eight) changes nothing in Flycast, whose cost is
 per 32-byte vertex.

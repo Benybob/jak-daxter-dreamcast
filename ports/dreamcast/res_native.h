@@ -50,6 +50,10 @@ extern volatile dc_getp_native_counts dc_getp_native;
  * calls, calls also run in GOAL and compared, mismatches; distance then length. */
 typedef struct {uint32_t calls[2],checked[2],mismatches[2];} dc_vlen_native_counts;
 extern volatile dc_vlen_native_counts dc_vlen_native;
+/* vector-cross! in C. --dump dc_vops_native 24: calls, compared, mismatches
+ * (the second of each pair is unused). */
+typedef struct {uint32_t calls[2],checked[2],mismatches[2];} dc_vops_native_counts;
+extern volatile dc_vops_native_counts dc_vops_native;
 /* cspace<-parented-transformq-joint! in C (mips2c_dc.cpp's dc_run calls it for
  * that function): its 80 bytes for the cspace's bone, from the cspace and the
  * transformq. --dump dc_cspace_native 12: calls, calls also run translated and
