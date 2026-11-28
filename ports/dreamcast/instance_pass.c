@@ -223,6 +223,11 @@ static void compose(const float b[10],const dc_instance_camera *cam,const float 
  * word copies (emit_cached) instead of a float load and store per field. */
 struct vertex_cache {uint32_t inside;union {struct {float px,py,inv,u,v;};uint32_t w[5];};uint32_t argb,out;};
 static struct vertex_cache vertex_cache[VERTEX_CACHE] __attribute__((aligned(32)));
+/* Each cached vertex's planes clearly outside (bits 0-4) or, inside the guard
+ * band, bit 5: the triangle loop ANDs three bytes instead of reading two words
+ * from each of three entries (AI-assisted). The same tests as the entries'. */
+enum {VFLAG_INSIDE=32u};
+static uint8_t vertex_flag[VERTEX_CACHE];
 static inline void emit_cached(pvr_dr_state_t *state,const struct vertex_cache *c,uint32_t flags){
  uint32_t *d=(uint32_t *)(void *)pvr_dr_target(*state);
  d[0]=flags;d[1]=c->w[0];d[2]=c->w[1];d[3]=c->w[2];d[4]=c->w[3];d[5]=c->w[4];d[6]=c->argb;d[7]=0;
@@ -308,8 +313,8 @@ static int draw(const dc_instance_package *pkg,const dc_instance_camera *cam,flo
      if(z>=DC_SCENE_NEAR&&z<=4e6f){inv=1.f/z;px=320.f+390.f*x*inv;py=260.f-390.f*y*inv;
       inside=px>=-1024.f&&px<=1664.f&&py>=-1024.f&&py<=1504.f;}
      c->inside=inside;
-     if(!inside){c->out=cs?clearly_outside(x,y,z):0;all_out&=c->out;continue;}
-     c->out=0;all_out=0;
+     if(!inside){c->out=cs?clearly_outside(x,y,z):0;all_out&=c->out;vertex_flag[k]=(uint8_t)c->out;continue;}
+     c->out=0;all_out=0;vertex_flag[k]=VFLAG_INSIDE;
      c->px=px;c->py=py;c->inv=inv;c->u=0;c->v=0;
      if(cs){const dc_instance_cvertex *s=&cs[k];
       c->argb=lighting?dc_instance_palette_colour(pkg,lighting,table,g,k):s->argb;
@@ -326,10 +331,11 @@ static int draw(const dc_instance_package *pkg,const dc_instance_camera *cam,flo
     unsigned j,front=0;int n,fan;float px[DC_RENDER_CLIP_CAP],py[DC_RENDER_CLIP_CAP],pz[DC_RENDER_CLIP_CAP];
     ++tris;
     if(cached){
-     const struct vertex_cache *c0=&vertex_cache[ix[0]],*c1=&vertex_cache[ix[1]],*c2=&vertex_cache[ix[2]];
+     const unsigned f=vertex_flag[ix[0]]&vertex_flag[ix[1]]&vertex_flag[ix[2]];
      /* wholly outside one plane: the clipper's own early return, without the call */
-     if(c0->out&c1->out&c2->out){++culled;continue;}
-     if(c0->inside&c1->inside&c2->inside){
+     if(f&31u){++culled;continue;}
+     if(f&VFLAG_INSIDE){
+      const struct vertex_cache *c0=&vertex_cache[ix[0]],*c1=&vertex_cache[ix[1]],*c2=&vertex_cache[ix[2]];
       float area=(c1->px-c0->px)*(c2->py-c0->py)-(c1->py-c0->py)*(c2->px-c0->px);
       if(area==0){++culled;continue;}
       if(single&&area<0){++culled;++st->back_faces;continue;}
