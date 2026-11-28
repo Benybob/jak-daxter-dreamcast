@@ -176,9 +176,35 @@ uint32_t dc_goal_hash(const char *name) {
   }
   return ~crc;
 }
+/* [address, address+size) when all of it is in the arena's allocated part,
+ * else NULL: dc_goal_resolve's in-line test, without its other regions and
+ * without setting an error. type_fields and the symbol lookups below test
+ * their largest span once with it and then read plainly (AI-assisted): their
+ * separate checked reads were about 10,000 calls a Sandover frame. Where it
+ * is NULL they take the checked reads, so results and errors are unchanged. */
+static inline unsigned char *arena_span(const dc_goal_runtime *rt,uint32_t address,uint32_t size) {
+  uint32_t offset;
+  if (!rt || !rt->memory || rt->temporary>rt->capacity || rt->used>rt->capacity-rt->temporary ||
+      address<rt->base) return NULL;
+  offset=address-rt->base;
+  return offset<=rt->used && size<=rt->used-offset ? rt->memory+offset : NULL;
+}
+enum { TYPE_SPAN=4u+16u+4u*126u };  /* the tag, and the fields with at most 126 methods */
 static dc_goal_type_fields *type_fields(dc_goal_runtime *rt,uint32_t type) {
   uint32_t tag;
   dc_goal_type_fields *fields;
+  typedef char type_fields_fit[sizeof(dc_goal_type_fields)<=TYPE_SPAN-4u?1:-1];(void)sizeof(type_fields_fit);
+  if ((type&15u)==DC_GOAL_BASIC_OFFSET) {
+    unsigned char *span=arena_span(rt,type-4u,TYPE_SPAN);
+    if (span) {
+      memcpy(&tag,span,4);
+      fields=(dc_goal_type_fields *)(void *)(span+4);
+      if (tag!=rt->type_type || !fields->num_methods || fields->num_methods>=127) {
+        fail(rt,DC_GOAL_BAD_TYPE); return NULL;
+      }
+      return fields;
+    }
+  }
   if ((type&15u)!=DC_GOAL_BASIC_OFFSET || !read32(rt,type-4,&tag) || tag!=rt->type_type) {
     fail(rt,DC_GOAL_BAD_TYPE); return NULL;
   }
@@ -200,6 +226,19 @@ static int symbol_address(dc_goal_runtime *rt,uint32_t symbol) {
 }
 uint32_t dc_goal_symbol_value(dc_goal_runtime *rt,uint32_t symbol) {
   uint32_t value=0;
+  /* symbol_address's tests on one span: the header word before the symbol
+   * through its hash word in the info table */
+  if (rt && symbol>=rt->table+4u && (symbol-rt->table)%8u==4u &&
+      symbol-rt->table<(DC_GOAL_MAX_SYMBOLS-32u)*8u && !(symbol>=rt->s7-16u && symbol<rt->s7)) {
+    const unsigned char *span=arena_span(rt,symbol-4u,DC_GOAL_SYM_INFO_OFFSET+8u);
+    if (span) {
+      uint32_t header,hash;
+      memcpy(&header,span,4);memcpy(&hash,span+4u+DC_GOAL_SYM_INFO_OFFSET,4);
+      if (header!=rt->symbol_type || !hash) return fail(rt,DC_GOAL_BAD_OBJECT);
+      memcpy(&value,span+4,4);
+      return value;
+    }
+  }
   if (!symbol_address(rt,symbol)) return fail(rt,DC_GOAL_BAD_OBJECT);
   if (!read32(rt,symbol,&value)) return 0;
   return value;

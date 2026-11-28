@@ -2428,6 +2428,21 @@ match byte for byte, vi1 included. Its 16-byte copies are word accesses (a
 ms; Sandover **100.8 ms a frame**. The rest of its 3.4% is the vertices
 themselves (about 200 a call).
 
+### The runtime's type and symbol checks on one span (Flycast, 2026-11-27)
+
+Counted over the measured frames only (the level load's method sets
+otherwise dominate the counts), the runtime makes about 9,800 checked type and
+symbol lookups a frame: `type_fields` 2,600 (from `dc_goal_type_of`,
+`dc_goal_is_subtype`, process-heap `validate` and `inspect`), symbol values
+850, and so on. Each of `type_fields`'s three reads and `dc_goal_symbol_value`'s
+three was a separate bounds-checked `dc_goal_resolve`. Now both test their
+largest span (a type's tag through 126 methods; a symbol's header word through
+its hash in the info table) once against the arena's allocated part and read
+plainly; where that test fails they take the checked reads as before, so
+results and errors are unchanged. Logic 66.5 to 63.7 ms; Sandover **97.8 ms a
+frame (10.2 fps)**. (The host module check's five failures, cases 42-44 and
+54-55, are there before this change too.)
+
 Next by size: the model draw (7.8%), the particle loop (3.6%), the clipper
 (3.1%), collide-probe-instance-tie (2.8%), `__mem-move` (2.4%: each particle
 block goes to the fake scratchpad and back), and the bridge's per-call
