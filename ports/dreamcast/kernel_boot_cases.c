@@ -594,6 +594,8 @@ uint32_t dc_kernel_boot_cases(void *memory,uint32_t capacity,dc_runtime_check ch
        CHECK(dc_box_native.mismatches,0,"the C box test matches GOAL's");
        CHECK(dc_cspace_native.checked>=64u,1,"the C joint transform was compared with the translation");
        CHECK(dc_cspace_native.mismatches,0,"the C joint transform matches the translation");
+       CHECK(!dc_orbiter_native.calls||dc_orbiter_native.checked>=64u,1,"the C sp-orbiter, once called, was compared with GOAL's (the suite's scene may have no orbiters)");
+       CHECK(dc_orbiter_native.mismatches,0,"the C sp-orbiter matches GOAL's");
        {extern volatile uint32_t dc_sp2d_checked,dc_sp2d_mismatches;  /* sparticle.cpp, SH-4 */
         CHECK(dc_sp2d_checked>=16u,1,"the C particle block loop was compared with the translation");
         CHECK(dc_sp2d_mismatches,0,"the C particle block loop matches the translation");}

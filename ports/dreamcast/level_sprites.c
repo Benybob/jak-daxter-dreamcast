@@ -5,6 +5,7 @@
  * c 4-5, d 6-7. */
 #include "level_sprites.h"
 #include <kos.h>
+#include <dc/fmath_base.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -135,17 +136,20 @@ int dc_level_sprites_draw(dc_goal_runtime *rt,const dc_instance_camera *cam){
    k=sqrtf((c1[0]-c0[0])*(c1[0]-c0[0])+(c1[1]-c0[1])*(c1[1]-c0[1])+(c1[2]-c0[2])*(c1[2]-c0[2]));}
   pvr_dr_init(&dr);
   memset((void *)dc_level_sprite_metrics.live,0,256);
+  /* The system's three arrays resolved once, not three times a slot. */
+  {const unsigned char *const cpu_at=dc_goal_resolve(rt,cpu,CPUINFO*slot_total),
+    *const vec_at=dc_goal_resolve(rt,vec,VECDATA*slot_total),*const adg_at=dc_goal_resolve(rt,adg,ADGIF*slot_total);
+  if(!cpu_at || !vec_at || !adg_at){++dc_level_sprite_metrics.unresolved;rt->error=prior;return 1;}
   for(i=0;i<slot_total;++i){
-    const unsigned char *cp=dc_goal_resolve(rt,cpu+CPUINFO*i+VALID,4),*vp;uint32_t valid,matrix,alpha;float s[12],w[3],o[3],half_x,half_y,cs,sn;
+    const unsigned char *cp=cpu_at+CPUINFO*i+VALID,*vp;uint32_t valid,matrix,alpha;float s[12],w[3],o[3],half_x,half_y,cs,sn;
     sprite_texture *t;int k2;
-    if(!cp)break;
     memcpy(&valid,cp,4);
     if(!valid || valid==rt->s7)continue;
     ++dc_level_sprite_metrics.valid;
-    {const unsigned char *tp=dc_goal_resolve(rt,adg+ADGIF*i,4);uint32_t tex0=0,tbp;if(tp)memcpy(&tex0,tp,4);tbp=tex0&0x3fffu;
+    {const unsigned char *tp=adg_at+ADGIF*i;uint32_t tex0,tbp;memcpy(&tex0,tp,4);tbp=tex0&0x3fffu;
      if(tbp<MARKER || tbp-MARKER>=texture_count){++dc_level_sprite_metrics.no_texture;continue;}
      t=&textures[tbp-MARKER];if(tbp-MARKER<64u)++dc_level_sprite_metrics.live[tbp-MARKER];}
-    if(!(vp=dc_goal_resolve(rt,vec+VECDATA*i,VECDATA)))break;
+    vp=vec_at+VECDATA*i;
     memcpy(s,vp,48);memcpy(&matrix,vp+20,4);
     /* group 1 is the HUD's (screen space); a world sprite's matrix only turns its fog off */
     (void)matrix;if(i>=group0){++dc_level_sprite_metrics.screen;continue;}
@@ -153,8 +157,9 @@ int dc_level_sprites_draw(dc_goal_runtime *rt,const dc_instance_camera *cam){
     dc_instance_to_view(b,cam,w,o);
     if(o[2]<DC_SCENE_NEAR*4.f){++dc_level_sprite_metrics.behind;continue;}
     half_x=0.5f*s[3]/4096.f*k;half_y=0.5f*s[7]/4096.f*k;
-    {float r=s[6]*9.5873795e-5f;cs=cosf(r);sn=sinf(r);}  /* rot in 65,536ths of a turn (sprite.gc deg-to-rad) */
-    {const unsigned char *ap=dc_goal_resolve(rt,adg+ADGIF*i+64u,4);alpha=0;if(ap)memcpy(&alpha,ap,4);}
+    /* rot in 65,536ths of a turn (sprite.gc deg-to-rad); the SH-4's fsca, not libm */
+    {float r=s[6]*9.5873795e-5f;__fsincosr(r,sn,cs);}
+    memcpy(&alpha,adg_at+ADGIF*i+64u,4);
     k2=((alpha>>2)&3u)==2u;  /* b = 0: additive */
     if(!drawn && (dc_level_sprite_metrics.frames&31u)==0u){memcpy((void *)dc_level_sprite_metrics.sample,s,48);dc_level_sprite_metrics.sample_texture=(uint32_t)(t-textures);
       dc_level_sprite_metrics.sample_alpha=alpha;memcpy((void *)dc_level_sprite_metrics.sample_view,o,12);}
@@ -175,7 +180,7 @@ int dc_level_sprites_draw(dc_goal_runtime *rt,const dc_instance_camera *cam){
        p->flags=j==3?PVR_CMD_VERTEX_EOL:PVR_CMD_VERTEX;p->x=320.f+390.f*vx*inv;p->y=260.f-390.f*vy*inv;p->z=inv;
        p->u=u[j];p->v=v[j];p->argb=argb;p->oargb=0;pvr_dr_commit(p);}}
     ++drawn;if((unsigned)(t-textures)<64u)++dc_level_sprite_metrics.shown[t-textures];
-  }
+  }}
   dc_level_sprite_metrics.drawn+=drawn;dc_level_sprite_metrics.last_drawn=drawn;
   if(drawn>dc_level_sprite_metrics.max_drawn)dc_level_sprite_metrics.max_drawn=drawn;
   rt->error=prior;

@@ -235,7 +235,7 @@ static inline void emit_cached(pvr_dr_state_t *state,const struct vertex_cache *
  * refuse as out of range, or would decide in binary64, reports no plane. */
 static uint32_t clearly_outside(float x,float y,float z) {
  uint32_t mask=z<DC_SCENE_NEAR;unsigned plane;
- if(!(fabsf(x)<=4000000.f)||!(fabsf(y)<=4000000.f)||!(fabsf(z)<=4000000.f))return 0;
+ if(!dc_float_within(x,4000000.f)||!dc_float_within(y,4000000.f)||!dc_float_within(z,4000000.f))return 0;
  for(plane=1;plane<5;++plane){float a,b2;
   switch(plane){
   case 1:a=390.f*x;b2=320.f*z;break;

@@ -43,8 +43,11 @@ include $(KOS_BASE)/Makefile.rules
 # larger). -fbuiltin was tried with it: about 1 ms, and the same Jak ELF
 # runs out of arena on the objects' own growth.
 DC_OPT ?= -flto -ffat-lto-objects
-KOS_CFLAGS += $(DC_OPT)
-KOS_LDFLAGS += $(DC_OPT) -O2
+# -fno-math-errno: sqrtf is then fsqrt alone, without the errno check that
+# tests its result with a __unordsf2 library call (fsqrt is correctly rounded,
+# so no value changes). About 1.3% of a Sandover frame (AI-assisted).
+KOS_CFLAGS += $(DC_OPT) -fno-math-errno
+KOS_LDFLAGS += $(DC_OPT) -O2 -fno-math-errno
 export KOS_CFLAGS KOS_LDFLAGS
 endif
 

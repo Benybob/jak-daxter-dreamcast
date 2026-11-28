@@ -337,7 +337,7 @@ static uint32_t named(dc_goal_runtime *rt,const char *name){
 static const float *mat(dc_goal_runtime *rt,uint32_t at){
  const float *f=dc_goal_resolve(rt,at,64);unsigned i;
  if(!f)return NULL;
- for(i=0;i<16;++i)if(!isfinite(f[i]))return NULL;
+ for(i=0;i<16;++i)if(!dc_float_finite(f[i]))return NULL;
  return f;
 }
 static int find_model(dc_goal_runtime *rt,uint32_t mgeo){
@@ -387,7 +387,7 @@ int dc_level_models_frame(dc_goal_runtime *rt,const dc_instance_camera *cam){
   if(index<0)continue;
   row=rows++;
   {const float *o=dc_goal_resolve(rt,draw+108u,12);float w[3],c[3],dx,dz;model *m=&models[index];
-   if(!o || !isfinite(o[0]) || !isfinite(o[1]) || !isfinite(o[2]))continue;
+   if(!o || !dc_float_finite(o[0]) || !dc_float_finite(o[1]) || !dc_float_finite(o[2]))continue;
    w[0]=o[0]/4096.f;w[1]=o[1]/4096.f;w[2]=o[2]/4096.f;dx=w[0]-cam->tx;dz=w[2]-cam->tz;
    if(dx*dx+dz*dz>cam->draw_distance*cam->draw_distance){++dc_level_model_metrics.culled;fate(row,index,3,o);continue;}
    m->last_used=dc_level_model_metrics.frames;
@@ -469,7 +469,7 @@ static void skin(const model *m,uint32_t i,float o[3]){
  * own single-precision test (instance_pass.c clearly_outside). */
 static unsigned outside_planes(float x,float y,float z){
  unsigned mask=z<DC_SCENE_NEAR,plane;
- if(!(fabsf(x)<=4000000.f)||!(fabsf(y)<=4000000.f)||!(fabsf(z)<=4000000.f))return 0;
+ if(!dc_float_within(x,4000000.f)||!dc_float_within(y,4000000.f)||!dc_float_within(z,4000000.f))return 0;
  for(plane=1;plane<5;++plane){float a,b2;
   switch(plane){
   case 1:a=390.f*x;b2=320.f*z;break;

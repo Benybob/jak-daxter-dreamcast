@@ -2372,9 +2372,48 @@ Tried and dropped: the model draw's guard-band vertices as word copies with
 the tint made once per vertex saved 0.3 ms but needed 4 more bytes of scratch
 per vertex (7.5 KB of a KOS heap whose low water is 75 KB).
 
-Next by size: the model draw (6.6%), the particle block loop and its
-translated hand-offs (about 6%), the bridge's per-call validation (type and
-symbol checks behind `validate`, `inspect` and `dc_run`'s current-process
+### Orbiting particles in C (Flycast, 2764 of 2764, 2026-11-27)
+
+The particle block loop (`sparticle.cpp`'s `sp2d_run`) still handed about 500
+particles a frame back to the translation. Counted by where it stopped: 420
+were orbiters (flag 128: Sandover's fireflies and sparkles), 65 were frees,
+and the callback and relaunch cases were a few each.
+
+- **sp-orbiter in C** (`res_native.c`). The C loop now does an orbiter's
+  motion itself and calls `dc_native_sp_orbiter`: GOAL's operations in its
+  order, `sin` as `trigonometry.gc`'s polynomial on the angle's low 16 bits
+  (ftrc, as the SH-4 backend converts), `cos` as sin of 16384 + the angle, and
+  this file's quaternion and matrix functions. A GOAL call leaves the
+  context's vector registers alone, so the checks after it read the values
+  the C loop holds. The first 256 calls also run the GOAL function from the
+  same bytes: 256 of 256 particles match byte for byte.
+- After a particle's callback or relaunch call the translation returns to the
+  C loop for the rest of that particle instead of finishing it emulated.
+
+Logic 76.5 to 68.4 ms. The level suite checks that the orbiter never
+differed and, when its scene has orbiters, was compared at least 64 times
+(2762 to 2764; the suite's own scene has none, Sandover's run compares 256).
+
+Then three smaller ones, about 4 ms of draw:
+
+- **No `__unordsf2`.** On the SH-4 GCC lowers `isfinite` and a negated float
+  comparison such as `!(fabsf(x) <= 4e6f)` to a soft-float library call, and
+  `sqrtf`'s errno check after `fsqrt` to another. The model and instance draws
+  made them for every vertex and joint matrix (`render_frustum.h`'s
+  `dc_float_finite` and `dc_float_within` test the bits instead), and the port
+  builds with `-fno-math-errno` (`fsqrt` is correctly rounded, so no value
+  changes). The profiler's 32-byte buckets had put half of it under
+  `__umoddi3`, the function before it.
+- **The sprite draw** resolves the particle system's three arrays once a frame
+  rather than three times a slot, and turns each sprite with the SH-4's `fsca`
+  instead of libm's `sinf` and `cosf`. A frame before and after differs only in
+  the sky's sparkles.
+
+Sandover: **102.5 ms a frame (9.8 fps): 68.1 ms of logic and 34.3 ms of
+draw.**
+
+Next by size: the model draw (6.6%), the bridge's per-call validation (type
+and symbol checks behind `validate`, `inspect` and `dc_run`'s current-process
 lookup, several percent), collide-cache method 32 and the camera's probes,
 and the clipper's binary64 arithmetic.
 

@@ -443,3 +443,47 @@ void dc_native_cspace_ptq(uint32_t cspace,uint32_t transformq,float out[20]){
  }
  for(i=0;i<4;++i)out[16+i]=sc[i];
 }
+
+/* sp-orbiter in C (AI-assisted). Orbiting particles (Sandover's fireflies and
+ * sparkles, about 420 a frame) call it from sp-process-block-2d. These are the
+ * GOAL function's operations (engine/gfx/sprite/sparticle/sparticle.gc) in its
+ * order, each one binary32 operation: sin is trigonometry.gc's polynomial on
+ * the angle's low 16 bits (ftrc, as the SH-4 backend converts a float to an
+ * int), cos is sin of 16384 + the angle, and quaternion*!,
+ * quaternion-normalize!, quaternion->matrix and vector-matrix*! are this
+ * file's versions of them. Its constants are GOAL's: the reader's double,
+ * rounded to binary32. The first calls are compared in sparticle.cpp. */
+volatile dc_orbiter_native_counts dc_orbiter_native;
+static float goal_sin(float angle){
+ const float f2_0=(float)0.000095873795*(float)(int16_t)(int32_t)angle;
+ const float f1_4=(float)0.999998*f2_0,f0_3=f2_0*f2_0;
+ float f2=f2_0*f0_3,f1=f1_4+(float)-0.16666014*f2;
+ f2=f2*f0_3;f1=f1+(float)0.008326521*f2;
+ f2=f2*f0_3;f1=f1+(float)-0.0001956241*f2;
+ {const float f0_4=f2*f0_3;return f1+(float)0.0000023042373*f0_4;}
+}
+void dc_native_sp_orbiter(uint32_t cpuinfo,uint32_t sprite,float frame_y){
+ float *info=(float *)(uintptr_t)cpuinfo,*out=(float *)(uintptr_t)sprite;
+ float *rotvel=QUAT_AT(cpuinfo+80u);
+ const float *user=(const float *)(uintptr_t)*(const uint32_t *)(uintptr_t)(cpuinfo+108u);
+ const float omega=info[3]+info[4]*frame_y;
+ const float radius=info[2]+info[6]*frame_y;
+ float s,co,hs,hc,a[4],in[4],m[16],v[4],r[4];unsigned i;
+ info[3]=omega;info[2]=radius;
+ s=goal_sin(omega);co=goal_sin(16384.f+omega);
+ {const float half=.5f*info[5];hs=goal_sin(half);hc=goal_sin(16384.f+half);}
+ a[0]=hs*co;a[1]=0.f;a[2]=hs*s;a[3]=hc;
+ for(i=0;i<4;++i)in[i]=rotvel[i];
+ qmul(r,a,in);
+ qnorm(in,r);
+ for(i=0;i<4;++i)rotvel[i]=in[i];
+ v[0]=s*radius;v[1]=0.f;v[2]=co*radius;v[3]=1.f;
+ q2m(m,in);
+ for(i=0;i<4;++i){
+  float acc=m[i]*v[0];
+  {const float p=m[4+i]*v[1];acc=acc+p;}
+  {const float p=m[8+i]*v[2];acc=acc+p;}
+  {const float p=m[12+i]*v[3];r[i]=acc+p;}
+ }
+ out[0]=r[0]+user[0];out[1]=r[1]+user[1];out[2]=r[2]+user[2];
+}

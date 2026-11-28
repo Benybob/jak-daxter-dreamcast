@@ -42,4 +42,12 @@ int dc_res_native_install_box_test(dc_goal_runtime *rt,dc_goal_cache_sync sync);
 typedef struct {uint32_t calls,checked,mismatches;} dc_cspace_native_counts;
 extern volatile dc_cspace_native_counts dc_cspace_native;
 void dc_native_cspace_ptq(uint32_t cspace,uint32_t transformq,float out[20]);
+/* sp-orbiter in C (sparticle.cpp's particle loop calls it for a particle with
+ * flag 128): the cpuinfo's omega, radius and rotvel3d and the sprite's x, y
+ * and z, as the GOAL function stores them. frame_y is *sp-frame-time*'s y.
+ * --dump dc_orbiter_native 12: calls, calls also run in GOAL and compared, and
+ * of those the ones whose bytes differed. */
+typedef struct {uint32_t calls,checked,mismatches;} dc_orbiter_native_counts;
+extern volatile dc_orbiter_native_counts dc_orbiter_native;
+void dc_native_sp_orbiter(uint32_t cpuinfo,uint32_t sprite,float frame_y);
 #endif
