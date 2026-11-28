@@ -2687,6 +2687,14 @@ vf slot on entry, 4 stores each, though most functions load or compute their
 vectors first. `vector.dcsh` 34,316 -> 33,304 bytes; Sandover logic 43.7 ->
 43.4 ms (72.4 ms a frame).
 
+The backend also remembers which slot R4..R7 (words) and FR0..FR3 (float
+lanes) hold after a 128-bit load or store, and a following vector op or
+128-bit move that reads that slot uses them without loading it again; any
+other op, a branch target, or a store to the slot forgets it. GOAL code
+5,838,285 -> 5,822,193 bytes; Sandover's time is the same (72.4 ms): most
+vector sequences go through swizzles and blends, whose permuted stores leave
+neither register set holding the result.
+
 Next by size, and what each would take:
 
 - The draw (about 29 ms) is mostly the PowerVR's per-vertex cost in Flycast:

@@ -382,6 +382,12 @@ def vector_asm(op):
             return dict(op,kind='vfswizzle',dst=regs[0],src=regs[1],control=value)
     return None
 
+# The kinds that keep lanes_held across them, with 128-bit to 128-bit moves
+# (load128 then store128) (each loads and stores its
+# 128-bit operands only through load128/store128/load_lanes/store_lanes, and
+# writes R4..R7 or FR0..FR3 only between its loads and its store).
+VECTOR_HELD_KINDS=('vf3','vf2','vfzero','vfblend','vfswizzle')
+
 PURE_KINDS=('move','constant','add64','sub64','and64','or64','xor64','not64')
 
 def remove_dead_pure_ops(function):
@@ -1525,9 +1531,27 @@ def lower_function(function,module,runtime,optimize,statics,excluded,wide_values
             if slot*8<=127: e.add_immediate(8,slot*8)
             else: e.constant(9,slot*8); e.add(8,9)
         e.mov(0,8); e.immediate(1,0); store64(dest)
+    # The slot whose 16 bytes R4..R7 (as words) and FR0..FR3 (as float lanes)
+    # hold after a 128-bit load or store, or None (AI-assisted). A vector op
+    # reading that slot next takes them as they are instead of loading again.
+    # Only the vector kinds keep them (VECTOR_HELD_KINDS): every other op, and
+    # every branch target, forgets both; a store to the slot forgets it.
+    lanes_held={'gpr':None,'float':None}
+    def lanes_slot(index):
+        if index not in slots: raise ValueError('unknown virtual register')
+        if index in consumed or index in remat: raise ForwardMiss(index)
+        return slots[index]
+    def lanes_stored(index,kind):
+        at=lanes_slot(index)
+        for k in lanes_held:
+            if lanes_held[k]==at: lanes_held[k]=None
+        if kind: lanes_held[kind]=at
     def load128(index,regs=(4,5,6,7)):
         """Four little-endian words of a 128-bit slot: lo64=(regs[0],regs[1])."""
         if registers[index]['class'] not in QUAD: raise ValueError('expected 128-bit virtual value')
+        if regs==(4,5,6,7):
+            if lanes_held['gpr']==lanes_slot(index): return
+            lanes_held['gpr']=lanes_slot(index)
         at=near(index,16)
         if at is not None:
             b,d=at
@@ -1544,6 +1568,7 @@ def lower_function(function,module,runtime,optimize,statics,excluded,wide_values
             e.load(reg,8)
     def store128(index,regs=(4,5,6,7)):
         if registers[index]['class'] not in QUAD: raise ValueError('expected 128-bit virtual value')
+        lanes_stored(index,'gpr' if regs==(4,5,6,7) else None)
         at=near(index,16)
         if at is not None:
             b,d=at
@@ -1560,12 +1585,16 @@ def lower_function(function,module,runtime,optimize,statics,excluded,wide_values
     def load_lanes(index,base=0):
         """The four float lanes of a vf slot into FR(base)..FR(base+3)."""
         if registers[index]['class']!='vector_float': raise ValueError('expected vector float value')
+        if base==0:
+            if lanes_held['float']==lanes_slot(index): return
+            lanes_held['float']=lanes_slot(index)
         address(index)
         # post-increment loads: no ADD between lanes (AI-assisted); R8 ends past
         # the slot, and nothing reads R8 after a lane access
         for n in range(4): e.rr(0xf009,base+n,8)  # FMOV.S @R8+,FRn
     def store_lanes(index,base=0):
         if registers[index]['class']!='vector_float': raise ValueError('expected vector float value')
+        lanes_stored(index,'float' if base==0 else None)
         address(index)
         # pre-decrement stores from the slot's end, the last lane first (AI-assisted)
         e.add_immediate(8,16)
@@ -1770,6 +1799,9 @@ def lower_function(function,module,runtime,optimize,statics,excluded,wide_values
         e.label('ir_'+str(position),keep_pending=position not in targets)
         if position not in targets: e.last_label=entered  # fall-through only
         kind=op['kind']; reads=op['reads']; writes=op['writes']
+        quad_move=kind=='move' and len(reads)==1 and len(writes)==1 and             registers[reads[0]]['class'] in QUAD and registers[writes[0]]['class'] in QUAD
+        if position in targets or (kind not in VECTOR_HELD_KINDS and not quad_move) or            kind=='vf2' and op.get('vop') not in ('sqrt','itof','ftoi'):
+            lanes_held['gpr']=lanes_held['float']=None
         try:
             if kind=='nop': continue
             if kind=='current_process':
