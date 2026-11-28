@@ -2456,6 +2456,16 @@ every comparison still matches (quaternions, joint transform, orbiter, box
 test, particle loop and method 32: 0 mismatches). Logic 63.7 to 57.5 ms,
 draw 34.1 to 31.5 ms: Sandover **88.9 ms a frame (11.2 fps)**.
 
+The same holds for ExecutionContext's accessors in `mips2c_private.h`: once
+inlined their lane mask is a constant, but each stayed a 4-trip loop testing
+it. The level library (`DC_MIPS2C_LEVEL`) now unrolls them (`M2C_LANES`), so
+the tests fold away; the library is 31 KB smaller, and collide-probe-instance-
+tie drops from 2.9% to 1.0% of the frame. The full library, built for size for
+the Jak ELF, is unchanged. The clipper's attribute loops are unrolled too.
+Logic 57.5 to 54.0 ms, draw 31.5 to 30.6 ms: Sandover **84.6 ms a frame
+(11.8 fps)**. Unrolling the instance, ocean, sprite and terrain draws' small
+loops as well changed nothing measurable (84.5 ms) and was dropped.
+
 Tried and dropped: sending guard-band triangles as strips when the next
 triangle holds the last two vertices (culling is off in every header, so the
 pixels are the same). As exported, 16% of model triangles and 31% of instance

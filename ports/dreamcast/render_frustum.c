@@ -44,12 +44,12 @@ static int outside(const dc_clip_vertex *v,unsigned plane) {
 }
 static int equal(const vertex64 *a,const vertex64 *b) {
  unsigned i;if(a->x!=b->x||a->y!=b->y||a->z!=b->z||a->u!=b->u||a->v!=b->v)return 0;
- for(i=0;i<4;++i)if(a->color[i]!=b->color[i])return 0;
+ _Pragma("GCC unroll 8")for(i=0;i<4;++i)if(a->color[i]!=b->color[i])return 0;
  return 1;
 }
 static void copy(vertex64 *to,const vertex64 *from) {
  unsigned i;to->x=from->x;to->y=from->y;to->z=from->z;to->u=from->u;to->v=from->v;
- for(i=0;i<4;++i)to->color[i]=from->color[i];
+ _Pragma("GCC unroll 8")for(i=0;i<4;++i)to->color[i]=from->color[i];
 }
 static int append(vertex64 *out,unsigned *n,const vertex64 *v) {
  if(*n&&equal(&out[*n-1],v))return 1;
@@ -64,7 +64,7 @@ static void crossing(vertex64 *r,const vertex64 *a,const vertex64 *b,double da,d
  if(db==0){copy(r,b);return;}
  r->x=a->x+(b->x-a->x)*t;r->y=a->y+(b->y-a->y)*t;r->z=a->z+(b->z-a->z)*t;
  r->u=a->u+(b->u-a->u)*t;r->v=a->v+(b->v-a->v)*t;
- for(i=0;i<4;++i)r->color[i]=a->color[i]+(b->color[i]-a->color[i])*t;
+ _Pragma("GCC unroll 8")for(i=0;i<4;++i)r->color[i]=a->color[i]+(b->color[i]-a->color[i])*t;
  /* Make the active constraint exact in the working precision. */
  switch(plane) {
  case 0:r->z=DC_SCENE_NEAR;break;
@@ -81,15 +81,15 @@ int dc_render_clip_viewport(const dc_clip_vertex input[3],dc_clip_vertex output[
   const dc_clip_vertex *s=&input[i];unsigned mask=0;
   if(!bounded(s->x,4000000.f)||!bounded(s->y,4000000.f)||!bounded(s->z,4000000.f)||
      !bounded(s->u,65536.f)||!bounded(s->v,65536.f))return -1;
-  for(plane=0;plane<5;++plane)if(outside(s,plane))mask|=1u<<plane;
+  _Pragma("GCC unroll 8")for(plane=0;plane<5;++plane)if(outside(s,plane))mask|=1u<<plane;
   all&=mask;any|=mask;
  }
  if(all)return 0;
- if(!any){unsigned k;for(k=0;k<3;++k)output[k]=input[k];return 3;}
+ if(!any){unsigned k;_Pragma("GCC unroll 8")for(k=0;k<3;++k)output[k]=input[k];return 3;}
  for(i=0;i<3;++i) {
   const dc_clip_vertex *s=&input[i];vertex64 *v=&buffers[0][i];
   v->x=s->x;v->y=s->y;v->z=s->z;v->u=s->u;v->v=s->v;
-  for(c=0;c<4;++c)v->color[c]=(s->argb>>(8*c))&255u;
+  _Pragma("GCC unroll 8")for(c=0;c<4;++c)v->color[c]=(s->argb>>(8*c))&255u;
  }
  for(plane=0;plane<5;++plane) {
   vertex64 *in=buffers[current],*out=buffers[current^1u];const vertex64 *previous=&in[n-1];
@@ -107,7 +107,7 @@ int dc_render_clip_viewport(const dc_clip_vertex input[3],dc_clip_vertex output[
  for(i=0;i<n;++i) {
   const vertex64 *v=&buffers[current][i];dc_clip_vertex r;
   r.x=(float)v->x;r.y=(float)v->y;r.z=(float)v->z;r.u=(float)v->u;r.v=(float)v->v;r.argb=0;
-  for(c=0;c<4;++c) {
+  _Pragma("GCC unroll 8")for(c=0;c<4;++c) {
    double channel=v->color[c];if(channel<0)channel=0;if(channel>255)channel=255;
    r.argb|=(uint32_t)(channel+.5)<<(8*c);
   }
