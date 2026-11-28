@@ -54,7 +54,7 @@ static int inspect(dc_goal_runtime *rt,uint32_t process,uint32_t reservation,
     rt->error=DC_GOAL_BAD_ARGUMENT; return 0;
   }
   thread_type=dc_goal_symbol_value(rt,rt->s7+(uint32_t)DC_FIX_SYM_THREAD_TYPE);
-  symbol=dc_goal_find(rt,"cpu-thread");
+  symbol=dc_goal_find_literal(rt,"cpu-thread");
   installed=symbol?dc_goal_symbol_value(rt,symbol):0;
   /* The two type checks, remembered (AI-assisted): a pair that has passed
    * passes again while no type is defined (dc_goal_type_generation). The

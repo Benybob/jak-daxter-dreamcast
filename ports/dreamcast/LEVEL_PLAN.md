@@ -2597,6 +2597,18 @@ triangles continue a strip, and the draw did not get faster (34.1 against
 submission is about 6 ms; re-stripping the geometry offline is what could
 recover part of that.
 
+### Fixed names looked up by literal (2026-11-28)
+
+The bridge looks up a few fixed names by string literal hundreds of times a
+frame (`*kernel-context*` at eight sites, `cpu-thread`, the process states
+`running`, `waiting-to-run`, `suspended`, `dead`). `dc_goal_find`'s cache
+compares the caller's text with the slot's name on every hit, because its key
+may be a reused buffer. `dc_goal_find_literal` / `dc_goal_intern_literal`
+remember a literal's slot by the literal's address and check only that the
+slot's name string object is the one it had (a rebound or rolled-back slot
+takes the full lookup). Logic 46.0 to 45.4 ms: Sandover **74.7 ms a frame**.
+`dc_run` also loads the scratchpad symbol directly instead of with `memcpy`.
+
 ### Where the night left Sandover (2026-11-28)
 
 **75.4 ms a frame (13.3 fps): 46.1 ms of logic and 29.4 ms of draw**, from

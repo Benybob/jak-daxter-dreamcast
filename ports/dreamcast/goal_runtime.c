@@ -412,6 +412,32 @@ uint32_t dc_goal_find(dc_goal_runtime *rt,const char *name) {
   find_remember(rt,name,result);
   return result;
 }
+/* A literal's slot, remembered by the literal's address (AI-assisted). The
+ * bridge looks up a few fixed names (*kernel-context*, cpu-thread, the process
+ * states) hundreds of times a frame; dc_goal_find's cache compares the caller's
+ * text with the slot's name each time, since its key may be a reused buffer.
+ * A literal's text is fixed, so a hit needs only the slot's name string to be
+ * the one it had (a rebound or rolled-back slot names another string and takes
+ * the full lookup). The error is left as dc_goal_find leaves it on a find. */
+typedef struct {const dc_goal_runtime *rt;const char *name;uint32_t slot,string;} literal_entry;
+static literal_entry literal_cache[32];
+static uint32_t literal_lookup(dc_goal_runtime *rt,const char *literal,int intern) {
+  literal_entry *e=&literal_cache[((uintptr_t)literal>>2)&31u];
+  uint32_t slot;
+  if (rt) rt->error=DC_GOAL_OK;
+  if (dc_goal_code_cache_enabled && rt && e->rt==rt && e->name==literal) {
+    const unsigned char *p=arena_span(rt,e->slot+DC_GOAL_SYM_TO_STRING_OFFSET,4);
+    if (p && dc_goal_load_word(p)==e->string) return e->slot;
+  }
+  slot=intern?dc_goal_intern(rt,literal):dc_goal_find(rt,literal);
+  if (slot && dc_goal_code_cache_enabled && rt && rt->error==DC_GOAL_OK) {
+    const unsigned char *p=arena_span(rt,slot+DC_GOAL_SYM_TO_STRING_OFFSET,4);
+    if (p) { e->rt=rt;e->name=literal;e->slot=slot;e->string=dc_goal_load_word(p); }
+  }
+  return slot;
+}
+uint32_t dc_goal_find_literal(dc_goal_runtime *rt,const char *literal) { return literal_lookup(rt,literal,0); }
+uint32_t dc_goal_intern_literal(dc_goal_runtime *rt,const char *literal) { return literal_lookup(rt,literal,1); }
 uint32_t dc_goal_intern(dc_goal_runtime *rt,const char *name) {
   uint32_t slot,result;
   if (rt) rt->error=DC_GOAL_OK;

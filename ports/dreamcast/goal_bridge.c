@@ -108,7 +108,7 @@ int dc_goal_bind_process_context(dc_goal_runtime *rt,uint32_t process,uint32_t a
   dc_goal_clear_process_context(rt);
   if(!known_span_matches(rt,process,allocation_bytes))return 0;
   if(!dc_goal_process_heap_open(&candidate,rt,process,allocation_bytes)) return 0;
-  symbol=dc_goal_find(rt,"*kernel-context*");
+  symbol=dc_goal_find_literal(rt,"*kernel-context*");
   context=symbol?dc_goal_symbol_value(rt,symbol):0;
   fields=context_fields(rt,context);
   if(!fields) { (DC_GOAL_NOTE_SITE(1),rt->error=DC_GOAL_BAD_ARGUMENT); return 0; }
@@ -125,7 +125,7 @@ static int root_context(dc_goal_runtime *rt,uint32_t *context) {
   unsigned char *fields;uint32_t symbol,value,current;enum dc_goal_error prior=rt->error;int root=0;
   if(execution_context || execution_heap.runtime || dc_goal_fiber_current() ||
      !dc_goal_pp_scope_active(rt) || dc_goal_process_spans_registered(rt)!=1)return 0;
-  symbol=dc_goal_find(rt,"*kernel-context*");  /* find resets rt->error */
+  symbol=dc_goal_find_literal(rt,"*kernel-context*");  /* find resets rt->error */
   value=symbol?dc_goal_symbol_value(rt,symbol):0;
   if((fields=context_fields(rt,value))){memcpy(&current,fields+20,4);root=current==rt->s7;}
   rt->error=prior;  /* a probe, not a refusal; a retained fault stays */
@@ -184,7 +184,7 @@ static uint64_t current_process(void) {
   if(scoped==DC_GOAL_PP_SCOPE_READY)return lexical; /* retain faults through cleanup */
   if(dc_goal_code_cache_enabled && process_memo_hit(rt)){rt->error=DC_GOAL_OK;return process_memo.process;}
   if(!active_process_heap.runtime && root_context(rt,&root))return rt->s7; /* a retained fault stays */
-  symbol=dc_goal_find(rt,"*kernel-context*");
+  symbol=dc_goal_find_literal(rt,"*kernel-context*");
   if(!execution_context || execution_heap.runtime!=rt ||
      active_process_heap.runtime!=rt || active_process_heap.process!=execution_heap.process ||
      active_process_heap.allocation_bytes!=execution_heap.allocation_bytes ||
@@ -1268,7 +1268,7 @@ static void jak_kernel_context(dc_goal_runtime *rt) {
 #ifdef DC_JAK_HEAVY_PROBES
   jak_methods(rt);
 #endif
-  uint32_t symbol=dc_goal_find(rt,"*kernel-context*"),value,i;
+  uint32_t symbol=dc_goal_find_literal(rt,"*kernel-context*"),value,i;
   value=symbol?jak_guest_word(rt,symbol):0;
   dc_arena_jak_player_kernel_context[0]=value;
   for(i=1;i<16;++i)dc_arena_jak_player_kernel_context[i]=value?jak_guest_word(rt,value+4u*(i-1u)):0;
@@ -1284,7 +1284,7 @@ static void jak_reloc_note(dc_goal_runtime *rt,uint32_t site) {
   static uint32_t symbol; uint32_t context,proc,min,offset,n;
   dc_jak_reloc_row row;
   if(!rt)return;
-  if(!symbol){enum dc_goal_error e=rt->error;symbol=dc_goal_find(rt,"*kernel-context*");rt->error=e;}
+  if(!symbol){enum dc_goal_error e=rt->error;symbol=dc_goal_find_literal(rt,"*kernel-context*");rt->error=e;}
   if(!symbol || (context=jak_guest_word(rt,symbol))==0xffffffffu)return;
   proc=jak_guest_word(rt,context+24u); min=jak_guest_word(rt,context+28u); offset=jak_guest_word(rt,context+36u);
   if(proc==jak_reloc_last[0] && min==jak_reloc_last[1] && offset==jak_reloc_last[2])return;
@@ -1514,7 +1514,7 @@ static uint64_t return_from_thread(void) {
 }
 /* Original thread-suspend/thread-resume status symbols (process status at +32). */
 static void set_process_status(dc_goal_runtime *rt,uint32_t process,const char *name) {
-  uint32_t symbol=dc_goal_intern(rt,name);unsigned char *p=dc_goal_resolve(rt,process+32,4);
+  uint32_t symbol=dc_goal_intern_literal(rt,name);unsigned char *p=dc_goal_resolve(rt,process+32,4);  /* name: a literal */
   if(symbol && p)memcpy(p,&symbol,4);
 }
 /* Original (suspend): the thread saves itself and returns to the kernel, which
@@ -1572,7 +1572,7 @@ int dc_goal_unregister_thread_fiber(dc_goal_runtime *rt,dc_goal_fiber *fiber) {
 static dc_goal_fiber spawned_fibers[DC_SPAWNED_FIBERS];
 /* The process status word (+32) is the named symbol; no intern. */
 static int process_status_is(dc_goal_runtime *rt,uint32_t process,const char *name) {
-  enum dc_goal_error prior=rt->error;uint32_t symbol=dc_goal_find(rt,name),status=0;
+  enum dc_goal_error prior=rt->error;uint32_t symbol=dc_goal_find_literal(rt,name),status=0;  /* name: a literal */
   const unsigned char *p=symbol?dc_goal_resolve(rt,process+32u,4):NULL;
   if(p)memcpy(&status,p,4);
   rt->error=prior;
@@ -1704,7 +1704,7 @@ static uint64_t thread_resume(uint64_t thread) {
     fiber=import_spawned(rt,(uint32_t)thread);
   if(!fiber || fiber->runtime!=rt || dc_goal_fiber_current() || execution_context)goto unsupported;
   if(!dc_goal_fiber_ownership_check(fiber,rt))return 0;
-  symbol=dc_goal_find(rt,"*kernel-context*");context=symbol?dc_goal_symbol_value(rt,symbol):0;
+  symbol=dc_goal_find_literal(rt,"*kernel-context*");context=symbol?dc_goal_symbol_value(rt,symbol):0;
   if(!context || !(fields=context_fields(rt,context)))goto unsupported;
   memcpy(&current,fields+20,4);
   if(current!=fiber->process)goto unsupported;
@@ -1908,7 +1908,7 @@ static uint64_t reset_and_call(uint64_t thread,uint64_t func) {
   if((uint32_t)thread>=base && (uint32_t)thread<top)base=((uint32_t)thread+124u+15u)&~15u;
   if(base>=top || top-base<4096u)goto unsupported;
   bytes=top-base;
-  symbol=dc_goal_find(rt,"*kernel-context*");context=symbol?dc_goal_symbol_value(rt,symbol):0;
+  symbol=dc_goal_find_literal(rt,"*kernel-context*");context=symbol?dc_goal_symbol_value(rt,symbol):0;
   if(!context || !(fields=context_fields(rt,context)))goto unsupported;
   memcpy(&current,fields+20,4);
   if(current!=process)goto unsupported;
@@ -2683,7 +2683,7 @@ uint32_t dc_goal_activate_process(dc_goal_runtime *rt,uint32_t process,uint32_t 
     activation_word(d,20)!=destination+24 || activation_word(d,24)!=destination)goto bad;
  name_type=dc_goal_type_of(rt,name);
  if(name_type!=rt->symbol_type && name_type!=rt->string_type)goto bad;
- symbol=dc_goal_find(rt,"*kernel-context*");context=symbol?dc_goal_symbol_value(rt,symbol):0;
+ symbol=dc_goal_find_literal(rt,"*kernel-context*");context=symbol?dc_goal_symbol_value(rt,symbol):0;
  c=context_fields(rt,context);
  if(!c || activation_word(c,20)!=rt->s7 || activation_word(c,24)!=rt->s7 ||
     activation_word(c,12)>=INT32_MAX)goto bad;
