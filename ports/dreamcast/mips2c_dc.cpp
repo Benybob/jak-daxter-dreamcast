@@ -184,7 +184,9 @@ u64 dc_run(unsigned index, const u64* args) {
   /* The PS2 callers of the generic/merc functions enter with at holding the
    * scratchpad, and those functions save registers at 12432(at) and up (the
    * generic work's save area) before setting it. Desktop leaves at uninitialized. */
-  if (g_spad_symbol) memcpy(&c.gprs[Mips2C::at].du32[0], (const void*)(uintptr_t)g_spad_symbol, 4);
+  /* a symbol's value cell is word aligned: one load, not memcpy (a library
+   * call under -fno-builtin) on every call (AI-assisted) */
+  if (g_spad_symbol) c.gprs[Mips2C::at].du32[0] = *(const u32*)(uintptr_t)g_spad_symbol;
   u8* stack = (u8*)alloca(slot.stack + 16);
   c.gprs[Mips2C::sp].du64[0] = ((uintptr_t)stack + slot.stack + 15) & ~(uintptr_t)15;
 #ifdef DC_MIPS2C_LEVEL
