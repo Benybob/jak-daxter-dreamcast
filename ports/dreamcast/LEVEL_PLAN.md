@@ -2611,8 +2611,9 @@ takes the full lookup). Logic 46.0 to 45.4 ms: Sandover **74.7 ms a frame**.
 
 ### Where the night left Sandover (2026-11-28)
 
-**75.4 ms a frame (13.3 fps): 46.1 ms of logic and 29.4 ms of draw**, from
-114.3 ms on 2026-11-27 (Spider Cave's continue point: 82.5 ms). Every C
+**74.7 ms a frame (13.4 fps): 45.4 ms of logic and 29.4 ms of draw**, from
+114.3 ms on 2026-11-27 (Spider Cave's continue point: 82.5 ms before the
+literal lookups). Every C
 replacement's comparison counter is 0 in both levels: joint transform, box
 test, quaternions, orbiter, particle loop, method 27, 29 and 32, the joint
 decompressor, sp-get-particle, vector distance, length and cross.
@@ -2639,6 +2640,8 @@ Next by size, and what each would take:
   (3.2%) process memory GOAL copies in and out; in-place processing would
   change what callbacks see, so it stays a copy.
 - The bridge's per-process work (`thread_resume`, `reset_and_call`,
-  `current_process`, the diagnostic heartbeat): a few percent, in pieces of
-  0.1-0.3 ms each.
+  `current_process`, the process-span table's `state` check with its owner
+  hook, the diagnostic heartbeat): a few percent, in pieces of 0.1-0.3 ms
+  each. Running translated functions without clearing their context hangs the
+  game (they read registers they did not write), so `dc_run`'s clear stays.
 
