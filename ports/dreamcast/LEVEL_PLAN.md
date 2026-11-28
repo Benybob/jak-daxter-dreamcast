@@ -2525,6 +2525,16 @@ and name string, and writes them into the heartbeat only when the process
 changes: the lookups and byte copies were about 1% of the frame. Logic 48.8 to
 47.8 ms: Sandover **77.1 ms a frame (13.0 fps)**. Suite: 2772 checks.
 
+Fix: the C `sp-orbiter`'s sin converted the angle with C's float-to-int
+(`ftrc`, which saturates a large positive angle to 0x7fffffff); GOAL's
+`dc-sh4-float-to-int` gives 0x80000000 for any angle not below 2^31 (and for a
+NaN). It now converts as GOAL does. The comparisons never met such an angle.
+
+Tried and dropped: `sin` and `cos` in C (exact, about 350 and 330 calls a
+frame, but no time saved: the GOAL polynomial is short); re-stripping the
+geometry offline (a greedy strip order gets Sandover's models only from 3 to
+2.1 vertices a triangle, and every level's data would be staged again).
+
 Tried and dropped: a `__mem-move` that claims destination lines with
 `movca.l` and prefetches the source (logic 53.3 to 54.1 ms: Flycast does not
 model the SH-4's cache, so those instructions only cost); skinning with `ftrv`

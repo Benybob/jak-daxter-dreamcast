@@ -456,14 +456,18 @@ void dc_native_cspace_ptq(uint32_t cspace,uint32_t transformq,float out[20]){
  * sparkles, about 420 a frame) call it from sp-process-block-2d. These are the
  * GOAL function's operations (engine/gfx/sprite/sparticle/sparticle.gc) in its
  * order, each one binary32 operation: sin is trigonometry.gc's polynomial on
- * the angle's low 16 bits (ftrc, as the SH-4 backend converts a float to an
- * int), cos is sin of 16384 + the angle, and quaternion*!,
+ * the angle's low 16 bits (converted as the SH-4 backend's float-to-int
+ * helper converts), cos is sin of 16384 + the angle, and quaternion*!,
  * quaternion-normalize!, quaternion->matrix and vector-matrix*! are this
  * file's versions of them. Its constants are GOAL's: the reader's double,
  * rounded to binary32. The first calls are compared in sparticle.cpp. */
 volatile dc_orbiter_native_counts dc_orbiter_native;
 static float goal_sin(float angle){
- const float f2_0=(float)0.000095873795*(float)(int16_t)(int32_t)angle;
+ /* (the int angle) as dc-sh4-float-to-int converts: 0x80000000 unless the
+  * angle is below 2^31 (a NaN too), where C's conversion (ftrc) would
+  * saturate a large positive angle to 0x7fffffff */
+ const int32_t whole=angle<2147483648.f?(int32_t)angle:INT32_MIN;
+ const float f2_0=(float)0.000095873795*(float)(int16_t)whole;
  const float f1_4=(float)0.999998*f2_0,f0_3=f2_0*f2_0;
  float f2=f2_0*f0_3,f1=f1_4+(float)-0.16666014*f2;
  f2=f2*f0_3;f1=f1+(float)0.008326521*f2;
