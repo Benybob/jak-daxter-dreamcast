@@ -73,10 +73,110 @@ struct Cache {
   void* fake_scratchpad_data;  // *fake-scratchpad-data*
 } cache;
 
+#if defined(__sh__) && defined(DC_MIPS2C_LEVEL)
+/* Dreamcast level ELF (AI-assisted): the method in C. Collision runs it for
+ * every fragment it unpacks: vu0_buffer's vertices (pc-upload-collide-frag),
+ * less the fragment's offset from 2^27, each transformed by the instance's
+ * matrix when a2 is one, go to the scratchpad as an int vector (vftoi0) and a
+ * float vector, 32 bytes a vertex. Through ExecutionContext each lane was a
+ * 16-byte copy; this function was about 5% of a Sandover frame. The
+ * translation's operations in its order, each one binary32 operation (the
+ * library builds with -ffp-contract=off): acc = vf18 * vf0.w, acc += vf15 * x,
+ * acc += vf16 * y, out = acc + vf17 * z. It writes what the translation
+ * writes: groups of 4 vertices with a matrix (at least one group), of 8
+ * without, and leaves vi1 where its vlqi leave it. The first M32_CHECKED calls
+ * also run the translation and compare the bytes and vi1
+ * (dc_m32_native: calls, checked, mismatches). */
+}  // namespace method_32_collide_cache
+}  // namespace Mips2C::jak1
+extern "C" {
+volatile u32 dc_m32_native[3];
+}
+namespace Mips2C::jak1 {
+namespace method_32_collide_cache {
+constexpr u32 M32_CHECKED = 256;
+static volatile float m32_one = 1.f;  /* vf0.w, a value: x * 1 is not folded to x */
+static u8 m32_mine[256 * 32] __attribute__((aligned(16)));
+static inline float m32_f(u32 at) { float f; __builtin_memcpy(&f, (const void*)(uintptr_t)at, 4); return f; }
+static inline s32 m32_w(u32 at) { s32 w; __builtin_memcpy(&w, (const void*)(uintptr_t)at, 4); return w; }
+static inline s32 m32_h(u32 at) { s16 h; __builtin_memcpy(&h, (const void*)(uintptr_t)at, 2); return h; }
+/* Writes the vertices to out; returns the bytes written and vi1's end value. */
+static u32 m32_run(ExecutionContext* c, u8* out, u32* vi1_end) {
+  const u32 frag = c->gprs[a1].du32[0], inst = c->gprs[a2].du32[0];
+  const bool matrix = c->sgpr64(a2) != c->sgpr64(s7);
+  const u32 n = *(const u8*)(uintptr_t)(frag + 24);
+  float off[4], m18[4], m15[4], m16[4], m17[4];
+  const float one = m32_one;
+  for (int i = 0; i < 4; ++i) {
+    const float v14 = (float)m32_w(frag + 12 + 4 * i);
+    off[i] = (i < 3 ? 134217728.f : 0.f) - v14;
+  }
+  u32 groups, per;
+  if (matrix) {
+    for (int i = 0; i < 4; ++i) {
+      m18[i] = (float)(m32_h(inst + 52 + 2 * i) * 64);
+      m15[i] = ((float)m32_h(inst + 28 + 2 * i)) * (1.f / 4096.f);
+      m16[i] = ((float)m32_h(inst + 36 + 2 * i)) * (1.f / 4096.f);
+      m17[i] = ((float)m32_h(inst + 44 + 2 * i)) * (1.f / 4096.f);
+    }
+    for (int i = 0; i < 3; ++i) m18[i] = m18[i] + m32_f(inst + 12 + 4 * i);
+    per = 4;
+    groups = n > 4 ? (n + 3) / 4 : 1;
+    *vi1_end = 4 + 4 * groups;
+  } else {
+    per = 8;
+    groups = n > 8 ? (n + 7) / 8 : 1;
+    *vi1_end = 8 * groups;
+  }
+  const u32 count = per * groups;
+  /* word accesses: vu0_buffer and the scratchpad are 16-byte aligned, and a
+   * 16-byte memcpy here is a library call (KOS builds with -fno-builtin) */
+  typedef float __attribute__((may_alias)) af;
+  typedef s32 __attribute__((may_alias)) aw;
+  const af* const in = (const af*)vu0_buffer;
+  for (u32 v = 0; v < count; ++v) {
+    float q[4], r[4];
+    for (int i = 0; i < 4; ++i) q[i] = in[4 * v + i];
+    for (int i = 0; i < 3; ++i) q[i] = q[i] - off[i];
+    if (matrix) {
+      for (int i = 0; i < 4; ++i) {
+        float acc = m18[i] * one;
+        acc = acc + m15[i] * q[0];
+        acc = acc + m16[i] * q[1];
+        r[i] = acc + m17[i] * q[2];
+      }
+    } else {
+      for (int i = 0; i < 4; ++i) r[i] = q[i];
+    }
+    aw* const wo = (aw*)(void*)(out + 32 * v);
+    af* const fo = (af*)(void*)(out + 32 * v + 16);
+    for (int i = 0; i < 4; ++i) wo[i] = (s32)r[i];
+    for (int i = 0; i < 4; ++i) fo[i] = r[i];
+  }
+  return 32 * count;
+}
+#endif
+
 u64 execute(void* ctxt) {
   auto* c = (ExecutionContext*)ctxt;
   bool bc = false;
   // u32 call_addr = 0;
+#if defined(__sh__) && defined(DC_MIPS2C_LEVEL)
+  u32 m32_bytes = 0, m32_vi1 = 0;
+  bool m32_checking = false;
+  ASSERT(c->sgpr64(a3) == 0);
+  ++dc_m32_native[0];
+  {
+    u8* const spad = (u8*)(uintptr_t)*(const u32*)cache.fake_scratchpad_data;
+    if (dc_m32_native[1] >= M32_CHECKED) {
+      m32_run(c, spad, &vi1);
+      c->gprs[v0].du64[0] = 0;
+      return 0;
+    }
+    m32_bytes = m32_run(c, m32_mine, &m32_vi1);
+    m32_checking = true;
+  }
+#endif
   c->daddiu(sp, sp, -16);                           // daddiu sp, sp, -16
   c->sd(fp, 8, sp);                                 // sd fp, 8(sp)
   c->mov64(fp, t9);                                 // or fp, t9, r0
@@ -486,6 +586,14 @@ u64 execute(void* ctxt) {
 
 
   block_8:
+#if defined(__sh__) && defined(DC_MIPS2C_LEVEL)
+  if (m32_checking) {
+    ++dc_m32_native[1];
+    if (vi1 != m32_vi1 ||
+        memcmp((const void*)(uintptr_t)*(const u32*)cache.fake_scratchpad_data, m32_mine, m32_bytes))
+      ++dc_m32_native[2];
+  }
+#endif
   c->gprs[v0].du64[0] = 0;                          // or v0, r0, r0
   c->ld(fp, 8, sp);                                 // ld fp, 8(sp)
   //jr ra                                           // jr ra

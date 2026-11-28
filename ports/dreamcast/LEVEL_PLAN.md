@@ -2412,8 +2412,24 @@ Then three smaller ones, about 4 ms of draw:
 Sandover: **102.5 ms a frame (9.8 fps): 68.1 ms of logic and 34.3 ms of
 draw.**
 
-Next by size: the model draw (6.6%), the bridge's per-call validation (type
-and symbol checks behind `validate`, `inspect` and `dc_run`'s current-process
-lookup, several percent), collide-cache method 32 and the camera's probes,
-and the clipper's binary64 arithmetic.
+### Collide-cache method 32 in C (Flycast, 2026-11-27)
+
+Collision unpacks each collide fragment it visits with method 32, about 66
+times a frame in Sandover: vu0_buffer's vertices, less the fragment's offset
+from 2^27, each transformed by the instance's matrix when there is one, go to
+the scratchpad as an int and a float vector. `collide_cache.cpp` now does it
+in C with the translation's operations in its order (acc = vf18 * vf0.w,
+then + vf15 * x, + vf16 * y, + vf17 * z, each one binary32 operation; vf0.w is
+a value, so x * 1 is not folded), writing what the translation writes: groups
+of 4 vertices with a matrix and 8 without, at least one, and leaving vi1 where
+its vlqi leave it. The first 256 calls also run the translation: 256 of 256
+match byte for byte, vi1 included. Its 16-byte copies are word accesses (a
+16-byte `memcpy` is a library call under `-fno-builtin`). Logic 68.1 to 66.5
+ms; Sandover **100.8 ms a frame**. The rest of its 3.4% is the vertices
+themselves (about 200 a call).
+
+Next by size: the model draw (7.8%), the particle loop (3.6%), the clipper
+(3.1%), collide-probe-instance-tie (2.8%), `__mem-move` (2.4%: each particle
+block goes to the fake scratchpad and back), and the bridge's per-call
+validation (`read32`, `type_fields`, `dc_goal_resolve_other`, about 5%).
 
