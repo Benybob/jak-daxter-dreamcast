@@ -220,7 +220,8 @@ volatile uint32_t dc_render_base_fast[3];  /* faces sent whole, culled by one pl
 int dc_render_base_draw_fast(const dc_render_base_bank *bank,const dc_render_base_frame *frame,int list,dc_render_base_stats *stats) {
  uint32_t material,index,j;pvr_dr_state_t dr;
  if(!bank||!frame||!stats||!frame->valid||!frame->ready||!frame->draw||!frame->draw->prepared||frame->catalog_crc!=bank->catalog_crc||
-    frame->materials!=bank->count||(list!=PVR_LIST_OP_POLY&&list!=PVR_LIST_PT_POLY&&list!=PVR_LIST_TR_POLY))
+    frame->materials!=bank->count||(list!=PVR_LIST_OP_POLY&&list!=PVR_LIST_PT_POLY&&list!=PVR_LIST_TR_POLY)||
+    ((uintptr_t)frame->draw->vertices&3u))
   return dc_render_base_draw(bank,frame,list,stats);
  pvr_dr_init(&dr);
  for(material=0;material<bank->count;++material) {
@@ -238,10 +239,14 @@ int dc_render_base_draw_fast(const dc_render_base_bank *bank,const dc_render_bas
    if(inside==3){
     const float area=(px[1]-px[0])*(py[2]-py[0])-(py[1]-py[0])*(px[2]-px[0]);
     if(area==0||(single&&area<0)){++stats->culled;continue;}
-    for(j=0;j<3;++j){const unsigned char *p=vertices+(size_t)shared[j]*DC_RENDER_DRAW_VERTEX_BYTES;uint32_t *d=(uint32_t *)(void *)pvr_dr_target(dr);
+    /* u, v and the colour as words (AI-assisted): the window's vertices are
+     * word aligned (checked above, 24-byte records) and little-endian as
+     * read32 reads them; read32's four byte loads were a call each. */
+    for(j=0;j<3;++j){const uint32_t *p=(const uint32_t *)__builtin_assume_aligned(vertices+(size_t)shared[j]*DC_RENDER_DRAW_VERTEX_BYTES,4);
+     uint32_t *d=(uint32_t *)(void *)pvr_dr_target(dr);
      d[0]=j==2?PVR_CMD_VERTEX_EOL:PVR_CMD_VERTEX;
-     {float x=px[j],y=py[j],z=pz[j];memcpy(&d[1],&x,4);memcpy(&d[2],&y,4);memcpy(&d[3],&z,4);}
-     d[4]=read32(p+12);d[5]=read32(p+16);d[6]=read32(p+20);d[7]=0;pvr_dr_commit(d);}
+     {union {float f;uint32_t u;} x={px[j]},y={py[j]},z={pz[j]};d[1]=x.u;d[2]=y.u;d[3]=z.u;}  /* word stores: memcpy here was three library calls a vertex (-fno-builtin) */
+     d[4]=p[3];d[5]=p[4];d[6]=p[5];d[7]=0;pvr_dr_commit(d);}
     ++stats->triangles;++dc_render_base_fast[0];
     continue;
    }

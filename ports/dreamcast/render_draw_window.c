@@ -58,7 +58,10 @@ int dc_render_draw_window_prepare(dc_render_draw_window *window,const dc_render_
  point=window->vertices;
  for(i=0;i<window->vertex_count;++i,point+=DC_RENDER_DRAW_VERTEX_BYTES) {
   float p[3],x,y,z;dc_view_vertex *out=&window->view[i];
-  __builtin_memcpy(p,point,sizeof p);
+  /* three word loads (AI-assisted): the vertex buffer is malloc'd and its
+   * records are 24 bytes, so word aligned; the copy was a memcpy call a
+   * vertex under -fno-builtin */
+  {const float *f=(const float *)(const void *)point;p[0]=f[0];p[1]=f[1];p[2]=f[2];}
   x=p[0]-camera->target.x;y=p[1]-camera->target.y;z=p[2]-camera->target.z;
   out->x=m[0]*x+m[1]*y+m[2]*z+m[3];out->y=m[4]*x+m[5]*y+m[6]*z+m[7];out->z=m[8]*x+m[9]*y+m[10]*z+m[11];
  }

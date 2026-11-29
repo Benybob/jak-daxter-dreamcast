@@ -3018,3 +3018,48 @@ camera master (78% of its lookups are at changing times on timed tags).
 | lavatube-start | 21.1 | 21.1 | 42.3 |
 | citadel-start | 52.0 | 24.4 | 76.4 |
 | finalboss-start | 13.8 | 17.2 | 31.0 |
+
+### Terrain and scenery copies without library calls (2026-11-29)
+
+**Sandover 51.2 -> 48.3 ms (draw 23.7 -> 22.5); Robot Cave 99.3 -> 94.0,
+Sunken 88.9 -> 85.1, Rolling Hills 33.6 -> 31.6, Snow 44.6 ms.**
+
+The level ELF builds with `-fno-builtin`, so a `memcpy` GCC would inline
+becomes a library call. The profile's "leaf from" rows are time inside
+`memcpy`/`memmove` charged to their caller, and the terrain pass had 1.7% of
+the frame there: `dc_render_base_draw_fast` copied each vertex's x, y and z
+into the store queue with three 4-byte `memcpy` calls (`__builtin_memcpy`
+still called it, the destination being the queue), and
+`dc_render_draw_window_prepare` copied every window vertex's position with
+one each frame. They are now word stores through a union and word loads (the
+window's 24-byte records are malloc'd, so word aligned; the fast path checks
+the base and otherwise takes `dc_render_base_draw`). The terrain's u, v and
+colour words are read as words instead of through `read32`'s four byte loads,
+a call each. In the instance pass, the clipper path's whole-triangle copy is
+three struct assignments, and for DCI3 geometries that fit the vertex cache
+the `ftrv` transform and the cache entry are one loop, the view position
+staying in registers (the same operations). Frames 420, 460 and 540 differ
+from the earlier captures only in the star particles and edge pixels.
+
+Tried and dropped: a memo of the bridge's fiber registry searches
+(`thread_resume`, `reset_and_call`; 0.4 ms) failed the Jak disc suite: a
+reused thread address can be registered twice and the newest wins, and fibers
+are initialised in place without the registry seeing it.
+
+| continue point | logic ms | draw ms | frame ms |
+|---|---|---|---|
+| beach-start | 17.5 | 12.1 | 29.7 |
+| jungle-start | 50.5 | 42.7 | 93.3 |
+| misty-start | 31.2 | 31.6 | 62.9 |
+| firecanyon-start | 15.6 | 20.7 | 36.4 |
+| village2-start | 33.1 | 34.8 | 67.9 |
+| sunken-start | 53.6 | 31.4 | 85.1 |
+| swamp-start | 24.2 | 20.6 | 44.9 |
+| rolling-start | 16.4 | 15.2 | 31.6 |
+| ogre-start | 21.5 | 19.1 | 40.7 |
+| village3-start | 37.3 | 29.1 | 66.4 |
+| snow-start | 29.6 | 14.9 | 44.6 |
+| robocave-start | 58.0 | 36.0 | 94.0 |
+| lavatube-start | 21.1 | 20.1 | 41.3 |
+| citadel-start | 52.1 | 24.3 | 76.3 |
+| finalboss-start | 13.8 | 17.2 | 31.0 |

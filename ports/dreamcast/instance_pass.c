@@ -298,6 +298,27 @@ static int draw(const dc_instance_package *pkg,const dc_instance_camera *cam,flo
     for(c=0;c<3;++c)for(r=0;r<4;++r)mq[c][r]=mv[c][r]*q[3];
     for(r=0;r<4;++r)mq[3][r]=mv[0][r]*q[0]+mv[1][r]*q[1]+mv[2][r]*q[2]+mv[3][r];
     mat_load(&mq);
+    if(p->verts<=VERTEX_CACHE){
+     /* the transform and the cache entry in one pass (AI-assisted): the view
+      * position stays in registers instead of a store and a reload per vertex
+      * between two loops; view still gets it for the clipper path. The same
+      * operations as the two loops below. */
+     const dc_instance_cvertex *const cs=pkg->cverts+p->first_vert;float (*const dst)[3]=view;const uint32_t nv=p->verts;
+     all_out=31u;
+     for(k=0;k<nv;++k){struct vertex_cache *c=&vertex_cache[k];const dc_instance_cvertex *s=&cs[k];
+      float x=s->x,y=s->y,z=s->z;uint32_t inside=0;float px=0,py=0,inv=0;
+      mat_trans_single3_nodiv(x,y,z);dst[k][0]=x;dst[k][1]=y;dst[k][2]=z;
+      if(z>=DC_SCENE_NEAR&&z<=4e6f){inv=1.f/z;px=320.f+390.f*x*inv;py=260.f-390.f*y*inv;
+       inside=px>=-1024.f&&px<=1664.f&&py>=-1024.f&&py<=1504.f;}
+      c->inside=inside;
+      if(!inside){c->out=clearly_outside(x,y,z);all_out&=c->out;vertex_flag[k]=(uint8_t)c->out;continue;}
+      c->out=0;all_out=0;vertex_flag[k]=VFLAG_INSIDE;
+      c->px=px;c->py=py;c->inv=inv;c->u=0;c->v=0;
+      c->argb=lighting?dc_instance_palette_colour(pkg,lighting,table,g,k):s->argb;
+      if(textured){c->u=s->u*(1.f/2048.f);c->v=s->v*(1.f/2048.f);}
+     }
+     cached=1;goto vertices_done;
+    }
     {const dc_instance_cvertex *const src=pkg->cverts+p->first_vert;float (*const dst)[3]=view;const uint32_t nv=p->verts;
      for(k=0;k<nv;++k){float x=src[k].x,y=src[k].y,z=src[k].z;
       mat_trans_single3_nodiv(x,y,z);dst[k][0]=x;dst[k][1]=y;dst[k][2]=z;}}
@@ -322,6 +343,7 @@ static int draw(const dc_instance_package *pkg,const dc_instance_camera *cam,flo
      else{const dc_instance_vertex *s=&fs[k];c->argb=s->argb;if(textured){c->u=s->u;c->v=s->v;}}
     }
    }
+  vertices_done:
    /* every vertex clearly outside the same plane: no triangle of it is drawn */
    if(cached&&all_out){st->triangles+=p->indices/3u;st->culled+=p->indices/3u;continue;}
    {const uint16_t *const tri=pkg->indices+p->first_index;const uint32_t ni=p->indices;
@@ -356,7 +378,7 @@ static int draw(const dc_instance_package *pkg,const dc_instance_camera *cam,flo
     {int inside=1;
      for(j=0;j<3&&inside;++j){const float x=input[j].x,y=input[j].y,z=input[j].z;
       inside=z>=DC_SCENE_NEAR&&z<=4e6f&&390.f*x<=319.9f*z&&-390.f*x<=319.9f*z&&390.f*y<=259.9f*z&&-390.f*y<=219.9f*z;}
-     if(inside){memcpy(poly,input,sizeof input);n=3;}
+     if(inside){poly[0]=input[0];poly[1]=input[1];poly[2]=input[2];n=3;}
      else n=dc_render_clip_viewport(input,poly);}
     if(n<0){st->triangles+=tris;st->culled+=culled;st->submitted+=submitted;++st->invalid;return 0;}
     if(n<3){++culled;continue;}
