@@ -42,6 +42,7 @@ except ImportError:
 
 from convert_scene import read_glb, accessor, node_matrix, WIDTHS
 from convert_textured import twiddle
+from strip_order import strip_order
 
 WIDTHS['MAT4'] = 16
 TEXTURE_CAP = 128
@@ -99,50 +100,6 @@ def top3(joints, weights):
     q1 = min(q1, 255-q0)
     j = [int(j[k]) if w[k] > 0 else int(j[0]) for k in range(3)]
     return j, [q0, q1]
-
-
-def strip_order(flat):
-    """The batch's triangles reordered (and rotated) into strips: a triangle that
-    continues the strip before it starts with that triangle's last two indices,
-    which is how the runtime finds the strips (level_models.c). Same triangles;
-    every model is drawn with culling off, so the rotation does not matter."""
-    tris = [tuple(flat[k:k+3]) for k in range(0, len(flat), 3)]
-    edge = {}
-    for t, (a, b, c) in enumerate(tris):
-        for e in ((a, b), (b, c), (c, a)):
-            edge.setdefault(frozenset(e), []).append(t)
-    used = [False]*len(tris)
-
-    def free_neighbours(t):
-        a, b, c = tris[t]
-        return sum(1 for e in ((a, b), (b, c), (c, a)) for u in edge[frozenset(e)] if u != t and not used[u])
-    out = []
-    for start in sorted(range(len(tris)), key=free_neighbours):
-        if used[start]:
-            continue
-        used[start] = True
-        a, b, c = tris[start]
-        best = None
-        for first in ((a, b, c), (b, c, a), (c, a, b)):
-            last, run, taken = list(first), [], set()
-            while True:
-                pair = last[-2:]
-                nxt = next((u for u in edge.get(frozenset(pair), ()) if not used[u] and u not in taken), None)
-                if nxt is None or len(set(pair)) != 2:
-                    break
-                new = [v for v in tris[nxt] if v not in pair]
-                if len(new) != 1:
-                    break
-                run.append((nxt, (pair[0], pair[1], new[0])))
-                taken.add(nxt)
-                last = [pair[0], pair[1], new[0]]
-            if best is None or len(run) > len(best[1]):
-                best = (first, run)
-        out.extend(best[0])
-        for u, tri in best[1]:
-            used[u] = True
-            out.extend(tri)
-    return out
 
 
 def restrip(path):

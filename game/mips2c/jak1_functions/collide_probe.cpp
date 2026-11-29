@@ -1278,10 +1278,231 @@ u64 execute(void* ctxt) {
   return c->gprs[v0].du64[0];
 }
 
+#if defined(__sh__) && defined(DC_MIPS2C_LEVEL)
+/* Dreamcast level ELF (AI-assisted): collide-probe-instance-tie in C, dc_run's
+ * direct path. The same walk as collide-probe-node's C version on
+ * *collide-probe-stack* (8-byte entries: node, u16 count, s16 kind): a node of
+ * kind > 0 pushes each overlapping child's node (children 32 bytes apart,
+ * groups of four 128 apart); kind 0 pushes each overlapping child itself (64
+ * bytes apart, groups 256 apart) as kind -1, an instance. An instance whose
+ * flags (u16 at +42) are clear and whose prototype (+8) has a collide mesh
+ * (+136) puts its matrix (s16 rows at +28, +36 and +44 in 1/4096, the
+ * translation at +52 times 64 plus the bounding sphere's centre) through
+ * *collide-work*'s, and appends each mesh sphere (count u16 at +2, at least
+ * one; entries 32 bytes apart from +32, sphere at +12; radius times the
+ * instance's u16 scale at +34 in 1/4096) that overlaps the work's box, as
+ * (fragment at +4, instance), then stores the list's count. Each sum is the
+ * translation's: one binary32 multiply or multiply-add a step, in its order.
+ * The first TIE_CHECKED calls also run the translation from the same memory
+ * and compare the list and the stack (dc_probe_tie_native: calls, checked,
+ * mismatches). */
+}  // namespace collide_probe_instance_tie
+}  // namespace Mips2C::jak1
+extern "C" {
+volatile u32 dc_probe_tie_native[3];
+}
+namespace Mips2C::jak1 {
+namespace collide_probe_instance_tie {
+constexpr u32 TIE_CHECKED = 256;
+static volatile float tie_one = 1.f, tie_zero = 0.f;
+typedef u32 __attribute__((may_alias)) pw;
+typedef u16 __attribute__((may_alias)) ph;
+typedef s16 __attribute__((may_alias)) psh;
+typedef s32 __attribute__((may_alias)) pi;
+typedef float __attribute__((may_alias)) pf;
+static inline u32 rw(u32 a) { return *(const pw*)(uintptr_t)a; }
+struct Work {
+  s32 lo[3], hi[3];
+  float r1[3], r2[3], r3[3], r4[3];
+  float one, zero;
+};
+/* a box centre -+ radius truncated against the work's box, x y z
+ * (vftoi0, pcgtw, por, ppach; dsll drops w) */
+static inline bool separate(const Work& w, const float c[3], float r) {
+  bool any = false;
+  _Pragma("GCC unroll 3")
+  for (int i = 0; i < 3; ++i) {
+    const s32 mn = (s32)(c[i] - r), mx = (s32)(c[i] + r);
+    any = any || mn > w.hi[i] || w.lo[i] > mx;
+  }
+  return any;
+}
+/* a tree child's sphere: acc = row4 * vf0.w, + row1 x, + row2 y, + row3 z */
+static inline bool node_separate(const Work& w, u32 sphere) {
+  const pf* sp = (const pf*)(uintptr_t)sphere;
+  const float x = sp[0], y = sp[1], z = sp[2], r = sp[3];
+  float c[3];
+  _Pragma("GCC unroll 3")
+  for (int i = 0; i < 3; ++i) {
+    float acc = w.r4[i] * w.one;
+    acc = acc + w.r1[i] * x;
+    acc = acc + w.r2[i] * y;
+    c[i] = acc + w.r3[i] * z;
+  }
+  return separate(w, c, r);
+}
+static void instance(const Work& w, u32 inst, u32 list) {
+  if (*(const ph*)(uintptr_t)(inst + 42)) return;
+  const u32 cm = rw(rw(inst + 8) + 136);
+  if (!cm) return;
+  const float scale = ((float)(s32) * (const ph*)(uintptr_t)(inst + 34)) * (1.f / 4096.f);
+  const psh* h = (const psh*)(uintptr_t)(inst + 28);
+  const pf* bs = (const pf*)(uintptr_t)(inst + 12);
+  float a[3], b[3], cc[3], t[3], A[3], B[3], C[3], T[3];
+  for (int i = 0; i < 3; ++i) {
+    a[i] = ((float)(s32)h[i]) * (1.f / 4096.f);
+    b[i] = ((float)(s32)h[4 + i]) * (1.f / 4096.f);
+    cc[i] = ((float)(s32)h[8 + i]) * (1.f / 4096.f);
+    t[i] = (float)((s32)h[12 + i] * 64);
+    t[i] = t[i] + bs[i];
+  }
+  /* the instance's rows through the work's matrix: mulax, madday, maddaz,
+   * then the work's row 4 times vf0's w (1) or x (0) */
+  _Pragma("GCC unroll 3")
+  for (int i = 0; i < 3; ++i) {
+    float acc;
+    acc = w.r1[i] * t[0]; acc = acc + w.r2[i] * t[1]; acc = acc + w.r3[i] * t[2]; T[i] = acc + w.r4[i] * w.one;
+    acc = w.r1[i] * a[0]; acc = acc + w.r2[i] * a[1]; acc = acc + w.r3[i] * a[2]; A[i] = acc + w.r4[i] * w.zero;
+    acc = w.r1[i] * b[0]; acc = acc + w.r2[i] * b[1]; acc = acc + w.r3[i] * b[2]; B[i] = acc + w.r4[i] * w.zero;
+    acc = w.r1[i] * cc[0]; acc = acc + w.r2[i] * cc[1]; acc = acc + w.r3[i] * cc[2]; C[i] = acc + w.r4[i] * w.zero;
+  }
+  s32 n = (s32) * (const ph*)(uintptr_t)(cm + 2);
+  u32 count = rw(list), out = list + 16 + (count << 4), entry = cm + 32;
+  do {  /* a mesh without spheres still tests its first entry, as the translation does */
+    const pf* sp = (const pf*)(uintptr_t)(entry + 12);
+    const float x = sp[0], y = sp[1], z = sp[2], r = scale * sp[3];
+    float c[3];
+    _Pragma("GCC unroll 3")
+    for (int i = 0; i < 3; ++i) {
+      float acc = T[i] * w.one;
+      acc = acc + A[i] * x;
+      acc = acc + B[i] * y;
+      c[i] = acc + C[i] * z;
+    }
+    if (!separate(w, c, r)) {
+      *(pw*)(uintptr_t)out = rw(entry + 4);
+      *(pw*)(uintptr_t)(out + 4) = inst;
+      out += 16;
+      ++count;
+    }
+    entry += 32;
+  } while (--n > 0);
+  *(pw*)(uintptr_t)list = count;
+}
+static void walk(u32 root, u32 count0, u32 list, u32 kind0, u32* stack_end) {
+  const u32 work = *(const u32*)cache.collide_work, stack = *(const u32*)cache.collide_probe_stack;
+  Work w;
+  {
+    const pi* bmin = (const pi*)(uintptr_t)(work + 16);
+    const pi* bmax = (const pi*)(uintptr_t)(work + 32);
+    const pf* m = (const pf*)(uintptr_t)(work + 48);
+    for (int i = 0; i < 3; ++i) {
+      w.lo[i] = bmin[i];
+      w.hi[i] = bmax[i];
+      w.r1[i] = m[i];
+      w.r2[i] = m[4 + i];
+      w.r3[i] = m[8 + i];
+      w.r4[i] = m[12 + i];
+    }
+    w.one = tie_one;
+    w.zero = tie_zero;
+  }
+  u32 top = stack, highest;
+  *(pw*)(uintptr_t)top = root;
+  *(ph*)(uintptr_t)(top + 4) = (u16)count0;
+  *(ph*)(uintptr_t)(top + 6) = (u16)kind0;
+  top += 8;
+  highest = top;
+  while (top != stack) {
+    top -= 8;
+    u32 node = rw(top);
+    const s32 kind = *(const psh*)(uintptr_t)(top + 6);
+    s64 left = *(const ph*)(uintptr_t)(top + 4);
+    if (kind < 0) {
+      instance(w, node, list);
+      continue;
+    }
+    const u32 stride = kind ? 32 : 64;
+    for (;;) {
+      for (int k = 0; k < 4; ++k) {
+        if (k && left == 0) break;
+        --left;
+        const u32 child = node + stride * k;
+        if (node_separate(w, child + 12)) continue;
+        if (kind) {
+          *(pw*)(uintptr_t)top = rw(child + 4);
+          *(ph*)(uintptr_t)(top + 4) = *(const u8*)(uintptr_t)(child + 2);
+          *(ph*)(uintptr_t)(top + 6) = *(const u8*)(uintptr_t)(child + 3);
+        } else {
+          *(pw*)(uintptr_t)top = child;
+          *(ph*)(uintptr_t)(top + 4) = 0;
+          *(ph*)(uintptr_t)(top + 6) = 0xffff;
+        }
+        top += 8;
+        if (top > highest) highest = top;
+      }
+      if (left > 0) {
+        node += 4 * stride;
+        continue;
+      }
+      break;
+    }
+  }
+  *stack_end = highest;
+}
+/* the check borrows collide-probe-node's copies (the level ELF's KOS heap
+ * has no room for more) */
+enum { TIE_LIST_BYTES = collide_probe_node::PROBE_LIST_BYTES, TIE_STACK_BYTES = collide_probe_node::PROBE_STACK_BYTES };
+static u8* const tie_list_before = collide_probe_node::probe_list_before;
+static u8* const tie_list_mine = collide_probe_node::probe_list_mine;
+static u8* const tie_stack_before = collide_probe_node::probe_stack_before;
+static u8* const tie_stack_mine = collide_probe_node::probe_stack_mine;
+static bool direct(const u64* args, u64* result) {
+  const u32 root = (u32)args[0], count0 = (u32)args[1], list = (u32)args[2], kind0 = (u32)args[3];
+  const u32 stack = *(const u32*)cache.collide_probe_stack;
+  u32 stack_end = 0;
+  *result = 0;
+  ++dc_probe_tie_native[0];
+  if (dc_probe_tie_native[1] >= TIE_CHECKED) {
+    walk(root, count0, list, kind0, &stack_end);
+    return true;
+  }
+  memcpy(tie_list_before, (const void*)(uintptr_t)list, TIE_LIST_BYTES);
+  memcpy(tie_stack_before, (const void*)(uintptr_t)stack, TIE_STACK_BYTES);
+  walk(root, count0, list, kind0, &stack_end);
+  const u32 list_end = list + 16 + (rw(list) << 4);
+  if (list_end - list > TIE_LIST_BYTES || stack_end - stack > TIE_STACK_BYTES) return true;  /* beyond the check's copies */
+  memcpy(tie_list_mine, (const void*)(uintptr_t)list, TIE_LIST_BYTES);
+  memcpy(tie_stack_mine, (const void*)(uintptr_t)stack, TIE_STACK_BYTES);
+  memcpy((void*)(uintptr_t)list, tie_list_before, TIE_LIST_BYTES);
+  memcpy((void*)(uintptr_t)stack, tie_stack_before, TIE_STACK_BYTES);
+  {
+    ExecutionContext ctx;  /* on the stack, as dc_run's */
+    u8 ctx_stack[512] __attribute__((aligned(16)));
+    memset(&ctx, 0, sizeof ctx);
+    ctx.gprs[a0].du64[0] = args[0];
+    ctx.gprs[a1].du64[0] = args[1];
+    ctx.gprs[a2].du64[0] = args[2];
+    ctx.gprs[a3].du64[0] = args[3];
+    ctx.gprs[s7].du64[0] = dc_mips2c_s7();
+    ctx.gprs[sp].du64[0] = (uintptr_t)(ctx_stack + sizeof ctx_stack);
+    execute(&ctx);
+  }
+  ++dc_probe_tie_native[1];
+  if (memcmp(tie_list_mine, (const void*)(uintptr_t)list, list_end - list) ||
+      memcmp(tie_stack_mine, (const void*)(uintptr_t)stack, stack_end - stack))
+    ++dc_probe_tie_native[2];
+  return true;
+}
+#endif
+
 void link() {
   cache.collide_probe_stack = intern_from_c("*collide-probe-stack*").c();
   cache.collide_work = intern_from_c("*collide-work*").c();
   gLinkedFunctionTable.reg("collide-probe-instance-tie", execute, 512);
+#if defined(__sh__) && defined(DC_MIPS2C_LEVEL)
+  dc_mips2c_direct("collide-probe-instance-tie", direct);
+#endif
 }
 
 } // namespace collide_probe_instance_tie

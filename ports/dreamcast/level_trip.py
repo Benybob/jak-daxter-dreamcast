@@ -279,10 +279,12 @@ def main():
     parser.add_argument('--gdi', action='store_true', help='rebuild build/play-gdi first')
     parser.add_argument('--ip-template', type=Path, default=HERE.parents[2] / 'kos-source/utils/makeip/rsrc/templates/ip.tmpl')
     parser.add_argument('--output', type=Path, default=HERE / 'build/trip')
+    parser.add_argument('--gdi-folder', type=Path, default=HERE / 'build/play-gdi',
+                        help='the boot GDI folder (--gdi builds it there); another lets two runs proceed side by side')
     parser.add_argument('--timeout', type=float, default=900)
     args = parser.parse_args()
 
-    gdi = HERE / 'build/play-gdi/jak-arena.gdi'
+    gdi = args.gdi_folder.resolve() / 'jak-arena.gdi'
     if args.gdi:
         subprocess.run([sys.executable, str(HERE / 'make_boot_gdi.py'), str(args.elf), '--ip-template', str(args.ip_template),
                         '--staged', str(HERE / 'build/level-disc'), '--require', 'TRAINING.DGO', '--high-density',

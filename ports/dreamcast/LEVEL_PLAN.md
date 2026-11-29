@@ -2855,3 +2855,45 @@ and 540 are identical to the previous commit.
 | lavatube-start | 22.3 | 21.8 | 44.1 |
 | citadel-start | 55.5 | 27.0 | 82.6 |
 | finalboss-start | 18.1 | 18.3 | 36.4 |
+
+### collide-probe-instance-tie in C (2026-11-29)
+
+**Sandover 54.3 -> 53.7 ms a frame (28.7 ms logic, 24.9 ms draw); camera-slave 3.8 -> 3.1 ms.**
+
+The camera's and Jak's collision probe of the scenery instances
+(`collide-probe-instance-tie`, collide_probe.cpp) runs as C through dc_run's
+direct path, as `collide-probe-node` already did: the same walk of the probe
+tree on `*collide-probe-stack*`, the same box test, and for each instance its
+matrix through `*collide-work*`'s and its collide mesh's spheres against the
+work's box, every sum one binary32 multiply or multiply-add in the
+translation's order. Its first 256 calls also run the translation and compare
+the list and the stack (`dc_probe_tie_native`: 256 checked, 0 mismatches in
+every level). The check borrows collide-probe-node's copies: a first version
+with its own 13 KB of buffers left the KOS heap too little room and Sandover's
+models stalled loading.
+
+Tried and dropped: skinning through XMTRX (one `ftrv` a joint, the matrix
+reloaded when the joint changes) was 0.5 ms slower than the `fipr` rows; and
+scenery strips (winding kept for single-sided materials) took Sandover's
+instances from 7.8 to 8.3 ms.
+
+`level_trip.py --gdi-folder` runs from another boot GDI folder, so the level
+check can run from copies while the next change builds.
+
+| continue point | logic ms | draw ms | frame ms |
+|---|---|---|---|
+| beach-start | 19.3 | 12.8 | 32.1 |
+| jungle-start | 61.2 | 46.3 | 107.9 |
+| misty-start | 36.1 | 37.1 | 73.2 |
+| firecanyon-start | 16.3 | 21.4 | 37.7 |
+| village2-start | 37.5 | 37.1 | 74.6 |
+| sunken-start | 55.0 | 37.4 | 92.4 |
+| swamp-start | 29.3 | 21.4 | 50.7 |
+| rolling-start | 20.7 | 16.3 | 37.0 |
+| ogre-start | 21.9 | 21.8 | 43.7 |
+| village3-start | 38.6 | 31.8 | 70.4 |
+| snow-start | 37.0 | 29.0 | 65.5 |
+| robocave-start | 71.3 | 42.3 | 113.5 |
+| lavatube-start | 22.1 | 21.8 | 44.0 |
+| citadel-start | 54.3 | 27.0 | 81.4 |
+| finalboss-start | 17.7 | 18.4 | 36.2 |
