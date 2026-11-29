@@ -2,6 +2,7 @@
  * Allocation identity is an explicit record the bridge saves and restores.
  * (AI-assisted), ISC. */
 #include "pp_scope.h"
+#include "goal_module.h"
 #include <limits.h>
 #include <stddef.h>
 #include <string.h>
@@ -172,8 +173,70 @@ static void drop_unsafe(dc_goal_pp_scope_stack *stack) {
   if (active_stack == stack) {active_stack = NULL;registration_runtime=NULL;}
 }
 
+/* A chain that passed the whole check below, remembered (AI-assisted). The
+ * bridge asks for the current process about 900 times a Sandover frame, and
+ * inside a lexical scope each ask ran this check: the kernel-context schema,
+ * a process heap check of the scheduler and of every lexical process, and
+ * their PIDs, about 2% of the frame. While the lookup caches are on
+ * (dc_goal_code_cache_enabled) a hit needs the same stack, frames, arguments
+ * and allocation record, no type defined since, and the GOAL words the check
+ * read still holding what it read: the *kernel-context* value, the context's
+ * type tag and current process, and each process's type tag and PID. It does
+ * not repeat the heap field checks; the next full check (any miss) makes them,
+ * as the bridge's current-process memo does. */
+static struct {
+  const dc_goal_pp_scope_stack *stack;const dc_goal_runtime *rt;
+  uint32_t context,scheduler,bytes,depth,generation;
+  dc_goal_process_heap allocation;
+  dc_goal_pp_scope_frame frames[DC_GOAL_PP_SCOPE_MAX_DEPTH];
+  unsigned words;const unsigned char *at[2*DC_GOAL_PP_SCOPE_MAX_DEPTH+5];uint32_t value[2*DC_GOAL_PP_SCOPE_MAX_DEPTH+5];
+} chain_memo;
+static int chain_memo_word(dc_goal_runtime *rt,uint32_t address) {
+  const unsigned char *p;
+  if(chain_memo.words>=sizeof chain_memo.at/sizeof chain_memo.at[0] || !(p=dc_goal_resolve(rt,address,4)))return 0;
+  chain_memo.at[chain_memo.words]=p;memcpy(&chain_memo.value[chain_memo.words],p,4);++chain_memo.words;
+  return 1;
+}
+static int chain_memo_hit(const dc_goal_pp_scope_stack *stack,const dc_goal_runtime *rt,uint32_t context,
+                          uint32_t scheduler,uint32_t scheduler_bytes,const dc_goal_process_heap *allocation) {
+  unsigned i;
+  if(!dc_goal_code_cache_enabled || chain_memo.rt!=rt || chain_memo.stack!=stack || chain_memo.depth!=stack->depth ||
+     chain_memo.context!=context || chain_memo.scheduler!=scheduler || chain_memo.bytes!=scheduler_bytes ||
+     chain_memo.generation!=dc_goal_type_generation ||
+     memcmp(&chain_memo.allocation,allocation,sizeof *allocation) ||
+     memcmp(chain_memo.frames,stack->frames,stack->depth*sizeof stack->frames[0]))return 0;
+  for(i=0;i<chain_memo.words;++i){uint32_t v;memcpy(&v,chain_memo.at[i],4);if(v!=chain_memo.value[i])return 0;}
+  return 1;
+}
+static void chain_memo_store(const dc_goal_pp_scope_stack *stack,dc_goal_runtime *rt,uint32_t context,
+                             uint32_t scheduler,uint32_t scheduler_bytes,const dc_goal_process_heap *allocation) {
+  enum dc_goal_error prior=rt->error;uint32_t symbol;unsigned i;int ok;
+  chain_memo.rt=NULL;chain_memo.words=0;
+  if(!dc_goal_code_cache_enabled)return;
+  symbol=dc_goal_find(rt,"*kernel-context*");
+  ok=symbol && chain_memo_word(rt,symbol) && chain_memo_word(rt,context-4u) && chain_memo_word(rt,context+PP_CURRENT_OFFSET);
+  if(ok && !root_scheduler(rt,scheduler,scheduler_bytes))
+    ok=chain_memo_word(rt,scheduler-4u) && chain_memo_word(rt,scheduler+PP_PID_OFFSET);
+  for(i=0;ok && i<stack->depth;++i)
+    ok=chain_memo_word(rt,stack->frames[i].lexical_process-4u) && chain_memo_word(rt,stack->frames[i].lexical_process+PP_PID_OFFSET);
+  rt->error=prior;
+  if(!ok){chain_memo.words=0;return;}
+  chain_memo.stack=stack;chain_memo.depth=stack->depth;chain_memo.context=context;chain_memo.scheduler=scheduler;
+  chain_memo.bytes=scheduler_bytes;chain_memo.generation=dc_goal_type_generation;chain_memo.allocation=*allocation;
+  memcpy(chain_memo.frames,stack->frames,stack->depth*sizeof stack->frames[0]);chain_memo.rt=rt;
+}
+static int chain_check(dc_goal_pp_scope_stack *stack,dc_goal_runtime *rt,uint32_t context,
+                       uint32_t scheduler,uint32_t scheduler_bytes,const dc_goal_process_heap *allocation);
 static int chain_ok(dc_goal_pp_scope_stack *stack,dc_goal_runtime *rt,uint32_t context,
                     uint32_t scheduler,uint32_t scheduler_bytes,const dc_goal_process_heap *allocation) {
+  if(stack->depth && stack->depth<=DC_GOAL_PP_SCOPE_MAX_DEPTH &&
+     chain_memo_hit(stack,rt,context,scheduler,scheduler_bytes,allocation))return 1;
+  if(!chain_check(stack,rt,context,scheduler,scheduler_bytes,allocation))return 0;
+  chain_memo_store(stack,rt,context,scheduler,scheduler_bytes,allocation);
+  return 1;
+}
+static int chain_check(dc_goal_pp_scope_stack *stack,dc_goal_runtime *rt,uint32_t context,
+                       uint32_t scheduler,uint32_t scheduler_bytes,const dc_goal_process_heap *allocation) {
   dc_goal_process_heap checked;uint32_t pid;unsigned i;
   if(!stack->depth || stack->depth>DC_GOAL_PP_SCOPE_MAX_DEPTH ||
      !scheduler_word(rt,context,scheduler) ||

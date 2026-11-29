@@ -477,7 +477,7 @@ static int draw_frame(dc_goal_runtime *rt){
   ok&=pvr_list_begin(lists[i])==0;
   if(lists[i]==PVR_LIST_OP_POLY)ok&=dc_level_ocean_draw(rt,&ic,c.eye);
   {uint64_t t0=timer_us_gettime64();
-   if(window.count)ok&=dc_render_base_draw(&bank,&frame,lists[i],&base);
+   if(window.count)ok&=dc_render_base_draw_fast(&bank,&frame,lists[i],&base);
    dc_level_frame_timing.base_us[i]+=(uint32_t)(timer_us_gettime64()-t0);}
   {uint32_t s0=inst.submitted,t0=inst.triangles;uint64_t i0=timer_us_gettime64();
    if(lists[i]!=PVR_LIST_TR_POLY)ok&=dc_instance_draw_list(&pkg,&ic,view,&inst,lists[i],materials,FLY_MATERIAL_SLOTS);

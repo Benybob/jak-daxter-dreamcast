@@ -1408,6 +1408,19 @@ publish:
 }
 static void jak_beat(uint32_t site,uint32_t process,uint32_t thread,uint32_t phase,uint32_t event) {
   uint32_t seq=dc_arena_jak_player_heartbeat.seq+1u,slot=(seq-1u)&(DC_JAK_BEAT_RING-1u);
+#if defined(DC_ARENA_JAK_PLAYER) && defined(DC_ARENA_COEXIST) && !defined(DC_ARENA_LIVE)
+  /* The level ELF's beat (AI-assisted): the site, process, thread, phase and
+   * event, and the ring, without the names, the scope depth, the status word
+   * or the relocation note. Only the arena Jak checks read those; here each
+   * beat (every scope enter and leave and every suspend, a few hundred a
+   * frame) looked them up, about 1% of a Sandover frame. */
+  dc_arena_jak_player_heartbeat.site=site;dc_arena_jak_player_heartbeat.process=process;
+  dc_arena_jak_player_heartbeat.thread=thread;dc_arena_jak_player_heartbeat.phase=phase;
+  dc_arena_jak_player_heartbeat.event=event;
+  dc_arena_jak_player_heartbeat.ring_process[slot]=process;dc_arena_jak_player_heartbeat.ring_site[slot]=site;
+  dc_arena_jak_player_heartbeat.seq=seq;
+  return;
+#endif
   uint32_t depth=0,status=0,name=0;dc_goal_runtime *rt=active_runtime;
   if(rt) {
     dc_goal_pp_scope_stack *stack=dc_goal_pp_scope_active(rt);
@@ -1697,6 +1710,7 @@ __attribute__((unused)) static int focused(uint32_t row){
   unsigned i;
   if(!dc_goal_profile_focus[0] || row>=DC_PROCESS_TIME_ROWS)return 0;
   for(i=0;i<sizeof dc_goal_process_time.row[row].text;++i){
+    if(dc_goal_profile_focus[i]=='*')return 1;  /* a prefix: --focus money* */
     if(dc_goal_profile_focus[i]!=dc_goal_process_time.row[row].text[i])return 0;
     if(!dc_goal_profile_focus[i])return 1;}
   return 1;

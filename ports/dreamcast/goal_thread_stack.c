@@ -18,7 +18,7 @@ static int fail_view(dc_goal_thread_stack *view,enum dc_goal_error err) {
   if(rt) rt->error=err;
   return 0;
 }
-static int read_u32(dc_goal_runtime *rt,uint32_t addr,uint32_t *out) {
+__attribute__((unused)) static int read_u32(dc_goal_runtime *rt,uint32_t addr,uint32_t *out) {
   unsigned char *p;
   if(addr>UINT32_MAX-3u) { rt->error=DC_GOAL_BAD_ARGUMENT; return 0; }
   p=dc_goal_resolve(rt,addr,4);
@@ -79,20 +79,23 @@ static int inspect(dc_goal_runtime *rt,uint32_t process,uint32_t reservation,
     rt->error=DC_GOAL_BAD_ARGUMENT; return 0;
   }
   raw=thread-4u;
-  if(!read_u32(rt,raw,&tag)) return 0;
-  if(tag!=installed || dc_goal_type_of(rt,thread)!=installed) {
-    rt->error=DC_GOAL_BAD_TYPE; return 0;
-  }
-  if(!add_ok(thread,OFF_PROCESS,&at) || !read_u32(rt,at,&owner) ||
-     !add_ok(thread,OFF_STACK_TOP,&at) || !read_u32(rt,at,&stack_top) ||
-     !add_ok(thread,OFF_BACKUP_BYTES,&at) || !read_u32(rt,at,&backup) ||
-     !add_ok(process,OFF_TOP_THREAD,&at) || !read_u32(rt,at,&top_thread) ||
-     !add_ok(process,OFF_HEAP_BASE,&at) || !read_u32(rt,at,&base) ||
-     !add_ok(process,OFF_HEAP_TOP,&at) || !read_u32(rt,at,&top) ||
-     !add_ok(process,OFF_HEAP_CUR,&at) || !read_u32(rt,at,&cur)) {
-    if(rt->error==DC_GOAL_OK) rt->error=DC_GOAL_BAD_ARGUMENT;
-    return 0;
-  }
+  /* The thread's raw object and the process's fields up to the heap's bump
+   * pointer, each resolved once and read in place (AI-assisted): seven
+   * resolved word reads were about a tenth of a small process's step. The
+   * raw object is the span the check below already requires. */
+  {const unsigned char *t,*p;
+   if(process>UINT32_MAX-(OFF_HEAP_CUR+4u)) { rt->error=DC_GOAL_BAD_ARGUMENT; return 0; }
+   if(!(t=dc_goal_resolve(rt,raw,THREAD_RAW_BYTES)) || !(p=dc_goal_resolve(rt,process,OFF_HEAP_CUR+4u))) {
+     if(rt->error==DC_GOAL_OK) rt->error=DC_GOAL_BAD_ARGUMENT;
+     return 0;
+   }
+   memcpy(&tag,t,4);
+   if(tag!=installed || dc_goal_type_of(rt,thread)!=installed) {
+     rt->error=DC_GOAL_BAD_TYPE; return 0;
+   }
+   memcpy(&owner,t+4u+OFF_PROCESS,4); memcpy(&stack_top,t+4u+OFF_STACK_TOP,4); memcpy(&backup,t+4u+OFF_BACKUP_BYTES,4);
+   memcpy(&top_thread,p+OFF_TOP_THREAD,4); memcpy(&base,p+OFF_HEAP_BASE,4);
+   memcpy(&top,p+OFF_HEAP_TOP,4); memcpy(&cur,p+OFF_HEAP_CUR,4);}
   if(owner!=process || top_thread!=thread) {
     rt->error=DC_GOAL_BAD_ARGUMENT; return 0;
   }

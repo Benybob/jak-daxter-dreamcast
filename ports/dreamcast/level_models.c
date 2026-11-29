@@ -340,12 +340,24 @@ static const float *mat(dc_goal_runtime *rt,uint32_t at){
  for(i=0;i<16;++i)if(!dc_float_finite(f[i]))return NULL;
  return f;
 }
+/* The model of an mgeo, remembered by the mgeo's address, its name pointer and
+ * the name's first word (AI-assisted): each frame compared every drawable's
+ * name with every bundled model's. A bundle reopened (model_count or models
+ * changed) clears it; a miss is never remembered. */
+static struct {uint32_t mgeo,name,word;int index;} model_memo[64];
+static unsigned model_memo_count;
 static int find_model(dc_goal_runtime *rt,uint32_t mgeo){
- uint32_t name=rd(rt,mgeo+4u),length;const char *chars;unsigned i;
+ uint32_t name=rd(rt,mgeo+4u),length,word;const char *chars;unsigned i,slot=((mgeo>>4)^(mgeo>>10))&63u;
  if(!ptr(rt,name))return -1;
  length=rd(rt,name);
  if(!length || length>63u || !(chars=dc_goal_resolve(rt,name+4u,length)))return -1;
- for(i=0;i<model_count;++i)if(!strncmp(models[i].name,chars,length) && !models[i].name[length])return (int)i;
+ word=rd(rt,name+4u);
+ if(model_memo_count!=model_count){memset(model_memo,0,sizeof model_memo);model_memo_count=model_count;}
+ if(model_memo[slot].mgeo==mgeo && model_memo[slot].name==name && model_memo[slot].word==word &&
+    model_memo[slot].index<(int)model_count && !strncmp(models[model_memo[slot].index].name,chars,length) &&
+    !models[model_memo[slot].index].name[length])return model_memo[slot].index;
+ for(i=0;i<model_count;++i)if(!strncmp(models[i].name,chars,length) && !models[i].name[length]){
+  model_memo[slot].mgeo=mgeo;model_memo[slot].name=name;model_memo[slot].word=word;model_memo[slot].index=(int)i;return (int)i;}
  ++dc_level_model_metrics.last_missing;
  if(!dc_level_model_metrics.missing_name[0]){unsigned k;for(k=0;k<length&&k<31u;++k)dc_level_model_metrics.missing_name[k]=chars[k];}
  return -2;

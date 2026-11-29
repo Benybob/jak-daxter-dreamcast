@@ -2778,3 +2778,48 @@ comparison counter 0, no spawned fiber refused; Snow draws to frame 543):
 | lavatube-start | 23.5 | 24.3 | 47.8 |
 | citadel-start | 60.1 | 30.0 | 90.1 |
 | finalboss-start | 18.7 | 19.9 | 38.6 |
+
+### Bridge checks remembered, terrain through the guard band (2026-11-28)
+
+**Sandover 58.7 -> 55.4 ms a frame (29.4 ms logic, 25.9 ms draw).**
+
+Five changes, none of which changes what the game computes:
+
+- `chain_ok` (pp_scope.c) and the process-heap `validate` (goal_process_heap.c)
+  remember their last passing result. A hit needs the same kernel-context cell,
+  the same tag and PID words for every process in the chain (or the same
+  process, byte count, type cell and tag for the heap check), and the same code
+  cache generation; length, base, cur and top are still checked every call.
+- Terrain faces (`dc_render_base_draw_fast`, render_base.c) with all three
+  corners inside the guard band and in front of the near plane go straight to
+  the store queues, as instances and models already do. Faces wholly outside
+  one plane are culled; only the rest go through the clipper (about 560 sent
+  whole, 167 culled, 2 clipped a frame in Sandover).
+- The thread-stack `inspect` reads the thread and process fields from one
+  copy of each instead of seven separate lookups.
+- In the level build only, `jak_beat` records the ring entry and returns,
+  skipping the name lookups and status words that only the arena Jak checks read.
+- `find_model` (level_models.c) remembers each actor's model by geometry,
+  name pointer and the name's first word, verified with one `strncmp`, and
+  forgets everything when the model count changes.
+
+Frames 420, 460 and 540 match the previous commit except for the sky's star
+particles and scattered single edge pixels.
+
+| continue point | logic ms | draw ms | frame ms |
+|---|---|---|---|
+| beach-start | 21.2 | 14.1 | 35.4 |
+| jungle-start | 61.9 | 49.2 | 111.4 |
+| misty-start | 36.8 | 40.7 | 77.5 |
+| firecanyon-start | 16.5 | 22.5 | 39.0 |
+| village2-start | 38.6 | 38.3 | 76.9 |
+| sunken-start | 55.2 | 39.5 | 94.7 |
+| swamp-start | 30.2 | 22.5 | 52.6 |
+| rolling-start | 21.2 | 17.3 | 38.6 |
+| ogre-start | 21.9 | 22.9 | 44.8 |
+| village3-start | 38.9 | 33.1 | 72.1 |
+| snow-start | 33.5 | 30.3 | 60.6 |
+| robocave-start | 72.4 | 43.8 | 116.2 |
+| lavatube-start | 22.3 | 22.9 | 45.3 |
+| citadel-start | 55.5 | 28.3 | 84.0 |
+| finalboss-start | 18.1 | 19.8 | 37.9 |

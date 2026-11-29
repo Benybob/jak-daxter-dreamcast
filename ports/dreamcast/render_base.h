@@ -41,4 +41,8 @@ int dc_render_base_prepare(dc_render_base_frame *,const dc_render_window *,const
  * accumulate. Clips to the complete viewport before perspective submission.
  * Caller waits for the last borrowed frame before releasing any owner. */
 int dc_render_base_draw(const dc_render_base_bank *,const dc_render_base_frame *,int,dc_render_base_stats *);
+#ifdef _arch_dreamcast
+/* The same over a draw window with the guard band and the store queues (render_base.c). */
+int dc_render_base_draw_fast(const dc_render_base_bank *,const dc_render_base_frame *,int,dc_render_base_stats *);
+#endif
 #endif

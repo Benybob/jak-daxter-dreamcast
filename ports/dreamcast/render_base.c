@@ -183,3 +183,92 @@ int dc_render_base_draw(const dc_render_base_bank *bank,const dc_render_base_fra
  }
  return 1;
 }
+
+#ifdef _arch_dreamcast
+#include "scene_projection.h"
+/* The level's terrain pass (AI-assisted): dc_render_base_draw's faces with the
+ * instance pass's guard band. Every face went through the binary64 clipper,
+ * about a tenth of a Sandover frame's draw with the copy through pvr_prim. A
+ * face whose three corners are in front of the near plane and within the
+ * guard band around the viewport goes to the PVR whole, which clips it to the
+ * screen, as the instance, model and ocean passes already send theirs; inside
+ * the viewport the clipper returns such a face unchanged and its projection
+ * here is the same arithmetic. A face wholly outside one plane is the
+ * clipper's own empty answer. The rest take the clipper as before. Vertices
+ * and headers go straight to the TA through the store queues. Draw windows
+ * (frame->draw) only; anything else is dc_render_base_draw. */
+static uint32_t base_outside(float x,float y,float z) {
+ uint32_t mask=z<DC_SCENE_NEAR;unsigned plane;
+ if(!dc_float_within(x,4000000.f)||!dc_float_within(y,4000000.f)||!dc_float_within(z,4000000.f))return 0;
+ for(plane=1;plane<5;++plane){float a,b2;
+  switch(plane){
+  case 1:a=390.f*x;b2=320.f*z;break;
+  case 2:a=-390.f*x;b2=320.f*z;break;
+  case 3:a=-390.f*y;b2=260.f*z;break;
+  default:a=390.f*y;b2=220.f*z;break;
+  }
+  if(a+b2< -((__builtin_fabsf(a)+__builtin_fabsf(b2))*(4.f*1.1920928955078125e-7f)))mask|=1u<<plane;
+ }
+ return mask;
+}
+static inline void base_header(pvr_dr_state_t *state,const void *header) {
+ uint32_t *out=(uint32_t *)(void *)pvr_dr_target(*state);const uint32_t *in=header;unsigned i;
+ for(i=0;i<8;++i)out[i]=in[i];
+ pvr_dr_commit(out);
+}
+volatile uint32_t dc_render_base_fast[3];  /* faces sent whole, culled by one plane, through the clipper */
+int dc_render_base_draw_fast(const dc_render_base_bank *bank,const dc_render_base_frame *frame,int list,dc_render_base_stats *stats) {
+ uint32_t material,index,j;pvr_dr_state_t dr;
+ if(!bank||!frame||!stats||!frame->valid||!frame->ready||!frame->draw||!frame->draw->prepared||frame->catalog_crc!=bank->catalog_crc||
+    frame->materials!=bank->count||(list!=PVR_LIST_OP_POLY&&list!=PVR_LIST_PT_POLY&&list!=PVR_LIST_TR_POLY))
+  return dc_render_base_draw(bank,frame,list,stats);
+ pvr_dr_init(&dr);
+ for(material=0;material<bank->count;++material) {
+  const int single=!(bank->materials[material].flags&DOUBLE_SIDED);
+  if(bank->materials[material].list!=(uint32_t)list||frame->first[material]==frame->first[material+1])continue;
+  base_header(&dr,&bank->headers[material]);
+  for(index=frame->first[material];index<frame->first[material+1];++index) {
+   const uint16_t *shared=frame->draw->faces[frame->order[index]].v;
+   const dc_view_vertex *view=frame->draw->view;const unsigned char *vertices=frame->draw->vertices;
+   float px[3],py[3],pz[3];unsigned inside=0;
+   ++stats->faces;
+   for(j=0;j<3;++j){const dc_view_vertex *v=&view[shared[j]];
+    if(v->z>=DC_SCENE_NEAR&&v->z<=4e6f){float inv=1.f/v->z;px[j]=320.f+390.f*v->x*inv;py[j]=260.f-390.f*v->y*inv;pz[j]=inv;
+     inside+=px[j]>=-1024.f&&px[j]<=1664.f&&py[j]>=-1024.f&&py[j]<=1504.f;}}
+   if(inside==3){
+    const float area=(px[1]-px[0])*(py[2]-py[0])-(py[1]-py[0])*(px[2]-px[0]);
+    if(area==0||(single&&area<0)){++stats->culled;continue;}
+    for(j=0;j<3;++j){const unsigned char *p=vertices+(size_t)shared[j]*DC_RENDER_DRAW_VERTEX_BYTES;uint32_t *d=(uint32_t *)(void *)pvr_dr_target(dr);
+     d[0]=j==2?PVR_CMD_VERTEX_EOL:PVR_CMD_VERTEX;
+     {float x=px[j],y=py[j],z=pz[j];memcpy(&d[1],&x,4);memcpy(&d[2],&y,4);memcpy(&d[3],&z,4);}
+     d[4]=read32(p+12);d[5]=read32(p+16);d[6]=read32(p+20);d[7]=0;pvr_dr_commit(d);}
+    ++stats->triangles;++dc_render_base_fast[0];
+    continue;
+   }
+   {const dc_view_vertex *a=&view[shared[0]],*b=&view[shared[1]],*c=&view[shared[2]];
+    if(base_outside(a->x,a->y,a->z)&base_outside(b->x,b->y,b->z)&base_outside(c->x,c->y,c->z)&31u){++stats->culled;++dc_render_base_fast[1];continue;}}
+   ++dc_render_base_fast[2];
+   {dc_clip_vertex input[3],poly[8];dc_projected_vertex projected[8];int n,fan;unsigned front=0;
+    for(j=0;j<3;++j){const unsigned char *p=vertices+(size_t)shared[j]*DC_RENDER_DRAW_VERTEX_BYTES;dc_view_vertex v=view[shared[j]];
+     if(v.z>=DC_SCENE_NEAR)++front;
+     input[j]=(dc_clip_vertex){v.x,v.y,v.z,read_float(p+12),read_float(p+16),read32(p+20)};}
+    n=dc_render_clip_viewport(input,poly);
+    if(n<0){++stats->invalid;return 0;}
+    if(n<3){++stats->culled;continue;}
+    if(front&&front<3)++stats->near_clipped;
+    if(!(n==3&&!memcmp(input,poly,3*sizeof(*input))))++stats->clipped;
+    for(j=0;j<(unsigned)n;++j){float inv=1.f/poly[j].z;projected[j]=(dc_projected_vertex){320.f+390.f*poly[j].x*inv,260.f-390.f*poly[j].y*inv,inv};}
+    for(fan=1;fan<n-1;++fan){
+     unsigned ids[3]={0,(unsigned)fan,(unsigned)fan+1};dc_projected_vertex a=projected[0],b=projected[fan],c=projected[fan+1];
+     float area=(b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x);
+     if(area==0||(single&&area<0)){++stats->culled;continue;}
+     for(j=0;j<3;++j){unsigned k=ids[j];pvr_vertex_t *v=pvr_dr_target(dr);
+      v->flags=j==2?PVR_CMD_VERTEX_EOL:PVR_CMD_VERTEX;v->x=projected[k].x;v->y=projected[k].y;v->z=projected[k].z;
+      v->u=poly[k].u;v->v=poly[k].v;v->argb=poly[k].argb;v->oargb=0;pvr_dr_commit(v);}
+     ++stats->triangles;
+    }}
+  }
+ }
+ return 1;
+}
+#endif
