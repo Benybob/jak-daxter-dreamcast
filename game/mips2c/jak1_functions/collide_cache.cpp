@@ -4,6 +4,9 @@
 #include "game/kernel/jak1/kscheme.h"
 #include "game/mips2c/mips2c_private.h"
 using namespace jak1;
+#if defined(__sh__) && defined(DC_MIPS2C_LEVEL)
+extern "C" void dc_mips2c_direct(const char* name, bool (*direct)(const u64*, u64*));
+#endif
 
 const uint32_t* max_tri_count = nullptr;
 namespace {
@@ -123,9 +126,11 @@ static inline float m32_f(u32 at) { float f; __builtin_memcpy(&f, (const void*)(
 static inline s32 m32_w(u32 at) { s32 w; __builtin_memcpy(&w, (const void*)(uintptr_t)at, 4); return w; }
 static inline s32 m32_h(u32 at) { s16 h; __builtin_memcpy(&h, (const void*)(uintptr_t)at, 2); return h; }
 /* Writes the vertices to out; returns the bytes written and vi1's end value. */
+static u32 m32_frag(u32 frag, u32 inst, bool matrix, u8* out, u32* vi1_end);
 static u32 m32_run(ExecutionContext* c, u8* out, u32* vi1_end) {
-  const u32 frag = c->gprs[a1].du32[0], inst = c->gprs[a2].du32[0];
-  const bool matrix = c->sgpr64(a2) != c->sgpr64(s7);
+  return m32_frag(c->gprs[a1].du32[0], c->gprs[a2].du32[0], c->sgpr64(a2) != c->sgpr64(s7), out, vi1_end);
+}
+static u32 m32_frag(u32 frag, u32 inst, bool matrix, u8* out, u32* vi1_end) {
   const u32 n = *(const u8*)(uintptr_t)(frag + 24);
   float off[4], m18[4], m15[4], m16[4], m17[4];
   const float one = m32_one;
@@ -637,10 +642,30 @@ u64 execute(void* ctxt) {
   return c->gprs[v0].du64[0];
 }
 
+#if defined(__sh__) && defined(DC_MIPS2C_LEVEL)
+/* dc_run's direct entry once the checked calls are done (AI-assisted): the
+ * same m32_frag the execute above runs then, without dc_run clearing a 1.2 KB
+ * ExecutionContext for it (66 calls a Sandover frame, more where the camera
+ * collides). Its arguments as the execute reads them: a1 the fragment, a2 the
+ * instance or #f, a3 zero. */
+extern "C" u32 dc_mips2c_s7(void);
+static bool direct(const u64* args, u64* result) {
+  if (dc_m32_native[1] < M32_CHECKED || args[3] != 0) return false;
+  ++dc_m32_native[0];
+  m32_frag((u32)args[1], (u32)args[2], args[2] != (u64)dc_mips2c_s7(),
+           (u8*)(uintptr_t)*(const u32*)cache.fake_scratchpad_data, &vi1);
+  *result = 0;
+  return true;
+}
+#endif
+
 void link() {
   cache.fake_scratchpad_data = intern_from_c("*fake-scratchpad-data*").c();
   gLinkedFunctionTable.reg("(method 32 collide-cache)", execute, 128);
   max_tri_count = intern_from_c("*collide-cache-max-tris*").cast<u32>().c();
+#if defined(__sh__) && defined(DC_MIPS2C_LEVEL)
+  dc_mips2c_direct("(method 32 collide-cache)", direct);
+#endif
 }
 
 } // namespace method_32_collide_cache
@@ -775,6 +800,33 @@ struct Cache {
   void* format; // format
   void* fake_scratchpad_data;  // *fake-scratchpad-data*
 } cache;
+
+#if defined(__sh__) && defined(DC_MIPS2C_LEVEL)
+/* dc_run's direct entry once the first 64 calls have matched (AI-assisted):
+ * the execute's own native path (its loads, m27_walk, the count stored), and
+ * no ExecutionContext. a0 the collide-cache, a1 the fragment's mesh. A cache
+ * already past the maximum takes the execute, which prints. */
+static bool direct(const u64* args, u64* result) {
+  if (dc_m26_checked < 64) return false;
+  const u32 cc = (u32)args[0], mesh = (u32)args[1], max = *max_tri_count;
+  u32 first, spad;
+  memcpy(&first, (const void*)(uintptr_t)cc, 4);
+  if ((s32)(max - first) < 0) return false;
+  s32 lo[4], hi[4];
+  memcpy(lo, (const void*)(uintptr_t)(cc + 60), 16);
+  memcpy(hi, (const void*)(uintptr_t)(cc + 76), 16);
+  memcpy(&spad, cache.fake_scratchpad_data, 4);
+  const u32 base = *(const u32*)(uintptr_t)mesh;
+  const u32 strips = base + 16u * *(const u8*)(uintptr_t)(mesh + 25);
+  const u32 pats = *(const u32*)(uintptr_t)(mesh + 4);
+  const u32 patidx = strips + *(const u16*)(uintptr_t)(mesh + 8);
+  const u32 n = m27_walk(spad, 0, strips, pats, patidx, *(const u32*)(uintptr_t)(cc + 8), first, max,
+                         cc + 4908 + 64 * first, lo, hi);
+  memcpy((void*)(uintptr_t)cc, &n, 4);
+  *result = 0;
+  return true;
+}
+#endif
 
 
 u64 execute(void* ctxt) {
@@ -1071,6 +1123,9 @@ void link() {
   cache.format = intern_from_c("format").c();
   cache.fake_scratchpad_data = intern_from_c("*fake-scratchpad-data*").c();
   gLinkedFunctionTable.reg("(method 26 collide-cache)", execute, 512);
+#if defined(__sh__) && defined(DC_MIPS2C_LEVEL)
+  dc_mips2c_direct("(method 26 collide-cache)", direct);
+#endif
 }
 
 } // namespace method_26_collide_cache
@@ -1363,6 +1418,12 @@ void link() {
 #include "game/mips2c/mips2c_private.h"
 
 namespace Mips2C::jak1 {
+#if defined(__sh__) && defined(DC_MIPS2C_LEVEL)
+namespace method_29_collide_cache {
+bool native(u32 mesh);
+}
+extern "C" uint32_t dc_mips2c_find(const char* name);
+#endif
 namespace method_27_collide_cache {
 struct Cache {
   void* already_printed_exeeded_max_cache_tris; // *already-printed-exeeded-max-cache-tris*
@@ -1374,6 +1435,44 @@ struct Cache {
   void* fake_scratchpad_data;
 } cache;
 
+#if defined(__sh__) && defined(DC_MIPS2C_LEVEL)
+/* dc_run's direct entry once the first 64 calls have matched (AI-assisted).
+ * The execute first calls the collide-cache's method 29 through its type; when
+ * that slot holds the stub of this library's (method 29 collide-cache) (goal_
+ * bridge.c's dc-mips2c stub: two instruction words, then the C entry), its
+ * native path runs here in place of dc_mips2c_jalr and a second dc_run. Then
+ * the execute's own native path, as method 26's direct entry. Anything else
+ * (another method 29, a full cache) takes the execute. */
+static bool direct(const u64* args, u64* result) {
+  static u32 m29_entry;
+  if (dc_m27_checked < 64) return false;
+  if (!m29_entry) m29_entry = dc_mips2c_find("(method 29 collide-cache)");
+  const u32 cc = (u32)args[0], mesh = (u32)args[1], max = *max_tri_count;
+  const u32 type = *(const u32*)(uintptr_t)(cc - 4), fn = *(const u32*)(uintptr_t)(type + 132);
+  if (!m29_entry || !fn || (fn & 3) || ((const u32*)(uintptr_t)fn)[0] != 0x402bd001u ||
+      ((const u32*)(uintptr_t)fn)[1] != 0x00090009u || ((const u32*)(uintptr_t)fn)[2] != m29_entry)
+    return false;
+  u32 first, spad, work;
+  memcpy(&first, (const void*)(uintptr_t)cc, 4);
+  if ((s32)(max - first) < 0) return false;
+  if (!method_29_collide_cache::native(mesh)) return false;
+  memcpy(&work, cache.collide_work, 4);
+  s32 lo[4], hi[4];
+  memcpy(lo, (const void*)(uintptr_t)(work + 16), 16);
+  memcpy(hi, (const void*)(uintptr_t)(work + 32), 16);
+  memcpy(&spad, cache.fake_scratchpad_data, 4);
+  const u32 base = *(const u32*)(uintptr_t)mesh;
+  const u32 strips = base + 16u * *(const u8*)(uintptr_t)(mesh + 25);
+  const u32 pats = *(const u32*)(uintptr_t)(mesh + 4);
+  const u32 patidx = strips + *(const u16*)(uintptr_t)(mesh + 8);
+  const u32 n = m27_walk(spad, 4096, strips, pats, patidx, *(const u32*)(uintptr_t)(cc + 8), first, max,
+                         cc + 4908 + 64 * first, lo, hi);
+  ++dc_m27_calls;
+  memcpy((void*)(uintptr_t)cc, &n, 4);
+  *result = 0;
+  return true;
+}
+#endif
 
 u64 execute(void* ctxt) {
   auto* c = (ExecutionContext*)ctxt;
@@ -1682,6 +1781,9 @@ void link() {
   cache.format = intern_from_c("format").c();
   cache.fake_scratchpad_data = intern_from_c("*fake-scratchpad-data*").c();
   gLinkedFunctionTable.reg("(method 27 collide-cache)", execute, 512);
+#if defined(__sh__) && defined(DC_MIPS2C_LEVEL)
+  dc_mips2c_direct("(method 27 collide-cache)", direct);
+#endif
 }
 
 } // namespace method_27_collide_cache
@@ -1696,6 +1798,24 @@ struct Cache {
   void* collide_work; // *collide-work*
   void* fake_scratchpad_data;
 } cache;
+
+#if defined(__sh__) && defined(DC_MIPS2C_LEVEL)
+/* The checked native path alone (AI-assisted): *collide-work*'s matrix over
+ * the fragment's vertices in the scratchpad (the mesh's count at +24). */
+bool native(u32 mesh) {
+  if (dc_m29_checked < 64) return false;
+  u32 work, spad;
+  memcpy(&work, cache.collide_work, 4);
+  memcpy(&spad, cache.fake_scratchpad_data, 4);
+  m29_transform(work, spad, *(const u8*)(uintptr_t)(mesh + 24));
+  return true;
+}
+static bool direct(const u64* args, u64* result) {
+  if (!native((u32)args[1])) return false;
+  *result = 0;
+  return true;
+}
+#endif
 
 u64 execute(void* ctxt) {
   auto* c = (ExecutionContext*)ctxt;
@@ -1885,6 +2005,9 @@ void link() {
   cache.collide_work = intern_from_c("*collide-work*").c();
   cache.fake_scratchpad_data = intern_from_c("*fake-scratchpad-data*").c();
   gLinkedFunctionTable.reg("(method 29 collide-cache)", execute, 128);
+#if defined(__sh__) && defined(DC_MIPS2C_LEVEL)
+  dc_mips2c_direct("(method 29 collide-cache)", direct);
+#endif
 }
 
 } // namespace method_29_collide_cache

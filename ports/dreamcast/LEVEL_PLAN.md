@@ -2935,3 +2935,47 @@ particles and a few pixels at Daxter. `dc_ps2_lod = 0` and
 | lavatube-start | 22.1 | 21.8 | 44.0 |
 | citadel-start | 52.9 | 25.1 | 78.1 |
 | finalboss-start | 17.8 | 18.3 | 36.0 |
+
+### Collision cache fills without dc_run contexts (2026-11-29)
+
+**Sandover 52.6 -> 52.0 ms; Robot Cave 102.1 -> 99.9, Jungle 97.0 -> 95.9,
+Village 2 71.0 -> 70.0 ms.**
+
+Every collision fragment the cache unpacks costs four mips2c calls
+(`pc-upload-collide-frag`, collide-cache methods 32, 27 or 26, and 29 from
+method 27 through its type), about 66 a Sandover frame and many more where
+the camera collides (Robot Cave's `camera-slave` is 9 ms a frame, 70% of it
+here). Methods 32, 26, 27 and 29 already ran their work in C once their first
+calls had matched the translation, but each call still went through dc_run,
+which clears a 1.2 KB ExecutionContext, and method 27 reached method 29 through
+`dc_mips2c_jalr` and a second dc_run. Each now has a direct entry
+(`dc_mips2c_direct`) used after those checks: the same C path from the
+arguments. Method 27's runs method 29's transform itself only when the type's
+slot holds this library's method 29 stub; a full cache, another method or
+method 32 with a nonzero a3 takes the execute. dc_run fell from 2.6% to 1.8%
+of a Robot Cave frame. Every level's checks: 0 mismatches. Snow's run is the
+noisy one (its timed frames end anywhere from 510 to 560; past runs 45.7 to
+87.9 ms).
+
+Tried and dropped: outcodes per scratchpad vertex in `m27_walk` (no gain; its
+time is the 64-byte triangle copy), and a cache of method 32's output (98% of
+calls repeat a fragment, but 4 to 64 calls apart: about 100 KB, more than the
+KOS heap has).
+
+| continue point | logic ms | draw ms | frame ms |
+|---|---|---|---|
+| beach-start | 17.5 | 12.8 | 30.3 |
+| jungle-start | 50.5 | 45.3 | 95.9 |
+| misty-start | 31.3 | 32.9 | 64.2 |
+| firecanyon-start | 15.6 | 21.5 | 37.1 |
+| village2-start | 33.1 | 36.8 | 70.0 |
+| sunken-start | 55.1 | 36.7 | 91.8 |
+| swamp-start | 24.3 | 21.4 | 45.7 |
+| rolling-start | 18.2 | 16.1 | 34.3 |
+| ogre-start | 21.5 | 21.8 | 43.3 |
+| village3-start | 37.3 | 31.2 | 68.5 |
+| snow-start | 36.3 | 22.2 | 59.2 |
+| robocave-start | 58.0 | 41.9 | 99.9 |
+| lavatube-start | 21.1 | 21.8 | 42.9 |
+| citadel-start | 52.0 | 25.2 | 77.2 |
+| finalboss-start | 17.3 | 18.3 | 35.7 |
