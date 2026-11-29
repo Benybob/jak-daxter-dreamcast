@@ -343,21 +343,35 @@ static const float *mat(dc_goal_runtime *rt,uint32_t at){
 /* The model of an mgeo, remembered by the mgeo's address, its name pointer and
  * the name's first word (AI-assisted): each frame compared every drawable's
  * name with every bundled model's. A bundle reopened (model_count or models
- * changed) clears it; a miss is never remembered. */
-static struct {uint32_t mgeo,name,word;int index;} model_memo[64];
+ * changed) clears it; a miss is never remembered. A lower LOD the bundle lacks
+ * ("yakow-lod1", chosen by the original's LOD distances, *pc-settings*
+ * ps2-lod-dist?) is drawn with the model's first LOD ("yakow-lod0"): near
+ * equal names, the last character alone differing (lod0). */
+static struct {uint32_t mgeo,name,word;int index,lod0;} model_memo[64];
 static unsigned model_memo_count;
+static int lower_lod(const char *chars,uint32_t length){
+ return length>5u && !strncmp(chars+length-5u,"-lod",4) && (chars[length-1u]=='1'||chars[length-1u]=='2');
+}
+static int same_name(const char *bundled,const char *chars,uint32_t length,int lod0){
+ if(lod0)return !strncmp(bundled,chars,length-1u) && bundled[length-1u]=='0' && !bundled[length];
+ return !strncmp(bundled,chars,length) && !bundled[length];
+}
 static int find_model(dc_goal_runtime *rt,uint32_t mgeo){
- uint32_t name=rd(rt,mgeo+4u),length,word;const char *chars;unsigned i,slot=((mgeo>>4)^(mgeo>>10))&63u;
+ uint32_t name=rd(rt,mgeo+4u),length,word;const char *chars;unsigned i,slot=((mgeo>>4)^(mgeo>>10))&63u;int lod0;
  if(!ptr(rt,name))return -1;
  length=rd(rt,name);
  if(!length || length>63u || !(chars=dc_goal_resolve(rt,name+4u,length)))return -1;
  word=rd(rt,name+4u);
  if(model_memo_count!=model_count){memset(model_memo,0,sizeof model_memo);model_memo_count=model_count;}
  if(model_memo[slot].mgeo==mgeo && model_memo[slot].name==name && model_memo[slot].word==word &&
-    model_memo[slot].index<(int)model_count && !strncmp(models[model_memo[slot].index].name,chars,length) &&
-    !models[model_memo[slot].index].name[length])return model_memo[slot].index;
- for(i=0;i<model_count;++i)if(!strncmp(models[i].name,chars,length) && !models[i].name[length]){
-  model_memo[slot].mgeo=mgeo;model_memo[slot].name=name;model_memo[slot].word=word;model_memo[slot].index=(int)i;return (int)i;}
+    model_memo[slot].index<(int)model_count && same_name(models[model_memo[slot].index].name,chars,length,model_memo[slot].lod0))
+  return model_memo[slot].index;
+ for(lod0=0;lod0<2;++lod0){
+  if(lod0 && !lower_lod(chars,length))break;
+  for(i=0;i<model_count;++i)if(same_name(models[i].name,chars,length,lod0)){
+   model_memo[slot].mgeo=mgeo;model_memo[slot].name=name;model_memo[slot].word=word;model_memo[slot].index=(int)i;
+   model_memo[slot].lod0=lod0;return (int)i;}
+ }
  ++dc_level_model_metrics.last_missing;
  if(!dc_level_model_metrics.missing_name[0]){unsigned k;for(k=0;k<length&&k<31u;++k)dc_level_model_metrics.missing_name[k]=chars[k];}
  return -2;
@@ -372,6 +386,7 @@ static void fate(unsigned n,int index,uint32_t what,const float *o){
  dc_level_model_fates.row[n].model=(uint32_t)index;dc_level_model_fates.row[n].fate=what;
  if(o){dc_level_model_fates.row[n].origin[0]=o[0]/4096.f;dc_level_model_fates.row[n].origin[1]=o[1]/4096.f;dc_level_model_fates.row[n].origin[2]=o[2]/4096.f;}
 }
+volatile uint32_t dc_level_models_was_drawn=1,dc_level_models_undrawn;
 int dc_level_models_frame(dc_goal_runtime *rt,const dc_instance_camera *cam){
  enum dc_goal_error prior=rt->error;
  uint32_t stack[WALK_DEPTH],pd=named(rt,"process-drawable"),dc=named(rt,"draw-control"),root=named(rt,"*active-pool*");
@@ -392,6 +407,9 @@ int dc_level_models_frame(dc_goal_runtime *rt,const dc_instance_camera *cam){
   if(!ptr(rt,draw) || rd(rt,draw-4u)!=dc)continue;
   ++drawables;
   if(rd(rt,draw)&2u)continue; /* draw-status hidden */
+  /* not drawn by the original this frame (draw-status was-drawn clear):
+   * outside its view, or past its last LOD's distance (ps2-lod-dist?) */
+  if(dc_level_models_was_drawn && !(rd(rt,draw)&8u)){++dc_level_models_undrawn;continue;}
   mgeo=rd(rt,draw+12u);
   if(!ptr(rt,mgeo))continue;
   index=find_model(rt,mgeo);

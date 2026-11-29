@@ -908,7 +908,7 @@ static int install_spblock(dc_goal_runtime *rt,dc_goal_cache_sync sync){
  * is set each frame where the field still reads #f. Offset 276: the field's
  * load in the compiled inspect method of pc-settings. dc_ps2_particles = 0
  * leaves the PC default. --dump dc_ps2_particles_set 4: frames it was set. */
-volatile uint32_t dc_ps2_particles=1,dc_ps2_particles_set;
+volatile uint32_t dc_ps2_particles=1,dc_ps2_particles_set,dc_ps2_lod=1,dc_ps2_lod_set;
 void dc_res_native_ps2_particles(dc_goal_runtime *rt){
  static uint32_t symbol,type;uint32_t value;enum dc_goal_error prior=rt->error;
  if(!dc_ps2_particles)return;
@@ -920,6 +920,15 @@ void dc_res_native_ps2_particles(dc_goal_runtime *rt){
  }
  value=dc_goal_symbol_value(rt,symbol);rt->error=prior;
  if(!value || value==rt->s7 || (value&7u)!=4u || art_word(value-4u)!=type)return;
+ /* ps2-lod-dist? (AI-assisted): the original's actor LOD distances
+  * (dma-add-process-drawable, drawable.gc). The PC default draws every actor
+  * at its first LOD at any distance, its bones made each frame; #t picks the
+  * LOD by distance and leaves an actor past its last LOD's distance undrawn,
+  * as the PS2 did. Offset 296: five symbols after ps2-parts?, checked by the
+  * two floats after it holding reset-ps2's 1.0 (shrub-dist-mod at 304,
+  * lod-dist-mod at 308). dc_ps2_lod = 0 leaves the PC default. */
+ if(dc_ps2_lod && art_word(value+296u)==rt->s7 && art_word(value+304u)==0x3f800000u && art_word(value+308u)==0x3f800000u){
+  const uint32_t t=rt->s7+DC_FIX_SYM_TRUE;memcpy((void *)(uintptr_t)(value+296u),&t,4);++dc_ps2_lod_set;}
  if(art_word(value+276u)!=rt->s7)return;
  {const uint32_t t=rt->s7+DC_FIX_SYM_TRUE;memcpy((void *)(uintptr_t)(value+276u),&t,4);}
  ++dc_ps2_particles_set;

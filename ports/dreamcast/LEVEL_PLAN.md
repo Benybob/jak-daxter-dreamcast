@@ -2897,3 +2897,41 @@ check can run from copies while the next change builds.
 | lavatube-start | 22.1 | 21.8 | 44.0 |
 | citadel-start | 54.3 | 27.0 | 81.4 |
 | finalboss-start | 17.7 | 18.4 | 36.2 |
+
+### The original's actor LOD distances (2026-11-29)
+
+**Sandover 53.7 -> 52.6 ms; Jungle 107.9 -> 97.0, Misty 73.2 -> 64.5, Snow
+65.5 -> 45.7, Robot Cave 113.5 -> 102.1, Beach 32.1 -> 30.7 ms.**
+
+The PC port's `*pc-settings*` `ps2-lod-dist?` (#f by default) makes
+`dma-add-process-drawable` (drawable.gc) draw every actor at its first LOD at
+any distance, its bones made each frame. The level ELF sets it to #t each frame
+it still reads #f, beside ps2-parts? (res_native.c; offset 296, five symbols
+after ps2-parts?, and only where the two floats after it hold reset-ps2's 1.0):
+the original's choice, a lower LOD by distance and an actor past its last LOD's
+distance not drawn, its `draw-bones` skipped. The model pass now draws only the
+actors the original drew this frame (draw-status `was-drawn`, bit 3; Sandover
+skips about 36 of 39 drawables a frame, keeping Jak, Daxter and the sage), and
+a lower LOD the bundle lacks is drawn with the model's first LOD. The KOS heap's
+low water rises from about 66 KB to 111 KB in most levels (fewer models loaded).
+Frames 420, 460 and 540 differ from the previous commit only in the sky's star
+particles and a few pixels at Daxter. `dc_ps2_lod = 0` and
+`dc_level_models_was_drawn = 0` restore the PC behaviour.
+
+| continue point | logic ms | draw ms | frame ms |
+|---|---|---|---|
+| beach-start | 17.9 | 12.8 | 30.7 |
+| jungle-start | 51.6 | 45.4 | 97.0 |
+| misty-start | 31.7 | 32.9 | 64.5 |
+| firecanyon-start | 16.3 | 21.4 | 37.7 |
+| village2-start | 34.1 | 36.8 | 71.0 |
+| sunken-start | 54.7 | 36.4 | 91.1 |
+| swamp-start | 25.0 | 21.4 | 46.4 |
+| rolling-start | 18.6 | 16.1 | 34.7 |
+| ogre-start | 21.9 | 21.8 | 43.7 |
+| village3-start | 37.9 | 31.2 | 69.2 |
+| snow-start | 29.8 | 15.9 | 45.7 |
+| robocave-start | 60.2 | 41.9 | 102.1 |
+| lavatube-start | 22.1 | 21.8 | 44.0 |
+| citadel-start | 52.9 | 25.1 | 78.1 |
+| finalboss-start | 17.8 | 18.3 | 36.0 |
