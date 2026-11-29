@@ -101,6 +101,70 @@ def top3(joints, weights):
     return j, [q0, q1]
 
 
+def strip_order(flat):
+    """The batch's triangles reordered (and rotated) into strips: a triangle that
+    continues the strip before it starts with that triangle's last two indices,
+    which is how the runtime finds the strips (level_models.c). Same triangles;
+    every model is drawn with culling off, so the rotation does not matter."""
+    tris = [tuple(flat[k:k+3]) for k in range(0, len(flat), 3)]
+    edge = {}
+    for t, (a, b, c) in enumerate(tris):
+        for e in ((a, b), (b, c), (c, a)):
+            edge.setdefault(frozenset(e), []).append(t)
+    used = [False]*len(tris)
+
+    def free_neighbours(t):
+        a, b, c = tris[t]
+        return sum(1 for e in ((a, b), (b, c), (c, a)) for u in edge[frozenset(e)] if u != t and not used[u])
+    out = []
+    for start in sorted(range(len(tris)), key=free_neighbours):
+        if used[start]:
+            continue
+        used[start] = True
+        a, b, c = tris[start]
+        best = None
+        for first in ((a, b, c), (b, c, a), (c, a, b)):
+            last, run, taken = list(first), [], set()
+            while True:
+                pair = last[-2:]
+                nxt = next((u for u in edge.get(frozenset(pair), ()) if not used[u] and u not in taken), None)
+                if nxt is None or len(set(pair)) != 2:
+                    break
+                new = [v for v in tris[nxt] if v not in pair]
+                if len(new) != 1:
+                    break
+                run.append((nxt, (pair[0], pair[1], new[0])))
+                taken.add(nxt)
+                last = [pair[0], pair[1], new[0]]
+            if best is None or len(run) > len(best[1]):
+                best = (first, run)
+        out.extend(best[0])
+        for u, tri in best[1]:
+            used[u] = True
+            out.extend(tri)
+    return out
+
+
+def restrip(path):
+    """An existing bundle's index lists put in strip order, in place."""
+    data = bytearray(path.read_bytes())
+    _, version, count, _ = struct.unpack_from('<4s3I', data, 0)
+    entry = '<64s4I' if version == 2 else '<32s4I'  # version 1: 32-byte names
+    for e in range(count):
+        at = 16+struct.calcsize(entry)*e
+        name, offset, size, _, reserved = struct.unpack_from(entry, data, at)
+        _, _, joints, verts, nidx, nbatch = struct.unpack_from('<4s5I', data, offset)
+        ix = offset+48+48*joints+20*verts
+        flat = list(struct.unpack_from(f'<{nidx}H', data, ix))
+        b = ix+2*nidx+(-(2*nidx)) % 4
+        for k in range(nbatch):
+            first, n, _, _ = struct.unpack_from('<IIHH', data, b+12*k)
+            flat[first:first+n] = strip_order(flat[first:first+n])
+        struct.pack_into(f'<{nidx}H', data, ix, *flat)
+        struct.pack_into(entry, data, at, name, offset, size, zlib.crc32(bytes(data[offset:offset+size])), reserved)
+    path.write_bytes(bytes(data))
+
+
 def model(path):
     doc, binary = read_glb(path)
 
@@ -172,6 +236,7 @@ def model(path):
                 keys[key] = len(vertices)
                 vertices.append(key)
             indices.append(keys[key])
+        indices[first:] = strip_order(indices[first:])
         batches.append((first, len(raw), slot, flags))
     if not 0 < len(vertices) <= MAX_VERTICES:
         raise ValueError(f'{path.name}: vertex budget {len(vertices)}')
@@ -237,9 +302,16 @@ def bundle(paths):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    parser.add_argument('glb', type=Path, nargs='+')
-    parser.add_argument('--out', type=Path, required=True, help='DSKB bundle to write (under build/)')
+    parser.add_argument('glb', type=Path, nargs='*')
+    parser.add_argument('--out', type=Path, help='DSKB bundle to write (under build/)')
+    parser.add_argument('--restrip', type=Path, nargs='+', help='put existing bundles in strip order, in place')
     args = parser.parse_args()
+    if args.restrip:
+        for path in args.restrip:
+            restrip(path)
+        return
+    if not args.glb or not args.out:
+        parser.error('GLB files and --out are required')
     if np is None or Image is None:
         parser.error('numpy and Pillow are required')
     data, report = bundle(args.glb)

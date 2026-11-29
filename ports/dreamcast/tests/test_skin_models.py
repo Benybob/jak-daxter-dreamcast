@@ -140,9 +140,23 @@ class SkinModelTest(unittest.TestCase):
 
     def test_long_names_are_refused(self):
         with tempfile.TemporaryDirectory() as folder:
-            path = self.write(folder, "x"*32, skinned())
-            with self.assertRaisesRegex(ValueError, "longer than 31"):
+            path = self.write(folder, "x"*64, skinned())
+            with self.assertRaisesRegex(ValueError, "longer than 63"):
                 msm.bundle([path])
+
+    def test_strip_order_keeps_triangles(self):
+        # a 3 x 3 grid of quads: the same triangles, and continuations start
+        # with the last two indices of the triangle before
+        flat = []
+        for y in range(3):
+            for x in range(3):
+                a, b, c, d = 4*y+x, 4*y+x+1, 4*y+x+4, 4*y+x+5
+                flat += [a, b, c, b, d, c]
+        out = msm.strip_order(flat)
+        key = lambda f: sorted(tuple(sorted(f[k:k+3])) for k in range(0, len(f), 3))
+        self.assertEqual(key(out), key(flat))
+        starts = sum(1 for k in range(0, len(out), 3) if not (k and out[k] == out[k-2] and out[k+1] == out[k-1]))
+        self.assertLess(starts, len(flat)//3//2)
 
 
 if __name__ == "__main__":

@@ -539,19 +539,32 @@ int dc_level_models_draw(dc_goal_runtime *rt,const dc_instance_camera *cam,int l
    if(m->batch_list[i]!=list)continue;
    header=textured?(const void *)&m->headers[i]:(const void *)&colour[li];
    if(header!=current){header_out(&dr,header);current=header;}
-   for(k=0;k<bt->count;k+=3){
+   /* make_skin_models.py lays each batch out in strips: a triangle that starts
+    * with the last two indices of the one before continues its strip. A run
+    * of such triangles inside the guard band goes to the PVR as one strip, a
+    * vertex a triangle after the first (the same triangles, culling off). */
+   const uint32_t count=bt->count;int open=0;
+#define EMIT(ID,EOL) do{const unsigned id_=(ID);const float *s=screen[id_];const dsk_vertex *v=&verts[id_];pvr_vertex_t *pv=pvr_dr_target(dr);      pv->flags=(EOL)?PVR_CMD_VERTEX_EOL:PVR_CMD_VERTEX;pv->x=s[0];pv->y=s[1];pv->z=s[2];      pv->u=v->u*uv;pv->v=v->v*uv;pv->argb=tinted?tint(v->argb,kp->mult):v->argb;pv->oargb=0;pvr_dr_commit(pv);}while(0)
+   for(k=0;k<count;k+=3){
     const uint16_t *ix=first+k;dc_clip_vertex input[3],poly[DC_RENDER_CLIP_CAP];
     float px[DC_RENDER_CLIP_CAP],py[DC_RENDER_CLIP_CAP],pz[DC_RENDER_CLIP_CAP];unsigned j;int n,fan;
     const unsigned i0=ix[0],i1=ix[1],i2=ix[2];
+    if(open){  /* i0 and i1 were the last triangle's, already sent */
+     int more=0;
+     if(k+3u<count && ix[3]==i1 && ix[4]==i2){const unsigned i3=ix[5];
+      if(!(flags[i3]&VERTEX_DONE))project(m,i3);
+      more=(flags[i3]&VERTEX_GUARD)!=0;}
+     EMIT(i2,!more);open=more;++tris;continue;
+    }
     if(!(flags[i0]&VERTEX_DONE))project(m,i0);
     if(!(flags[i1]&VERTEX_DONE))project(m,i1);
     if(!(flags[i2]&VERTEX_DONE))project(m,i2);
     if(flags[i0]&flags[i1]&flags[i2]&VERTEX_GUARD){  /* the PVR clips it to the screen */
-     const unsigned id[3]={i0,i1,i2};
-     _Pragma("GCC unroll 4")for(j=0;j<3;++j){const float *s=screen[id[j]];const dsk_vertex *v=&verts[id[j]];pvr_vertex_t *pv=pvr_dr_target(dr);
-      pv->flags=j==2?PVR_CMD_VERTEX_EOL:PVR_CMD_VERTEX;pv->x=s[0];pv->y=s[1];pv->z=s[2];
-      pv->u=v->u*uv;pv->v=v->v*uv;pv->argb=tinted?tint(v->argb,kp->mult):v->argb;pv->oargb=0;pvr_dr_commit(pv);}
-     ++tris;
+     int more=0;
+     if(k+3u<count && ix[3]==i1 && ix[4]==i2){const unsigned i3=ix[5];
+      if(!(flags[i3]&VERTEX_DONE))project(m,i3);
+      more=(flags[i3]&VERTEX_GUARD)!=0;}
+     EMIT(i0,0);EMIT(i1,0);EMIT(i2,!more);open=more;++tris;
      continue;
     }
     {const unsigned f0=flags[i0],f1=flags[i1],f2=flags[i2];
@@ -575,6 +588,7 @@ int dc_level_models_draw(dc_goal_runtime *rt,const dc_instance_camera *cam,int l
      ++tris;
     }
    }
+#undef EMIT
   }
   {uint32_t us=(uint32_t)timer_us_gettime64()-start;if(us>dc_level_model_metrics.skin_us_max)dc_level_model_metrics.skin_us_max=us;
    ++dc_level_model_metrics.skins;dc_level_model_metrics.skin_us+=us;}

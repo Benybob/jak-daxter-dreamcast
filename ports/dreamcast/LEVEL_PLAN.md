@@ -2823,3 +2823,35 @@ particles and scattered single edge pixels.
 | lavatube-start | 22.3 | 22.9 | 45.3 |
 | citadel-start | 55.5 | 28.3 | 84.0 |
 | finalboss-start | 18.1 | 19.8 | 37.9 |
+
+### Character models as strips (2026-11-29)
+
+**Sandover 55.4 -> 54.3 ms a frame (29.4 ms logic, 24.9 ms draw).**
+
+`make_skin_models.py` now lays each batch's triangles out in strips (a greedy
+walk over shared edges): a triangle that continues a strip starts with the last
+two indices of the triangle before. The triangles are the same, and every model
+is drawn with culling off, so the rotation does not matter; an older runtime
+draws the new bundle as before. `--restrip` rewrites a staged bundle in place
+(all 20 under build/level-disc: 1.53-1.68 vertices a triangle instead of 3).
+`dc_level_models_draw` sends a run of such triangles that lies inside the guard
+band as one PVR strip; any other triangle takes the old path. Frames 420, 460
+and 540 are identical to the previous commit.
+
+| continue point | logic ms | draw ms | frame ms |
+|---|---|---|---|
+| beach-start | 21.2 | 12.9 | 34.1 |
+| jungle-start | 61.9 | 46.3 | 108.5 |
+| misty-start | 36.9 | 37.1 | 73.9 |
+| firecanyon-start | 16.6 | 21.4 | 38.0 |
+| village2-start | 38.6 | 37.1 | 75.7 |
+| sunken-start | 54.8 | 37.4 | 92.2 |
+| swamp-start | 30.0 | 21.5 | 51.5 |
+| rolling-start | 21.3 | 16.3 | 37.6 |
+| ogre-start | 21.9 | 21.8 | 43.7 |
+| village3-start | 39.0 | 31.8 | 70.8 |
+| snow-start | 35.8 | 23.0 | 58.8 |
+| robocave-start | 71.5 | 42.3 | 113.8 |
+| lavatube-start | 22.3 | 21.8 | 44.1 |
+| citadel-start | 55.5 | 27.0 | 82.6 |
+| finalboss-start | 18.1 | 18.3 | 36.4 |
