@@ -2729,12 +2729,52 @@ Next by size, and what each would take:
   the backend keeps every virtual register in a stack slot, so a cross product
   is 268 instructions. A register allocator in `lower_sh4_ir.py` would speed
   all of it, and would be checked by rebuilding every GOAL object.
-- The particle system: the C block loop (3.8%) and its scratchpad copies
-  (3.2%) process memory GOAL copies in and out; in-place processing would
-  change what callbacks see, so it stays a copy.
+- The particle system: done the next day (below), in place.
 - The bridge's per-process work (`thread_resume`, `reset_and_call`,
   `current_process`, the process-span table's `state` check with its owner
   hook, the diagnostic heartbeat): a few percent, in pieces of 0.1-0.3 ms
   each. Running translated functions without clearing their context hangs the
   game (they read registers they did not write), so `dc_run`'s clear stays.
 
+### Particles in place, and the original's particle falloff (2026-11-28)
+
+**Sandover 72.4 -> 58.7 ms a frame (31.3 ms logic, 27.3 ms draw).**
+
+`sp-process-block` copied each block of up to 16 particles (144-byte CPU
+records and 48-byte vectors) to the scratchpad, ran the 2d or 3d loop there and
+copied back; the adgif records it also copied were never read. Its
+replacement (res_native.c, `dc-native-sp-process-block`) calls the same loop
+on the particle arrays directly, with the same `paused?` argument. The only
+code that could see the difference is a particle callback that reads another
+particle of its own block mid-block, which none of Jak 1's callbacks do.
+Frame 500 is pixel-identical. 72.4 -> 69.8 ms.
+
+The PC port's `*pc-settings*` has a `ps2-parts?` field: with it #f (the PC
+default) particle launchers spawn at full density at any distance and their
+visibility spheres are 8 times larger. The Dreamcast build sets it to #t at
+the start of each frame, if it is still #f, which is the PS2 game's falloff
+(`dc_res_native_ps2_particles`, level_draw.c; the field is at offset 276 by
+the compiled inspect method). Distant launchers emit less, as on the PS2.
+Frames 420 and 460 differ only in where the sky's star particles are; frame
+540 is identical. 69.8 -> 58.7 ms. `dc_ps2_particles=0` restores the PC default.
+
+Every level's start continue point, frames 400-560 (every C replacement's
+comparison counter 0, no spawned fiber refused; Snow draws to frame 543):
+
+| continue point | logic ms | draw ms | frame ms |
+|---|---|---|---|
+| beach-start | 22.2 | 14.9 | 37.1 |
+| jungle-start | 64.7 | 53.6 | 118.3 |
+| misty-start | 39.5 | 42.9 | 82.4 |
+| firecanyon-start | 17.2 | 22.5 | 39.7 |
+| village2-start | 41.1 | 41.1 | 82.3 |
+| sunken-start | 58.9 | 49.2 | 108.1 |
+| swamp-start | 31.9 | 22.9 | 54.9 |
+| rolling-start | 22.6 | 18.5 | 41.1 |
+| ogre-start | 26.3 | 26.1 | 52.5 |
+| village3-start | 41.8 | 40.6 | 82.4 |
+| snow-start | 37.7 | 27.3 | 64.6 |
+| robocave-start | 76.7 | 45.4 | 122.0 |
+| lavatube-start | 23.5 | 24.3 | 47.8 |
+| citadel-start | 60.1 | 30.0 | 90.1 |
+| finalboss-start | 18.7 | 19.9 | 38.6 |

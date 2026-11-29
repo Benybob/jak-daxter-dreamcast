@@ -16,6 +16,7 @@
 #include "goal_runtime.h"
 #include "goal_module.h"
 #include "goal_bridge.h"
+#include "res_native.h"
 #include "render_base.h"
 #include "render_block_cache.h"
 #include "instance_cells.h"
@@ -408,6 +409,7 @@ static int draw_frame(dc_goal_runtime *rt){
  dc_render_camera rc;dc_instance_camera ic;
  ++dc_level_draw_metrics.frames;
  time_frame_start=time_at=timer_us_gettime64();
+ dc_res_native_ps2_particles(rt);
  dc_level_player_sample(rt);
  dc_level_actors_sample(rt);
  dc_level_str_sample(rt);

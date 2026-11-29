@@ -862,6 +862,68 @@ static uint64_t mcopy_native(uint64_t dst,uint64_t src,uint64_t size){
  memmove(d,s,(size_t)n);
  return dst;
 }
+/* sp-process-block (sparticle.gc) without the scratchpad (AI-assisted). The
+ * original copies a block's cpuinfo (144 bytes a particle), vector (48) and
+ * adgif (80) records to the scratchpad, has sp-process-block-2d or -3d update
+ * them there, and copies the cpuinfo and vector records back: 464 bytes a
+ * particle twice a frame, 18% of the display process in Sandover. Here the
+ * block function updates the records where they are. The adgif copy is never
+ * read (each cpuinfo points at its adgif in the table). What differs is only
+ * what a callback sees mid-block: an effect on a particle of the current block
+ * through the tables (a kill by key, a particle launched into a free slot of
+ * the block) now lasts, where the copy back would have undone it.
+ * dc_particles_in_place = 0 runs the original. --dump dc_spblock_native 8:
+ * blocks updated in place, and installed. */
+typedef uint64_t (*spblock_fn)(uint64_t,uint64_t,uint64_t,uint64_t);
+typedef uint64_t (*spblock_kind_fn)(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t);
+typedef uint64_t (*spblock_paused_fn)(void);
+static spblock_fn spblock_goal;
+static uint32_t spblock_2d,spblock_3d,spblock_paused,spblock_s7;
+volatile uint32_t dc_particles_in_place=1;
+volatile uint32_t dc_spblock_native[2];
+static uint64_t spblock_native(uint64_t system,uint64_t first,uint64_t array,uint64_t count){
+ const uint32_t sys=(uint32_t)system,is3d=art_word(sys+24u);(void)array;
+ uint32_t cpu,vec;uint64_t paused;
+ if(!dc_particles_in_place)return spblock_goal(system,first,array,count);
+ cpu=art_word(sys+36u)+144u*(uint32_t)first;vec=art_word(sys+40u)+48u*(uint32_t)first;
+ paused=((spblock_paused_fn)(uintptr_t)art_word(spblock_paused))();
+ ++dc_spblock_native[0];
+ ((spblock_kind_fn)(uintptr_t)art_word(is3d!=spblock_s7?spblock_3d:spblock_2d))(system,cpu,vec,first,count,paused);
+ return 0;
+}
+static int install_spblock(dc_goal_runtime *rt,dc_goal_cache_sync sync){
+ uint32_t old=0;
+ spblock_2d=dc_goal_find(rt,"sp-process-block-2d");spblock_3d=dc_goal_find(rt,"sp-process-block-3d");
+ spblock_paused=dc_goal_find(rt,"paused?");spblock_s7=rt->s7;
+ if(!spblock_2d || !spblock_3d || !spblock_paused)return 0;
+ if(!rebind(rt,sync,"sp-process-block","dc-native-sp-process-block",(uint32_t)(uintptr_t)spblock_native,&old))return 0;
+ spblock_goal=(spblock_fn)(uintptr_t)old;
+ return 1;
+}
+/* *pc-settings*'s ps2-parts? on (AI-assisted). The PC port's default (#f)
+ * spawns every launcher's particles at full density at any distance and makes
+ * launchers visible within a sphere 8 times their own (sparticle-launcher.gc);
+ * #t is the original's behaviour: density falling off with distance and the
+ * launcher's own visibility sphere. The level ELF has no settings menu, so it
+ * is set each frame where the field still reads #f. Offset 276: the field's
+ * load in the compiled inspect method of pc-settings. dc_ps2_particles = 0
+ * leaves the PC default. --dump dc_ps2_particles_set 4: frames it was set. */
+volatile uint32_t dc_ps2_particles=1,dc_ps2_particles_set;
+void dc_res_native_ps2_particles(dc_goal_runtime *rt){
+ static uint32_t symbol,type;uint32_t value;enum dc_goal_error prior=rt->error;
+ if(!dc_ps2_particles)return;
+ if(!symbol || !type){
+  symbol=dc_goal_find(rt,"*pc-settings*");
+  type=dc_goal_symbol_value(rt,dc_goal_find(rt,"pc-settings-jak1"));
+  rt->error=prior;
+  if(!symbol || !type){symbol=type=0;return;}
+ }
+ value=dc_goal_symbol_value(rt,symbol);rt->error=prior;
+ if(!value || value==rt->s7 || (value&7u)!=4u || art_word(value-4u)!=type)return;
+ if(art_word(value+276u)!=rt->s7)return;
+ {const uint32_t t=rt->s7+DC_FIX_SYM_TRUE;memcpy((void *)(uintptr_t)(value+276u),&t,4);}
+ ++dc_ps2_particles_set;
+}
 static int install_art_lookup(dc_goal_runtime *rt,dc_goal_cache_sync sync){
  static unsigned char code[12]={1,0xd0,0x2b,0x40,9,0,9,0,0,0,0,0};
  dc_goal_code_export function={"dc-native-art-group-lookup-art",code,12,NULL,0};
@@ -901,6 +963,7 @@ int dc_res_native_install_decomp(dc_goal_runtime *rt,dc_goal_cache_sync sync){
   if(!rebind(rt,sync,"vector-cross!","dc-native-vector-cross!",(uint32_t)(uintptr_t)vcross_native,&x))return 0;
   vcross_goal=(vcross_fn)(uintptr_t)x;}
  dc_art_native.installed=(uint32_t)install_art_lookup(rt,sync);
+ dc_spblock_native[1]=(uint32_t)install_spblock(rt,sync);
  {uint32_t m=0,c=0;
   if(rebind(rt,sync,"vector-matrix*!","dc-native-vector-matrix*!",(uint32_t)(uintptr_t)vmat_native,&m))vmat_goal=(vmat_fn)(uintptr_t)m;
   if(rebind(rt,sync,"mem-copy!","dc-native-mem-copy!",(uint32_t)(uintptr_t)mcopy_native,&c)){mcopy_goal=(mcopy_fn)(uintptr_t)c;dc_mcopy_native.installed=1;}}

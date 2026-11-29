@@ -58,6 +58,8 @@ extern volatile dc_vops_native_counts dc_vops_native;
  * installed. */
 typedef struct {uint32_t calls,checked,mismatches,installed;} dc_mcopy_native_counts;
 extern volatile dc_mcopy_native_counts dc_mcopy_native;
+/* ps2-parts? on: the original's particle density falloff (each frame). */
+void dc_res_native_ps2_particles(dc_goal_runtime *rt);
 /* art-group's lookup-art in C. --dump dc_art_native 40: calls, compared,
  * mismatches, whether it is installed, and the first mismatch's group, name,
  * type, C result and GOAL result (two words). */
