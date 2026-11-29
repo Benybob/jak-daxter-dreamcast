@@ -2979,3 +2979,42 @@ KOS heap has).
 | lavatube-start | 21.1 | 21.8 | 42.9 |
 | citadel-start | 52.0 | 25.2 | 77.2 |
 | finalboss-start | 17.3 | 18.3 | 35.7 |
+
+### Model joints from inner products (2026-11-29)
+
+**Sandover 52.0 -> 51.2 ms (draw 24.5 -> 23.7); draw about 0.7 ms lower in
+every level.**
+
+`joints()` (level_models.c) built each joint's view rows as S = bind-pose x
+bone transform and then V = B S, 84 scalar multiply-adds a joint, about 5
+skins a Sandover frame of up to 255 joints each. B (bind bt) = bind (bt B'): T
+= bt B' is twelve `fipr`s of a bone row with a view row, and each V entry one
+`fipr` of a bind-pose row with a column of T; the camera's offset is folded in
+once. 24 inner products, and `dc_level_models_draw` fell from 9.8% to 7.9% of
+the frame. The sums run in another order (last-bit differences); frames 420,
+460 and 540 differ from the earlier captures only in the star particles and
+edge pixels the scenery shows too.
+
+Tried and dropped: `skin()` with its sums in registers and a rigid-vertex path
+(slower: GCC still loads each coefficient through an address add, and the
+unsigned third weight converted through binary64), walking the kept models
+backward in alternate lists (no change), a memo of res-lump lookups for the
+camera master (78% of its lookups are at changing times on timed tags).
+
+| continue point | logic ms | draw ms | frame ms |
+|---|---|---|---|
+| beach-start | 17.5 | 12.1 | 29.6 |
+| jungle-start | 50.7 | 44.3 | 94.9 |
+| misty-start | 31.2 | 32.0 | 63.3 |
+| firecanyon-start | 15.7 | 20.8 | 36.4 |
+| village2-start | 33.1 | 36.1 | 69.2 |
+| sunken-start | 53.6 | 35.3 | 88.9 |
+| swamp-start | 24.2 | 20.7 | 45.0 |
+| rolling-start | 18.2 | 15.4 | 33.6 |
+| ogre-start | 21.6 | 21.1 | 42.7 |
+| village3-start | 37.4 | 30.5 | 67.9 |
+| snow-start | 35.5 | 26.6 | 61.3 |
+| robocave-start | 58.1 | 41.2 | 99.3 |
+| lavatube-start | 21.1 | 21.1 | 42.3 |
+| citadel-start | 52.0 | 24.4 | 76.4 |
+| finalboss-start | 13.8 | 17.2 | 31.0 |

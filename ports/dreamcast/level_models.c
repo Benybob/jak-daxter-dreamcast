@@ -448,6 +448,9 @@ int dc_level_models_frame(dc_goal_runtime *rt,const dc_instance_camera *cam){
  * per view axis), with have[] marking the joint numbers found. */
 static int joints(dc_goal_runtime *rt,model *m,uint32_t proc,const float b[10],const dc_instance_camera *cam){
  uint32_t list=rd(rt,proc+112u),length,i;
+ /* the camera's offset in view rows: V's constant is B (S3/4096 - cam) */
+ const float camb[3]={b[0]*cam->tx+b[1]*cam->ty+b[2]*cam->tz,b[3]*cam->tx+b[4]*cam->ty+b[5]*cam->tz,
+                      b[6]*cam->tx+b[7]*cam->ty+b[8]*cam->tz};
  memset(have,0,sizeof have);
  if(!ptr(rt,list))return 0;
  length=rd(rt,list);
@@ -457,8 +460,6 @@ static int joints(dc_goal_runtime *rt,model *m,uint32_t proc,const float b[10],c
   if(!ptr(rt,joint) || !ptr(rt,bone))continue;
   n=rd(rt,joint+4u);
   if(n>=m->joints || !(bind=mat(rt,joint+12u)) || !(bt=mat(rt,bone)))continue;
-  /* S = bind-pose x bone transform, row vectors (rows 0-2 and the translation) */
-  for(r=0;r<4;++r)for(c=0;c<3;++c){float s=0;for(k=0;k<4;++k)s+=bind[4*r+k]*bt[4*k+c];S[r][c]=s;}
   if(!m->bind_checked){
    float e=0;const float *f=&m->ibm[12u*n];
    for(r=0;r<3;++r)for(c=0;c<3;++c){float d=fabsf(bind[4*r+c]-f[3*r+c]);if(d>e)e=d;}
@@ -468,11 +469,18 @@ static int joints(dc_goal_runtime *rt,model *m,uint32_t proc,const float b[10],c
     * its huge triangles swamped the PVR: the model is refused */
    if(!(e<1.f)){m->bad_bind=1;++dc_level_model_bad_binds;}
   }
-  {float t[3]={S[3][0]/4096.f-cam->tx,S[3][1]/4096.f-cam->ty,S[3][2]/4096.f-cam->tz};
-   for(r=0;r<3;++r){
-    _Pragma("GCC unroll 4")for(k=0;k<3;++k)V[n][4*r+k]=b[3*r]*S[k][0]+b[3*r+1]*S[k][1]+b[3*r+2]*S[k][2];
-    V[n][4*r+3]=b[3*r]*t[0]+b[3*r+1]*t[1]+b[3*r+2]*t[2]+(r==2?b[9]:0.f);
-   }}
+  /* V = B S with S = bind-pose x bone transform (row vectors: rows 0-2 and
+   * the translation), as B (bind bt) = bind (bt B'): T = bt B' is four rows of
+   * three, each a fipr of a bone row with a view row, and every V entry is a
+   * fipr of a bind-pose row with a column of T (AI-assisted). 24 inner
+   * products for the 84 multiply-adds S and V took; the sums' order differs,
+   * in the last bits. */
+  _Pragma("GCC unroll 4")for(k=0;k<4;++k){const float *q=&bt[4*k];
+   _Pragma("GCC unroll 3")for(r=0;r<3;++r)S[k][r]=__fipr(q[0],q[1],q[2],0.f,b[3*r],b[3*r+1],b[3*r+2],0.f);}
+  _Pragma("GCC unroll 3")for(r=0;r<3;++r){
+   _Pragma("GCC unroll 4")for(c=0;c<4;++c)V[n][4*r+c]=__fipr(bind[4*c],bind[4*c+1],bind[4*c+2],bind[4*c+3],S[0][r],S[1][r],S[2][r],S[3][r]);
+   V[n][4*r+3]=V[n][4*r+3]/4096.f-camb[r]+(r==2?b[9]:0.f);
+  }
   have[n>>5]|=1u<<(n&31u);
  }
  if(!m->bind_checked){m->bind_checked=1;++dc_level_model_metrics.bind_checked;}
