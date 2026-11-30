@@ -374,6 +374,72 @@ static uint64_t box_test_native(uint64_t sphere){
  }
  return answer;
 }
+/* (method collide-with-box draw-node) in C (AI-assisted). Every box query
+ * walks the level's draw-node trees: for each node of the run (32 bytes
+ * apart) whose bounding sphere passes the box test, the child's own
+ * collide-with-box with the child count. A draw-node child is walked here; any
+ * other child type's method (collide fragments, instance ties: what fills the
+ * collide-list) is called through its type as the GOAL code calls it. A basic's
+ * fields are 4 bytes below their offsets: bsphere (16) at +12, child-count
+ * (6) at +2, child (8) at +4; methods are at type + 16 + 4 x index, and
+ * collide-with-box is method 11. The first NODE_CHECKED top-level calls also
+ * run the GOAL method on the same list and compare the item count and the
+ * items' bytes (dc_node_native: calls, checked, mismatches). */
+enum {NODE_METHOD=11,NODE_CHECKED=256};
+volatile uint32_t dc_node_native[3];
+static uint32_t node_type,node_goal_value;
+static goal_fn3 node_goal;
+static void node_walk(uint32_t node,int32_t count,uint64_t list){
+ for(;count>0;--count,node+=32u){
+  uint32_t child,type;
+  if(box_test_native(node+12u)==box_false)continue;
+  child=*(const uint32_t *)(uintptr_t)(node+4u);
+  type=*(const uint32_t *)(uintptr_t)(child-4u);
+  if(type==node_type)node_walk(child,*(const uint8_t *)(uintptr_t)(node+2u),list);
+  else ((goal_fn3)(uintptr_t)*(const uint32_t *)(uintptr_t)(type+16u+4u*NODE_METHOD))
+        (child,*(const uint8_t *)(uintptr_t)(node+2u),list);
+ }
+}
+/* The list's item words after num-items, as far as 256 items reach at any
+ * item stride up to 16 bytes: the walk and the GOAL method write the same
+ * slots, so equal counts and equal words are equal answers. */
+static uint32_t list_hash(uint32_t list){
+ uint32_t h=2166136261u,i;const uint32_t *w=(const uint32_t *)(uintptr_t)(list+4u);
+ for(i=0;i<(16u+16u*256u-4u)/4u;++i)h=(h^w[i])*16777619u;
+ return h;
+}
+static uint64_t node_native(uint64_t self,uint64_t count,uint64_t list){
+ const uint32_t l=(uint32_t)list;int32_t before,mine,theirs;uint32_t hash;
+ ++dc_node_native[0];
+ if(dc_node_native[1]>=NODE_CHECKED){node_walk((uint32_t)self,(int32_t)count,list);return 0;}
+ before=*(const int32_t *)(uintptr_t)l;
+ node_walk((uint32_t)self,(int32_t)count,list);
+ mine=*(const int32_t *)(uintptr_t)l;hash=list_hash(l);
+ *(int32_t *)(uintptr_t)l=before;
+ /* the GOAL method alone: its draw-node children dispatch through the
+  * type, which holds this walk until the call returns */
+ {uint32_t *slot=(uint32_t *)(uintptr_t)(node_type+16u+4u*NODE_METHOD);const uint32_t mine_method=*slot;
+  *slot=node_goal_value;node_goal(self,count,list);*slot=mine_method;}
+ theirs=*(const int32_t *)(uintptr_t)l;
+ ++dc_node_native[1];
+ if(theirs!=mine || list_hash(l)!=hash)++dc_node_native[2];
+ return 0;
+}
+static int install_node(dc_goal_runtime *rt,dc_goal_cache_sync sync){
+ static unsigned char code[12]={1,0xd0,0x2b,0x40,9,0,9,0,0,0,0,0};
+ dc_goal_code_export function={"dc-native-draw-node-collide-with-box",code,12,NULL,0};
+ dc_goal_module_result result;uint32_t target=(uint32_t)(uintptr_t)node_native,type,old,native,symbol;
+ enum dc_goal_error prior=rt->error;
+ symbol=dc_goal_find(rt,"draw-node");type=symbol?dc_goal_symbol_value(rt,symbol):0;
+ old=type?dc_goal_get_method(rt,type,NODE_METHOD):0;
+ if(rt->error!=DC_GOAL_OK || !type || !old){rt->error=prior;return 0;}
+ memcpy(code+8,&target,4);
+ if(!dc_goal_load_module(rt,&function,1,sync,NULL,&result)){rt->error=prior;return 0;}
+ symbol=dc_goal_find(rt,"dc-native-draw-node-collide-with-box");native=symbol?dc_goal_symbol_value(rt,symbol):0;
+ node_type=type;node_goal_value=old;node_goal=(goal_fn3)(uintptr_t)old;
+ if(!native || !dc_goal_method_set(rt,type,NODE_METHOD,native,1)){rt->error=prior;return 0;}
+ return dc_goal_get_method(rt,type,NODE_METHOD)==native;
+}
 int dc_res_native_install_box_test(dc_goal_runtime *rt,dc_goal_cache_sync sync){
  uint32_t old=0,work=dc_goal_find(rt,"*collide-work*");
  if(!work || rt->error!=DC_GOAL_OK || !dc_goal_symbol_value(rt,work))return 0;
@@ -381,6 +447,7 @@ int dc_res_native_install_box_test(dc_goal_runtime *rt,dc_goal_cache_sync sync){
  if(!rebind(rt,sync,"collide-cache-using-box-test","dc-native-collide-cache-using-box-test",
             (uint32_t)(uintptr_t)box_test_native,&old))return 0;
  box_goal=(goal_fn1)(uintptr_t)old;
+ (void)install_node(rt,sync);  /* the walk stays GOAL's where it cannot be bound */
  return 1;
 }
 

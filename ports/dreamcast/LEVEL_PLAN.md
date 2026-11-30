@@ -3091,3 +3091,41 @@ of methods 26, 27, 29 and 32 use builtins for their small copies too.
 | lavatube-start | 21.1 | 20.1 | 41.2 |
 | citadel-start | 51.8 | 24.3 | 76.1 |
 | finalboss-start | 13.7 | 17.2 | 30.9 |
+
+### Draw-node box walk in C, model plane tests (2026-11-30)
+
+**Sandover 48.1 -> 47.8 ms; Jungle 93.1 -> 92.0, Robot Cave 93.8 -> 93.5 ms.**
+
+- `(method collide-with-box draw-node)` (draw-node.gc) runs in C
+  (res_native.c, installed beside the box test): every node of a run whose
+  bounding sphere passes `collide-cache-using-box-test` (already C) has its
+  child walked here when the child is a draw-node, or the child type's own
+  method 11 called as GOAL calls it (collide fragments and instance ties,
+  which fill the collide-list). The first 256 top-level calls also run the
+  GOAL method on the same list, the type's slot holding it for the call, and
+  compare the item count and words (`dc_node_native`: 0 mismatches in every
+  level). The GOAL walk was 0.6% of a Sandover frame, now 0.2%.
+- `outside_planes` (level_models.c) writes its four plane tests out instead
+  of a loop with a switch, and `mat`'s finite check is one pass of masks over
+  the sixteen words: the model pass's share of samples fell about 1%.
+
+The Jungle row is a rerun of that level alone (its first run could not
+recreate the output folder).
+
+| continue point | logic ms | draw ms | frame ms |
+|---|---|---|---|
+| beach-start | 17.4 | 12.1 | 29.4 |
+| jungle-start | 49.9 | 42.0 | 92.0 |
+| misty-start | 30.8 | 31.7 | 62.5 |
+| firecanyon-start | 15.5 | 20.6 | 36.2 |
+| village2-start | 32.8 | 34.7 | 67.5 |
+| sunken-start | 53.4 | 31.3 | 84.7 |
+| swamp-start | 23.9 | 20.6 | 44.5 |
+| rolling-start | 16.3 | 15.1 | 31.3 |
+| ogre-start | 21.3 | 19.1 | 40.3 |
+| village3-start | 37.1 | 29.2 | 66.3 |
+| snow-start | 33.8 | 20.7 | 54.6 |
+| robocave-start | 57.5 | 36.0 | 93.5 |
+| lavatube-start | 21.0 | 20.1 | 41.1 |
+| citadel-start | 51.5 | 24.2 | 75.7 |
+| finalboss-start | 13.6 | 17.2 | 30.8 |

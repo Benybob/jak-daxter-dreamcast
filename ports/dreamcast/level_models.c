@@ -335,10 +335,12 @@ static uint32_t named(dc_goal_runtime *rt,const char *name){
  uint32_t s=dc_goal_find(rt,name);return s?dc_goal_symbol_value(rt,s):0;
 }
 static const float *mat(dc_goal_runtime *rt,uint32_t at){
- const float *f=dc_goal_resolve(rt,at,64);unsigned i;
- if(!f)return NULL;
- for(i=0;i<16;++i)if(!dc_float_finite(f[i]))return NULL;
- return f;
+ const uint32_t *w=dc_goal_resolve(rt,at,64);uint32_t bad=0;unsigned i;
+ if(!w)return NULL;
+ /* all sixteen finite: no word with every exponent bit set, as one pass of
+  * ANDs and ORs instead of a test and branch a float (AI-assisted) */
+ _Pragma("GCC unroll 16")for(i=0;i<16;++i)bad|=(~w[i]&0x7f800000u)==0u;
+ return bad?NULL:(const float *)(const void *)w;
 }
 /* The model of an mgeo, remembered by the mgeo's address, its name pointer and
  * the name's first word (AI-assisted): each frame compared every drawable's
@@ -505,19 +507,16 @@ static void skin(const model *m,uint32_t i,float o[3]){
 }
 /* The planes a view position is clearly outside of, by dc_render_clip_viewport's
  * own single-precision test (instance_pass.c clearly_outside). */
+/* One plane's test: a + b clearly below zero. */
+static inline unsigned plane_out(float a,float b2,unsigned bit){
+ return a+b2< -((__builtin_fabsf(a)+__builtin_fabsf(b2))*(4.f*1.1920928955078125e-7f))?bit:0u;
+}
 static unsigned outside_planes(float x,float y,float z){
- unsigned mask=z<DC_SCENE_NEAR,plane;
+ /* the four planes written out (AI-assisted): the loop's switch picked each
+  * plane's terms at run time; 390x, 320z and 390y serve two planes each */
+ const float ax=390.f*x,ay=390.f*y,z320=320.f*z;
  if(!dc_float_within(x,4000000.f)||!dc_float_within(y,4000000.f)||!dc_float_within(z,4000000.f))return 0;
- for(plane=1;plane<5;++plane){float a,b2;
-  switch(plane){
-  case 1:a=390.f*x;b2=320.f*z;break;
-  case 2:a=-390.f*x;b2=320.f*z;break;
-  case 3:a=-390.f*y;b2=260.f*z;break;
-  default:a=390.f*y;b2=220.f*z;break;
-  }
-  if(a+b2< -((__builtin_fabsf(a)+__builtin_fabsf(b2))*(4.f*1.1920928955078125e-7f)))mask|=1u<<plane;
- }
- return mask;
+ return (unsigned)(z<DC_SCENE_NEAR)|plane_out(ax,z320,2u)|plane_out(-ax,z320,4u)|plane_out(-ay,260.f*z,8u)|plane_out(ay,220.f*z,16u);
 }
 /* One vertex skinned, tested and, inside the guard band, projected. */
 static void project(const model *m,uint32_t i){
