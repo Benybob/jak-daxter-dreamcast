@@ -176,11 +176,21 @@ uint32_t dc_instance_geometry(const dc_instance_package *pkg,const dc_instance *
 }
 
 void dc_instance_view(const dc_instance_camera *c,float b[10]) {
- const float s=0.25f;/* DC_RENDER_WORLD_SCALE */
- float cy=cosf(c->yaw),sy=sinf(c->yaw),cp=cosf(c->pitch),sp=sinf(c->pitch);
- b[0]=cy*s;b[1]=0;b[2]=sy*s;
- b[3]=sp*sy*s;b[4]=cp*s;b[5]=-sp*cy*s;
- b[6]=-cp*sy*s;b[7]=sp*s;b[8]=cp*cy*s;b[9]=c->distance*s;
+ /* the last answer, kept by the angles' and distance's bits (AI-assisted):
+  * the passes ask for the frame's one camera several times, four libm
+  * calls each */
+ static uint32_t last[3]={0xffffffffu,0xffffffffu,0xffffffffu};static float kept[10];
+ uint32_t now[3];unsigned i;
+ __builtin_memcpy(&now[0],&c->yaw,4);__builtin_memcpy(&now[1],&c->pitch,4);__builtin_memcpy(&now[2],&c->distance,4);
+ if(now[0]!=last[0]||now[1]!=last[1]||now[2]!=last[2]){
+  const float s=0.25f;/* DC_RENDER_WORLD_SCALE */
+  float cy=cosf(c->yaw),sy=sinf(c->yaw),cp=cosf(c->pitch),sp=sinf(c->pitch);
+  kept[0]=cy*s;kept[1]=0;kept[2]=sy*s;
+  kept[3]=sp*sy*s;kept[4]=cp*s;kept[5]=-sp*cy*s;
+  kept[6]=-cp*sy*s;kept[7]=sp*s;kept[8]=cp*cy*s;kept[9]=c->distance*s;
+  last[0]=now[0];last[1]=now[1];last[2]=now[2];
+ }
+ for(i=0;i<10;++i)b[i]=kept[i];
 }
 void dc_instance_to_view(const float b[10],const dc_instance_camera *c,const float w[3],float v[3]) {
  float x=w[0]-c->tx,y=w[1]-c->ty,z=w[2]-c->tz;

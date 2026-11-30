@@ -197,7 +197,7 @@ int dc_render_base_draw(const dc_render_base_bank *bank,const dc_render_base_fra
  * clipper's own empty answer. The rest take the clipper as before. Vertices
  * and headers go straight to the TA through the store queues. Draw windows
  * (frame->draw) only; anything else is dc_render_base_draw. */
-static uint32_t base_outside(float x,float y,float z) {
+static inline __attribute__((always_inline)) uint32_t base_outside(float x,float y,float z) {
  uint32_t mask=z<DC_SCENE_NEAR;unsigned plane;
  if(!dc_float_within(x,4000000.f)||!dc_float_within(y,4000000.f)||!dc_float_within(z,4000000.f))return 0;
  for(plane=1;plane<5;++plane){float a,b2;

@@ -3188,3 +3188,31 @@ still read and checked each frame).
 | lavatube-start | 21.0 | 18.4 | 39.4 |
 | citadel-start | 51.6 | 21.6 | 73.2 |
 | finalboss-start | 13.6 | 14.9 | 28.5 |
+
+### Camera rows remembered, terrain plane test inline (2026-11-30)
+
+**Sandover 46.5 -> 46.4 ms.**
+
+`dc_instance_view` computed the camera's rows with four libm calls each time
+a pass asked (instances, models, ocean, sprites, each list): it now keeps the
+last answer by the yaw, pitch and distance bits, the same rows. The terrain
+pass's `base_outside` (three calls a face that is not wholly inside) is
+always inlined.
+
+| continue point | logic ms | draw ms | frame ms |
+|---|---|---|---|
+| beach-start | 17.3 | 10.8 | 28.2 |
+| jungle-start | 50.0 | 38.6 | 88.6 |
+| misty-start | 30.9 | 28.7 | 59.6 |
+| firecanyon-start | 15.6 | 18.2 | 33.9 |
+| village2-start | 32.8 | 32.3 | 65.1 |
+| sunken-start | 55.0 | 29.5 | 84.5 |
+| swamp-start | 24.0 | 18.9 | 42.9 |
+| rolling-start | 16.2 | 13.7 | 29.9 |
+| ogre-start | 21.3 | 17.5 | 38.8 |
+| village3-start | 37.1 | 26.5 | 63.6 |
+| snow-start | 31.4 | 13.4 | 44.7 |
+| robocave-start | 57.6 | 33.5 | 91.1 |
+| lavatube-start | 21.0 | 18.4 | 39.4 |
+| citadel-start | 51.6 | 21.7 | 73.3 |
+| finalboss-start | 13.6 | 14.9 | 28.5 |
