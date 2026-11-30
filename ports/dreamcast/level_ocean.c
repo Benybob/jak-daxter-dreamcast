@@ -127,7 +127,7 @@ int dc_level_ocean_draw(dc_goal_runtime *rt,const dc_instance_camera *cam,const 
  drift=(float)(dc_level_ocean_metrics.frames&1023u)*(1.f/1024.f);  /* a tile in 1024 frames, and no jump at the wrap */
  for(k=0;k<RINGS;++k)for(s=0;s<SECTORS;++s){
   float w[3]={eye[0]+radius[k]*cs[s][0],start[1],eye[2]+radius[k]*cs[s][1]},o[3];
-  dc_instance_to_view(b,cam,w,o);
+  {const float x_=w[0]-cam->tx,y_=w[1]-cam->ty,z_=w[2]-cam->tz;o[0]=b[0]*x_+b[1]*y_+b[2]*z_;o[1]=b[3]*x_+b[4]*y_+b[5]*z_;o[2]=b[6]*x_+b[7]*y_+b[8]*z_+b[9];}  /* dc_instance_to_view inline */
   v[k][s]=(dc_clip_vertex){o[0],o[1],o[2],(w[0]-base_u)*(1.f/TILE_M)+drift,(w[2]-base_v)*(1.f/TILE_M)+2.f*drift,
                            colour(grid,(w[0]-start[0])*(1.f/CELL_M),(w[2]-start[2])*(1.f/CELL_M))};
   /* projected once: in front of the near plane and within the guard band, the
@@ -143,7 +143,7 @@ int dc_level_ocean_draw(dc_goal_runtime *rt,const dc_instance_camera *cam,const 
   for(k=0;k<8;++k)out[k]=in[k];
   pvr_dr_commit(out);}
  for(k=0;k+1<RINGS;++k)for(s=0;s<SECTORS;++s){
-  unsigned n=(s+1u)%SECTORS,t;
+  unsigned n=s+1u==SECTORS?0u:s+1u,t;  /* not %: SECTORS is no power of two, a library divide */
   const unsigned corner[2][3][2]={{{k,s},{k+1u,s},{k+1u,n}},{{k,s},{k+1u,n},{k,n}}};
   for(t=0;t<(k?2u:1u);++t){
    dc_clip_vertex poly[DC_RENDER_CLIP_CAP],tri[3];int count,fan,j;

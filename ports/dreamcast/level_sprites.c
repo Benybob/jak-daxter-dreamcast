@@ -157,7 +157,7 @@ int dc_level_sprites_draw(dc_goal_runtime *rt,const dc_instance_camera *cam){
     /* group 1 is the HUD's (screen space); a world sprite's matrix only turns its fog off */
     (void)matrix;if(i>=group0){++dc_level_sprite_metrics.screen;continue;}
     w[0]=s[0]/4096.f;w[1]=s[1]/4096.f;w[2]=s[2]/4096.f;
-    dc_instance_to_view(b,cam,w,o);
+    {const float x_=w[0]-cam->tx,y_=w[1]-cam->ty,z_=w[2]-cam->tz;o[0]=b[0]*x_+b[1]*y_+b[2]*z_;o[1]=b[3]*x_+b[4]*y_+b[5]*z_;o[2]=b[6]*x_+b[7]*y_+b[8]*z_+b[9];}  /* dc_instance_to_view inline */
     if(o[2]<DC_SCENE_NEAR*4.f){++dc_level_sprite_metrics.behind;continue;}
     half_x=0.5f*s[3]/4096.f*k;half_y=0.5f*s[7]/4096.f*k;
     /* rot in 65,536ths of a turn (sprite.gc deg-to-rad); the SH-4's fsca, not libm */

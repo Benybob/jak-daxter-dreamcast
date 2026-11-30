@@ -3216,3 +3216,30 @@ always inlined.
 | lavatube-start | 21.0 | 18.4 | 39.4 |
 | citadel-start | 51.6 | 21.7 | 73.3 |
 | finalboss-start | 13.6 | 14.9 | 28.5 |
+
+### Ocean and sprites without per-element calls (2026-11-30)
+
+**Sandover 46.4 -> 46.3 ms.**
+
+The ocean's triangle loop took the next sector as `(s+1)%SECTORS`, a library
+divide a triangle (SECTORS is no power of two); it is a compare now. The
+ocean's vertices and each world sprite used `dc_instance_to_view` (another
+file) as a call; the same arithmetic is inline.
+
+| continue point | logic ms | draw ms | frame ms |
+|---|---|---|---|
+| beach-start | 17.3 | 10.8 | 28.1 |
+| jungle-start | 50.1 | 38.6 | 88.6 |
+| misty-start | 30.9 | 28.7 | 59.6 |
+| firecanyon-start | 15.6 | 18.2 | 33.8 |
+| village2-start | 32.8 | 32.3 | 65.2 |
+| sunken-start | 53.9 | 29.4 | 83.3 |
+| swamp-start | 24.0 | 18.8 | 42.8 |
+| rolling-start | 16.3 | 13.7 | 30.0 |
+| ogre-start | 21.2 | 17.5 | 38.7 |
+| village3-start | 37.2 | 26.4 | 63.7 |
+| snow-start | 34.9 | 18.4 | 53.7 |
+| robocave-start | 57.6 | 33.6 | 91.1 |
+| lavatube-start | 21.0 | 18.4 | 39.4 |
+| citadel-start | 51.6 | 21.7 | 73.4 |
+| finalboss-start | 13.6 | 14.9 | 28.6 |
