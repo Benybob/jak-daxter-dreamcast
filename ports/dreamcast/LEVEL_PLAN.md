@@ -3129,3 +3129,31 @@ recreate the output folder).
 | lavatube-start | 21.0 | 20.1 | 41.1 |
 | citadel-start | 51.5 | 24.2 | 75.7 |
 | finalboss-start | 13.6 | 17.2 | 30.8 |
+
+### Scenery bounds test inline (2026-11-30)
+
+**Sandover 47.8 -> 47.5 ms; Jungle 92.0 -> 91.5, Village 2 67.5 -> 66.6 ms.**
+
+The instance pass called `dc_instance_to_view` (another file) for every
+geometry's bounding sphere in every list, and `clearly_outside` for every
+vertex outside the guard band, as calls: 0.66% and 0.57% of a Sandover frame.
+The view transform is written inline (the same arithmetic) and
+`clearly_outside` is always inlined.
+
+| continue point | logic ms | draw ms | frame ms |
+|---|---|---|---|
+| beach-start | 17.3 | 12.1 | 29.4 |
+| jungle-start | 50.0 | 41.4 | 91.5 |
+| misty-start | 30.9 | 31.3 | 62.2 |
+| firecanyon-start | 15.8 | 20.0 | 35.7 |
+| village2-start | 32.8 | 33.7 | 66.6 |
+| sunken-start | 53.5 | 31.0 | 84.5 |
+| swamp-start | 24.0 | 20.3 | 44.3 |
+| rolling-start | 16.3 | 14.9 | 31.2 |
+| ogre-start | 21.3 | 18.6 | 39.9 |
+| village3-start | 37.2 | 28.9 | 66.1 |
+| snow-start | 34.4 | 23.3 | 60.6 |
+| robocave-start | 57.6 | 35.4 | 92.9 |
+| lavatube-start | 21.1 | 19.6 | 40.7 |
+| citadel-start | 51.6 | 23.6 | 75.2 |
+| finalboss-start | 13.6 | 17.0 | 30.6 |

@@ -239,7 +239,7 @@ static inline void emit_cached(pvr_dr_state_t *state,const struct vertex_cache *
  * single-precision test (render_frustum.c outside()): three corners outside one
  * plane are a triangle the clipper returns empty. A vertex the clipper would
  * refuse as out of range, or would decide in binary64, reports no plane. */
-static uint32_t clearly_outside(float x,float y,float z) {
+static inline __attribute__((always_inline)) uint32_t clearly_outside(float x,float y,float z) {
  uint32_t mask=z<DC_SCENE_NEAR;unsigned plane;
  if(!dc_float_within(x,4000000.f)||!dc_float_within(y,4000000.f)||!dc_float_within(z,4000000.f))return 0;
  for(plane=1;plane<5;++plane){float a,b2;
@@ -284,7 +284,9 @@ static int draw(const dc_instance_package *pkg,const dc_instance_camera *cam,flo
    }
    if(pkg->bounds){const float *s=pkg->bounds[g];float w[3],c[3],r0,r1,r2;
     w[0]=s[0]*m[0]+s[1]*m[3]+s[2]*m[6]+m[9];w[1]=s[0]*m[1]+s[1]*m[4]+s[2]*m[7]+m[10];w[2]=s[0]*m[2]+s[1]*m[5]+s[2]*m[8]+m[11];
-    dc_instance_to_view(b,cam,w,c);
+    /* dc_instance_to_view's arithmetic, inline (AI-assisted): a call per geometry */
+    {const float x=w[0]-cam->tx,y=w[1]-cam->ty,z=w[2]-cam->tz;
+     c[0]=b[0]*x+b[1]*y+b[2]*z;c[1]=b[3]*x+b[4]*y+b[5]*z;c[2]=b[6]*x+b[7]*y+b[8]*z+b[9];}
     r0=m[0]*m[0]+m[1]*m[1]+m[2]*m[2];r1=m[3]*m[3]+m[4]*m[4]+m[5]*m[5];r2=m[6]*m[6]+m[7]*m[7]+m[8]*m[8];
     if(r1>r0){r0=r1;}
     if(r2>r0){r0=r2;}
