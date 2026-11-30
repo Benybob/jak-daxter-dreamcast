@@ -327,7 +327,7 @@ void dc_level_models_close(void){
 }
 
 /* GOAL memory reads: 0 for anything that does not resolve. */
-static uint32_t rd(dc_goal_runtime *rt,uint32_t at){
+static inline uint32_t rd(dc_goal_runtime *rt,uint32_t at){
  const void *p=dc_goal_resolve(rt,at,4);return p?dc_goal_load_word(p):0;
 }
 static int ptr(dc_goal_runtime *rt,uint32_t v){return v>4u && v!=rt->s7 && !(v&3u);}
@@ -389,6 +389,21 @@ static void fate(unsigned n,int index,uint32_t what,const float *o){
  if(o){dc_level_model_fates.row[n].origin[0]=o[0]/4096.f;dc_level_model_fates.row[n].origin[1]=o[1]/4096.f;dc_level_model_fates.row[n].origin[2]=o[2]/4096.f;}
 }
 volatile uint32_t dc_level_models_was_drawn=1,dc_level_models_undrawn;
+/* Whether a type descends from process-drawable, remembered by the type's
+ * address while no type is defined (dc_goal_type_generation) and the
+ * ancestor is the same (AI-assisted): the walk asks for every node of the
+ * process tree each frame. The node's own type tag is still read and checked
+ * by dc_goal_type_of. */
+static struct {uint32_t type,ancestor,generation,answer;} drawable_memo[32];
+static int is_drawable_type(dc_goal_runtime *rt,uint32_t type,uint32_t ancestor){
+ unsigned slot=(type>>4^type>>9)&31u;int answer;
+ if(drawable_memo[slot].type==type && drawable_memo[slot].ancestor==ancestor &&
+    drawable_memo[slot].generation==dc_goal_type_generation)return (int)drawable_memo[slot].answer;
+ answer=dc_goal_is_subtype(rt,type,ancestor);
+ if(rt->error==DC_GOAL_OK){drawable_memo[slot].type=type;drawable_memo[slot].ancestor=ancestor;
+  drawable_memo[slot].generation=dc_goal_type_generation;drawable_memo[slot].answer=(uint32_t)answer;}
+ return answer;
+}
 int dc_level_models_frame(dc_goal_runtime *rt,const dc_instance_camera *cam){
  enum dc_goal_error prior=rt->error;
  uint32_t stack[WALK_DEPTH],pd=named(rt,"process-drawable"),dc=named(rt,"draw-control"),root=named(rt,"*active-pool*");
@@ -404,7 +419,8 @@ int dc_level_models_frame(dc_goal_runtime *rt,const dc_instance_camera *cam){
   /* brother, then child */
   next=rd(rt,node+12u);if(ptr(rt,next) && (next=rd(rt,next)) && ptr(rt,next) && depth<WALK_DEPTH)stack[depth++]=next;
   next=rd(rt,node+16u);if(ptr(rt,next) && (next=rd(rt,next)) && ptr(rt,next) && depth<WALK_DEPTH)stack[depth++]=next;
-  if(!dc_goal_is_subtype(rt,dc_goal_type_of(rt,node),pd)){rt->error=DC_GOAL_OK;continue;}
+  {const uint32_t type=dc_goal_type_of(rt,node);
+   if(!type || !is_drawable_type(rt,type,pd)){rt->error=DC_GOAL_OK;continue;}}
   draw=rd(rt,node+116u);
   if(!ptr(rt,draw) || rd(rt,draw-4u)!=dc)continue;
   ++drawables;
@@ -492,7 +508,7 @@ static int joints(dc_goal_runtime *rt,model *m,uint32_t proc,const float b[10],c
 }
 
 /* A vertex's view position: the weighted sum of its joints' transforms. */
-static void skin(const model *m,uint32_t i,float o[3]){
+static inline __attribute__((always_inline)) void skin(const model *m,uint32_t i,float o[3]){
  const dsk_vertex *v=&m->v[i];float p[3];unsigned k;
  const unsigned w[3]={v->weight[0],v->weight[1],255u-v->weight[0]-v->weight[1]};
  o[0]=o[1]=o[2]=0;
@@ -519,7 +535,7 @@ static unsigned outside_planes(float x,float y,float z){
  return (unsigned)(z<DC_SCENE_NEAR)|plane_out(ax,z320,2u)|plane_out(-ax,z320,4u)|plane_out(-ay,260.f*z,8u)|plane_out(ay,220.f*z,16u);
 }
 /* One vertex skinned, tested and, inside the guard band, projected. */
-static void project(const model *m,uint32_t i){
+static inline __attribute__((always_inline)) void project(const model *m,uint32_t i){
  float o[3];
  skin(m,i,o);++dc_level_model_metrics.skinned_verts;
  if(o[2]>=DC_SCENE_NEAR&&o[2]<=4e6f){float inv=1.f/o[2],px=320.f+390.f*o[0]*inv,py=260.f-390.f*o[1]*inv;

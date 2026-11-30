@@ -3157,3 +3157,34 @@ The view transform is written inline (the same arithmetic) and
 | lavatube-start | 21.1 | 19.6 | 40.7 |
 | citadel-start | 51.6 | 23.6 | 75.2 |
 | finalboss-start | 13.6 | 17.0 | 30.6 |
+
+### Model vertices inline (2026-11-30)
+
+**Sandover 47.5 -> 46.5 ms (draw 22.0 -> 21.1); Jungle 91.5 -> 88.8, Misty
+62.2 -> 59.7, Firecanyon 35.7 -> 33.8, Beach 29.4 -> 28.1 ms.**
+
+`dc_level_models_draw` called `project` for each vertex a triangle first
+needs, and `project` called `skin`: two calls a vertex, each saving and
+reloading registers around the loop's state. Both are now always inlined, as
+is the frame walk's `rd`. The walk also remembers whether a node's type
+descends from process-drawable (keyed by the type and
+`dc_goal_type_generation`, so any new type asks again; the node's tag is
+still read and checked each frame).
+
+| continue point | logic ms | draw ms | frame ms |
+|---|---|---|---|
+| beach-start | 17.3 | 10.8 | 28.1 |
+| jungle-start | 50.0 | 38.8 | 88.8 |
+| misty-start | 30.9 | 28.8 | 59.7 |
+| firecanyon-start | 15.5 | 18.3 | 33.8 |
+| village2-start | 32.8 | 32.3 | 65.1 |
+| sunken-start | 53.2 | 30.2 | 83.5 |
+| swamp-start | 24.0 | 18.8 | 42.8 |
+| rolling-start | 16.2 | 13.7 | 29.9 |
+| ogre-start | 21.2 | 17.5 | 38.8 |
+| village3-start | 37.2 | 27.6 | 64.8 |
+| snow-start | 34.8 | 18.4 | 54.0 |
+| robocave-start | 57.6 | 33.7 | 91.3 |
+| lavatube-start | 21.0 | 18.4 | 39.4 |
+| citadel-start | 51.6 | 21.6 | 73.2 |
+| finalboss-start | 13.6 | 14.9 | 28.5 |
