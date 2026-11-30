@@ -3063,3 +3063,31 @@ are initialised in place without the registry seeing it.
 | lavatube-start | 21.1 | 20.1 | 41.3 |
 | citadel-start | 52.1 | 24.3 | 76.3 |
 | finalboss-start | 13.8 | 17.2 | 31.0 |
+
+### Collision cache copies inline (2026-11-29)
+
+**Sandover 48.3 -> 48.1 ms.**
+
+The same `-fno-builtin` library calls in the collision cache: method 32's
+fragment and instance reads (`m32_f`, `m32_w`, `m32_h`) were `__builtin_memcpy`s
+of unknown alignment, which the SH-4 cannot do as one load, so GCC called
+`memcpy` for each; they now say the MIPS loads' alignment. The direct entries
+of methods 26, 27, 29 and 32 use builtins for their small copies too.
+
+| continue point | logic ms | draw ms | frame ms |
+|---|---|---|---|
+| beach-start | 17.4 | 12.1 | 29.6 |
+| jungle-start | 50.3 | 42.9 | 93.1 |
+| misty-start | 31.2 | 31.7 | 62.9 |
+| firecanyon-start | 15.6 | 20.7 | 36.3 |
+| village2-start | 33.0 | 34.8 | 67.7 |
+| sunken-start | 53.6 | 31.4 | 85.0 |
+| swamp-start | 24.1 | 20.6 | 44.8 |
+| rolling-start | 16.4 | 15.2 | 31.5 |
+| ogre-start | 21.4 | 19.1 | 40.6 |
+| village3-start | 37.4 | 29.2 | 66.6 |
+| snow-start | 36.0 | 26.4 | 60.4 |
+| robocave-start | 57.8 | 36.0 | 93.8 |
+| lavatube-start | 21.1 | 20.1 | 41.2 |
+| citadel-start | 51.8 | 24.3 | 76.1 |
+| finalboss-start | 13.7 | 17.2 | 30.9 |

@@ -122,9 +122,9 @@ namespace method_32_collide_cache {
 constexpr u32 M32_CHECKED = 256;
 static volatile float m32_one = 1.f;  /* vf0.w, a value: x * 1 is not folded to x */
 static u8 m32_mine[256 * 32] __attribute__((aligned(16)));
-static inline float m32_f(u32 at) { float f; __builtin_memcpy(&f, (const void*)(uintptr_t)at, 4); return f; }
-static inline s32 m32_w(u32 at) { s32 w; __builtin_memcpy(&w, (const void*)(uintptr_t)at, 4); return w; }
-static inline s32 m32_h(u32 at) { s16 h; __builtin_memcpy(&h, (const void*)(uintptr_t)at, 2); return h; }
+static inline float m32_f(u32 at) { float f; __builtin_memcpy(&f, __builtin_assume_aligned((const void*)(uintptr_t)at, 4), 4); return f; }
+static inline s32 m32_w(u32 at) { s32 w; __builtin_memcpy(&w, __builtin_assume_aligned((const void*)(uintptr_t)at, 4), 4); return w; }
+static inline s32 m32_h(u32 at) { s16 h; __builtin_memcpy(&h, __builtin_assume_aligned((const void*)(uintptr_t)at, 2), 2); return h; }
 /* Writes the vertices to out; returns the bytes written and vi1's end value. */
 static u32 m32_frag(u32 frag, u32 inst, bool matrix, u8* out, u32* vi1_end);
 static u32 m32_run(ExecutionContext* c, u8* out, u32* vi1_end) {
@@ -810,19 +810,19 @@ static bool direct(const u64* args, u64* result) {
   if (dc_m26_checked < 64) return false;
   const u32 cc = (u32)args[0], mesh = (u32)args[1], max = *max_tri_count;
   u32 first, spad;
-  memcpy(&first, (const void*)(uintptr_t)cc, 4);
+  __builtin_memcpy(&first, (const void*)(uintptr_t)cc, 4);
   if ((s32)(max - first) < 0) return false;
   s32 lo[4], hi[4];
-  memcpy(lo, (const void*)(uintptr_t)(cc + 60), 16);
-  memcpy(hi, (const void*)(uintptr_t)(cc + 76), 16);
-  memcpy(&spad, cache.fake_scratchpad_data, 4);
+  __builtin_memcpy(lo, (const void*)(uintptr_t)(cc + 60), 16);
+  __builtin_memcpy(hi, (const void*)(uintptr_t)(cc + 76), 16);
+  __builtin_memcpy(&spad, cache.fake_scratchpad_data, 4);
   const u32 base = *(const u32*)(uintptr_t)mesh;
   const u32 strips = base + 16u * *(const u8*)(uintptr_t)(mesh + 25);
   const u32 pats = *(const u32*)(uintptr_t)(mesh + 4);
   const u32 patidx = strips + *(const u16*)(uintptr_t)(mesh + 8);
   const u32 n = m27_walk(spad, 0, strips, pats, patidx, *(const u32*)(uintptr_t)(cc + 8), first, max,
                          cc + 4908 + 64 * first, lo, hi);
-  memcpy((void*)(uintptr_t)cc, &n, 4);
+  __builtin_memcpy((void*)(uintptr_t)cc, &n, 4);
   *result = 0;
   return true;
 }
@@ -1453,14 +1453,14 @@ static bool direct(const u64* args, u64* result) {
       ((const u32*)(uintptr_t)fn)[1] != 0x00090009u || ((const u32*)(uintptr_t)fn)[2] != m29_entry)
     return false;
   u32 first, spad, work;
-  memcpy(&first, (const void*)(uintptr_t)cc, 4);
+  __builtin_memcpy(&first, (const void*)(uintptr_t)cc, 4);
   if ((s32)(max - first) < 0) return false;
   if (!method_29_collide_cache::native(mesh)) return false;
-  memcpy(&work, cache.collide_work, 4);
+  __builtin_memcpy(&work, cache.collide_work, 4);
   s32 lo[4], hi[4];
-  memcpy(lo, (const void*)(uintptr_t)(work + 16), 16);
-  memcpy(hi, (const void*)(uintptr_t)(work + 32), 16);
-  memcpy(&spad, cache.fake_scratchpad_data, 4);
+  __builtin_memcpy(lo, (const void*)(uintptr_t)(work + 16), 16);
+  __builtin_memcpy(hi, (const void*)(uintptr_t)(work + 32), 16);
+  __builtin_memcpy(&spad, cache.fake_scratchpad_data, 4);
   const u32 base = *(const u32*)(uintptr_t)mesh;
   const u32 strips = base + 16u * *(const u8*)(uintptr_t)(mesh + 25);
   const u32 pats = *(const u32*)(uintptr_t)(mesh + 4);
@@ -1468,7 +1468,7 @@ static bool direct(const u64* args, u64* result) {
   const u32 n = m27_walk(spad, 4096, strips, pats, patidx, *(const u32*)(uintptr_t)(cc + 8), first, max,
                          cc + 4908 + 64 * first, lo, hi);
   ++dc_m27_calls;
-  memcpy((void*)(uintptr_t)cc, &n, 4);
+  __builtin_memcpy((void*)(uintptr_t)cc, &n, 4);
   *result = 0;
   return true;
 }
@@ -1805,8 +1805,8 @@ struct Cache {
 bool native(u32 mesh) {
   if (dc_m29_checked < 64) return false;
   u32 work, spad;
-  memcpy(&work, cache.collide_work, 4);
-  memcpy(&spad, cache.fake_scratchpad_data, 4);
+  __builtin_memcpy(&work, cache.collide_work, 4);
+  __builtin_memcpy(&spad, cache.fake_scratchpad_data, 4);
   m29_transform(work, spad, *(const u8*)(uintptr_t)(mesh + 24));
   return true;
 }
