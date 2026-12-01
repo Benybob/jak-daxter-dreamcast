@@ -52,13 +52,14 @@ TEXTURE_ARGB1555 = 1
 TEXTURE_ARGB4444 = 3
 # Twiddled ARGB1555 full-codebook VQ (vq_texture.py, TEXTURES.md): a 2,048-byte
 # codebook of 2x2 blocks, then a byte a block. Only when VQ_TEXTURE_SIZE is set
-# (make_level_render_assets.py --vq 128): a square opaque or masked base map
-# whose source reaches that size is baked there and compressed (a 128-pixel
-# map is 6,144 bytes, less than a 64-pixel ARGB1555 map's 8,192); every other
-# map stays as before. 0 keeps every package byte-identical. (AI-assisted)
+# (make_level_render_assets.py --vq 256): an opaque or masked base map whose
+# source has more pixels on a side than the raw cap keeps is baked at up to
+# VQ_TEXTURE_SIZE a side and compressed (a 128-pixel square is 6,144 bytes,
+# less than a 64-pixel ARGB1555 map's 8,192; a 256 by 128 map 10,240); every
+# other map stays as before. 0 keeps every package byte-identical. (AI-assisted)
 TEXTURE_VQ_ARGB1555 = 4
 VQ_TEXTURE_SIZE = 0
-VQ_MAX_TEXTURE_SIZE = 128
+VQ_MAX_TEXTURE_SIZE = 256
 TEXTURE_STRENGTH_U8 = 2
 ABSENT_TEXTURE = 0xFFFFFFFF
 # Header value 1: world-space float32 normals, each unit length or all zeros.
@@ -1011,7 +1012,7 @@ def _texture_record_ok(texture, pixel_blob, unpadded):
     width = texture["width"]
     height = texture["height"]
     if texture["format"] == TEXTURE_VQ_ARGB1555:
-        if width != height or not MIN_TEXTURE_SIZE <= width <= VQ_MAX_TEXTURE_SIZE or width & (width - 1):
+        if any(not MIN_TEXTURE_SIZE <= side <= VQ_MAX_TEXTURE_SIZE or side & (side - 1) for side in (width, height)):
             return False
         if texture["pixel_bytes"] != (2048 + width * height // 4 + 31) & ~31:
             return False
@@ -1758,7 +1759,7 @@ def _material_for(doc, binary, primitive, texture_size, state):
         vq = None
         if VQ_TEXTURE_SIZE and image_id is not None:
             width, height, pixels = texture_pixels(doc, binary, image_id, mode, cutoff, VQ_TEXTURE_SIZE)
-            if width == height == VQ_TEXTURE_SIZE:
+            if max(width, height) > texture_size:
                 import vq_texture
                 vq, _quality = vq_texture.encode(pixels, width, height)
         if vq is not None:

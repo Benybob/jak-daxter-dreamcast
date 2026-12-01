@@ -7,8 +7,10 @@ import sys
 import tempfile
 
 def payload_size(width,height):
-    if width!=height or width<8 or width>512 or width&(width-1):
-        raise ValueError('VQ currently requires square power-of-two textures from 8 to 512')
+    # Rectangles too (AI-assisted): a codebook vector is four consecutive
+    # twiddled pixels, a 2x2 block in any power-of-two layout.
+    if any(side<8 or side>512 or side&(side-1) for side in (width,height)):
+        raise ValueError('VQ requires power-of-two sides from 8 to 512')
     return (2048+width*height//4+31)&~31
 
 def decode(data,width,height):

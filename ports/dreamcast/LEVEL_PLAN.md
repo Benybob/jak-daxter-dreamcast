@@ -3375,3 +3375,67 @@ Every level's checks: 0 mismatches, frames the same or a little faster.
 | lavatube-start | 21.1 | 18.3 | 39.3 |
 | citadel-start | 51.6 | 21.5 | 73.1 |
 | finalboss-start | 13.6 | 14.7 | 28.3 |
+
+### VQ to 256 pixels and rectangles; no VRAM cache for collision (2026-12-01)
+
+**779 maps across the 19 levels now draw past the 64-pixel cap, in 860 KB
+less texture VRAM than before VQ; frames unchanged.**
+
+The levels hold only 33 square sources of 256 pixels but 300 rectangular
+ones of 128 or more (256 by 128, 128 by 64...), which the square-only VQ
+left at 64. A codebook vector is four consecutive twiddled pixels, a 2x2
+block in any power-of-two layout, so `vq_texture.py`, the DRM2 checks in
+`prepare_render_sectors.py`, `render_package.c` and `render_gpu.c` now take
+power-of-two sides of 8 to 256, square or not (payload
+`(2048 + w*h/4 + 31) & ~31`: a 256 by 128 map is 10,240 bytes), and a map is
+VQ whenever its source has more pixels on a side than the raw cap keeps.
+Restaged with `--vq 256` (Sandover's fence posts show their grain). Every
+level's checks: 0 mismatches.
+
+| level | before VQ | VQ 256 | VQ maps |
+|---|---|---|---|
+| BEACH | 502,016 | 502,016 | 46 |
+| CITADEL | 683,392 | 640,384 | 61 |
+| DARKCAVE | 315,392 | 248,832 | 34 |
+| FINALBOS | 178,688 | 140,800 | 18 |
+| FIRECANY | 241,920 | 232,704 | 25 |
+| JUNGLE | 566,272 | 495,104 | 52 |
+| LAVATUBE | 319,872 | 271,744 | 36 |
+| MAINCAVE | 416,896 | 340,096 | 41 |
+| MISTY | 459,648 | 437,120 | 40 |
+| OGRE | 295,552 | 305,792 | 29 |
+| ROBOCAVE | 472,320 | 366,848 | 49 |
+| ROLLING | 383,104 | 364,160 | 35 |
+| SNOW | 535,808 | 481,536 | 45 |
+| SUNKEN | 428,544 | 342,528 | 43 |
+| SUNKENB | 414,080 | 327,040 | 44 |
+| SWAMP | 392,576 | 380,288 | 34 |
+| VILLAGE2 | 770,304 | 722,176 | 51 |
+| VILLAGE3 | 577,920 | 580,992 | 38 |
+| VILLAGE1 | 713,216 | 629,376 | 58 |
+| total | 8,667,520 | 7,809,536 | 779 |
+
+Tried and dropped: method 32's fragment vertices cached in VRAM (128 slots,
+about 540 KB, where the KOS heap had no room): 95% of calls hit and the
+first 256 hits matched, but Robot Cave went from 90.8 to 93.3 ms and Sandover
+from 46.2 to 46.6: Flycast reads VRAM from the SH-4 through its slower
+memory handlers, so copying a cached fragment cost more than unpacking it.
+VRAM stays for the PVR's own data.
+
+| continue point | logic ms | draw ms | frame ms |
+|---|---|---|---|
+| beach-start | 17.3 | 10.7 | 28.0 |
+| jungle-start | 50.0 | 38.1 | 88.1 |
+| misty-start | 30.8 | 28.4 | 59.3 |
+| firecanyon-start | 15.6 | 18.1 | 33.8 |
+| village2-start | 32.8 | 32.2 | 65.0 |
+| sunken-start | 53.8 | 29.3 | 83.1 |
+| swamp-start | 24.1 | 18.7 | 42.7 |
+| rolling-start | 16.3 | 13.6 | 29.9 |
+| ogre-start | 21.3 | 17.4 | 38.7 |
+| village3-start | 37.2 | 26.2 | 63.4 |
+| snow-start | 34.6 | 18.3 | 53.0 |
+| robocave-start | 57.5 | 33.3 | 90.9 |
+| lavatube-start | 21.1 | 18.3 | 39.3 |
+| citadel-start | 51.6 | 21.5 | 73.1 |
+| finalboss-start | 13.6 | 14.7 | 28.3 |

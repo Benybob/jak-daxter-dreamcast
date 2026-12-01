@@ -48,7 +48,9 @@ class VQTest(unittest.TestCase):
 
     def test_vq_bounded_dimensions_and_payload(self):
         self.assertEqual(payload_size(128,128),6144)
-        for width,height in [(0,0),(4,4),(8,16),(7,7),(1024,1024)]:
+        self.assertEqual(payload_size(256,128),10240)  # rectangles: a byte a 2x2 block of any power-of-two layout
+        self.assertEqual(payload_size(8,16),2080)
+        for width,height in [(0,0),(4,4),(7,7),(8,12),(1024,1024)]:
             with self.assertRaises(ValueError): payload_size(width,height)
         with self.assertRaises(ValueError): decode(b'\0'*2048,8,8)
         with self.assertRaises(ValueError): encode(b'',8,8)

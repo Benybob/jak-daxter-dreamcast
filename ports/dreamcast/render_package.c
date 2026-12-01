@@ -118,10 +118,11 @@ static const char *tables_check(const dc_render_catalog *c) {
   dc_render_texture t;const unsigned char *d=p+HEADER+i*16u;uint32_t size;
   t.bytes=u32(d+4);t.width=u16(d+8);t.height=u16(d+10);t.format=u32(d+12);
   /* format 4: twiddled ARGB1555 full-codebook VQ (prepare_render_sectors.py
-   * --vq), square up to 128: a 2,048-byte codebook and a byte a 2x2 block,
-   * padded to 32 bytes (AI-assisted) */
+   * --vq), power-of-two sides up to 256: a 2,048-byte codebook and a byte a
+   * 2x2 block, padded to 32 bytes (AI-assisted) */
   if(t.format==4u){
-   if(t.width!=t.height||t.width<8u||t.width>128u||(t.width&(t.width-1u)))return "render texture dimensions";
+   if(t.width<8u||t.width>256u||t.height<8u||t.height>256u||(t.width&(t.width-1u))||(t.height&(t.height-1u)))
+    return "render texture dimensions";
    size=(2048u+t.width*t.height/4u+31u)&~31u;
   }else{
   if((t.format<1u||t.format>3u)||t.width<8u||t.width>64u||t.height<8u||t.height>64u
