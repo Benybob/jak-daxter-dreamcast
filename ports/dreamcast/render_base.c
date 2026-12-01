@@ -44,12 +44,13 @@ const char *dc_render_base_bank_make(const dc_render_catalog *catalog,const dc_r
    dc_render_texture texture;
    if(!gpu||material.base_texture>=gpu->count||!gpu->slots[material.base_texture]||
       !dc_render_texture_get(catalog,material.base_texture,&texture)||
-      ((material.base_flags&BLEND)?texture.format!=3u:(texture.format!=1u&&texture.format!=4u))){error="base texture role";goto fail;}
+      ((material.base_flags&BLEND)?texture.format!=3u:(texture.format!=1u&&texture.format!=4u&&texture.format!=5u))){error="base texture role";goto fail;}
    /* format 4 is VQ: the PVR reads the codebook and indices itself (AI-assisted) */
    pvr_poly_cxt_txr(&context,list,((material.base_flags&BLEND)?PVR_TXRFMT_ARGB4444:PVR_TXRFMT_ARGB1555)|PVR_TXRFMT_TWIDDLED|
-     (texture.format==4u?PVR_TXRFMT_VQ_ENABLE:0),
+     (texture.format>=4u?PVR_TXRFMT_VQ_ENABLE:0),
      texture.width,texture.height,gpu->slots[material.base_texture],(material.base_flags&NEAREST)?PVR_FILTER_NONE:PVR_FILTER_BILINEAR);
    context.txr.env=PVR_TXRENV_MODULATE;
+   if(texture.format==5u)context.txr.mipmap=PVR_MIPMAP_ENABLE;  /* the chain is in the payload (AI-assisted) */
    context.txr.uv_clamp=((material.base_flags&CLAMP_U)?PVR_UVCLAMP_U:0)|((material.base_flags&CLAMP_V)?PVR_UVCLAMP_V:0);
    context.txr.uv_flip=((material.base_flags&MIRROR_U)?PVR_UVFLIP_U:0)|((material.base_flags&MIRROR_V)?PVR_UVFLIP_V:0);
   }

@@ -58,6 +58,10 @@ TEXTURE_ARGB4444 = 3
 # less than a 64-pixel ARGB1555 map's 8,192; a 256 by 128 map 10,240); every
 # other map stays as before. 0 keeps every package byte-identical. (AI-assisted)
 TEXTURE_VQ_ARGB1555 = 4
+# Square VQ with its mipmaps (vq_texture.encode_mipmapped): every level from 8
+# pixels up baked from the source as the top one is, the 4, 2 and 1 levels
+# averaged from the 8. The PVR mipmaps square maps only; rectangles stay 4.
+TEXTURE_VQ_MIP_ARGB1555 = 5
 VQ_TEXTURE_SIZE = 0
 VQ_MAX_TEXTURE_SIZE = 256
 TEXTURE_STRENGTH_U8 = 2
@@ -1011,6 +1015,14 @@ def _interval_overlap(a0, a1, b0, b1):
 def _texture_record_ok(texture, pixel_blob, unpadded):
     width = texture["width"]
     height = texture["height"]
+    if texture["format"] == TEXTURE_VQ_MIP_ARGB1555:
+        import vq_texture
+        if width != height or not MIN_TEXTURE_SIZE <= width <= VQ_MAX_TEXTURE_SIZE or width & (width - 1):
+            return False
+        if texture["pixel_bytes"] != vq_texture.mip_payload_size(width):
+            return False
+        end = texture["pixel_offset"] + texture["pixel_bytes"]
+        return 0 <= texture["pixel_offset"] and end <= unpadded and end <= len(pixel_blob)
     if texture["format"] == TEXTURE_VQ_ARGB1555:
         if any(not MIN_TEXTURE_SIZE <= side <= VQ_MAX_TEXTURE_SIZE or side & (side - 1) for side in (width, height)):
             return False
@@ -1063,7 +1075,7 @@ def _material_ok(material, textures):
     if not _unit_range(material["alpha_cutoff"]):
         return False
     base = material["base_texture"]
-    base_formats = (TEXTURE_ARGB4444,) if flags & FLAG_BLEND else (TEXTURE_ARGB1555, TEXTURE_VQ_ARGB1555)
+    base_formats = (TEXTURE_ARGB4444,) if flags & FLAG_BLEND else (TEXTURE_ARGB1555, TEXTURE_VQ_ARGB1555, TEXTURE_VQ_MIP_ARGB1555)
     if not 0 <= base < len(textures) or textures[base]["format"] not in base_formats:
         return False
     strength = material["strength_texture"]
@@ -1762,7 +1774,16 @@ def _material_for(doc, binary, primitive, texture_size, state):
             if max(width, height) > texture_size:
                 import vq_texture
                 vq, _quality = vq_texture.encode(pixels, width, height)
-        if vq is not None:
+        if vq is not None and width == height:
+            import vq_texture
+            levels = {}
+            side = 8
+            while side <= width:
+                levels[side] = texture_pixels(doc, binary, image_id, mode, cutoff, side)[2]
+                side *= 2
+            mipped = vq_texture.encode_mipmapped(levels)
+            base_index = _register_texture(state, base_key, width, height, mipped, TEXTURE_VQ_MIP_ARGB1555)
+        elif vq is not None:
             base_index = _register_texture(state, base_key, width, height, vq, TEXTURE_VQ_ARGB1555)
         else:
             width, height, pixels = texture_pixels(doc, binary, image_id, mode, cutoff, texture_size)

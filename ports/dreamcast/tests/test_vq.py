@@ -46,6 +46,19 @@ class VQTest(unittest.TestCase):
         self.assertEqual(quality['alpha_mismatches'],0)
         self.assertGreater(quality['rgb5_mse'],0)
 
+    def test_vq_mipmapped_payload(self):
+        from vq_texture import mip_payload_size, average_blocks, encode_mipmapped
+        # codebook, six bytes, then 1x1, 2x2, ... indices (the PVR's VQ mip offsets)
+        self.assertEqual(mip_payload_size(8),2080)
+        self.assertEqual(mip_payload_size(128),7520)
+        with self.assertRaises(ValueError): mip_payload_size(12)
+        # a twiddled 2x2 block averages to one pixel: alpha by majority
+        self.assertEqual(average_blocks(bytes.fromhex('ffffffffffff0000')),bytes.fromhex('f7de'))  # three opaque whites and a clear black: opaque, 23 of 31
+        import random
+        rng=random.Random(5)
+        levels={side:bytes(rng.getrandbits(8) for _ in range(side*side*2)) for side in (8,16)}
+        self.assertEqual(len(encode_mipmapped(levels)),mip_payload_size(16))
+
     def test_vq_bounded_dimensions_and_payload(self):
         self.assertEqual(payload_size(128,128),6144)
         self.assertEqual(payload_size(256,128),10240)  # rectangles: a byte a 2x2 block of any power-of-two layout

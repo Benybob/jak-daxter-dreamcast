@@ -11,10 +11,11 @@
 #if DC_JAK_RENDER_SLAB_BYTES > 2621440u || (DC_JAK_RENDER_SLAB_BYTES & 31u)
 #error Jak renderer reserve must be 32-byte aligned and at most the old slab
 #endif
-/* The arena and the renderer share 13 MiB less 16 KiB; the 16 KiB are the C
- * heap's (AI-assisted): GAME.CGO's module loads need it, and the arena ends the
- * boot with about 100 KB unused. */
-#define DC_JAK_COMBINED_BYTES (13631488u-16384u)
+/* The arena and the renderer share 13 MiB less 32 KiB; the 32 KiB are the C
+ * heap's (AI-assisted): GAME.CGO's module loads need it (object 285 came up a
+ * few hundred bytes short at 16 KiB, twice, as the renderer's code grew), and
+ * the arena ends the boot with about 85 KB unused. */
+#define DC_JAK_COMBINED_BYTES (13631488u-32768u)
 #define DC_JAK_ARENA_BYTES (DC_JAK_COMBINED_BYTES-DC_JAK_RENDER_SLAB_BYTES)
 #include <stdint.h>
 typedef struct {uint32_t borrowed,load_capacity,boot_offset;} dc_jak_memory_layout;

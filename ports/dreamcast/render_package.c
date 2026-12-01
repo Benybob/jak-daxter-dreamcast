@@ -76,7 +76,7 @@ int dc_render_material_get(const dc_render_catalog *c,uint32_t n,dc_render_mater
 static int texture_role(const dc_render_catalog *c,uint32_t slot,uint32_t format) {
  dc_render_texture t;
  /* an opaque or masked base map may be VQ (format 4) */
- return dc_render_texture_get(c,slot,&t)&&(t.format==format||(format==1u&&t.format==4u));
+ return dc_render_texture_get(c,slot,&t)&&(t.format==format||(format==1u&&(t.format==4u||t.format==5u)));
 }
 static const char *header_check(const unsigned char *p,dc_render_catalog *c) {
  static const uint32_t limits[][2]={{56,4096},{60,4096},{64,8192},{68,36},{72,SOURCE_MAX},
@@ -120,7 +120,12 @@ static const char *tables_check(const dc_render_catalog *c) {
   /* format 4: twiddled ARGB1555 full-codebook VQ (prepare_render_sectors.py
    * --vq), power-of-two sides up to 256: a 2,048-byte codebook and a byte a
    * 2x2 block, padded to 32 bytes (AI-assisted) */
-  if(t.format==4u){
+  if(t.format==5u){  /* square VQ with its mipmaps: the index bytes of every level, 1x1 first */
+   static const uint16_t mip_point[9]={0x6,0x7,0x8,0xC,0x1C,0x5C,0x15C,0x55C,0x155C};unsigned k=0;
+   if(t.width!=t.height||t.width<8u||t.width>256u||(t.width&(t.width-1u)))return "render texture dimensions";
+   while((1u<<k)<t.width)++k;
+   size=(2048u+mip_point[k]+t.width*t.width/4u+31u)&~31u;
+  }else if(t.format==4u){
    if(t.width<8u||t.width>256u||t.height<8u||t.height>256u||(t.width&(t.width-1u))||(t.height&(t.height-1u)))
     return "render texture dimensions";
    size=(2048u+t.width*t.height/4u+31u)&~31u;

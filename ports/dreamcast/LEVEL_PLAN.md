@@ -3439,3 +3439,72 @@ VRAM stays for the PVR's own data.
 | lavatube-start | 21.1 | 18.3 | 39.3 |
 | citadel-start | 51.6 | 21.5 | 73.1 |
 | finalboss-start | 13.6 | 14.7 | 28.3 |
+
+### Mipmapped VQ textures (2026-12-01)
+
+Square VQ base maps now carry their mipmaps (`DRM2` texture format 5,
+`prepare_render_sectors.py` with `--vq`): every level from 8 pixels to the
+texture's own size is baked from the source, and all levels share one
+2,048-byte codebook, encoded together (`vq_texture.encode_mipmapped`; the 1x1,
+2x2 and 4x4 levels come from averaging 2x2 blocks of the 8x8 level, with
+alpha by majority). The index bytes follow the codebook after 6 pad bytes,
+1x1 level first, as the PVR reads them. `render_package.c` checks the size
+from the PVR's mipmap offsets, and `render_base.c` turns on
+`PVR_MIPMAP_ENABLE` for format 5. Rectangular VQ maps (format 4) and
+uncompressed maps stay without mipmaps. The PVR now samples a distant or
+slanted surface from the matching smaller level instead of skipping across
+the 256-pixel map (Sandover's capture renders correctly; shimmer in motion
+is not compared yet).
+
+Texture data by level (`report.json` `texture_bytes`, 256-pixel VQ before
+and with mipmaps); the codebooks stay the same size, so the levels add a
+third of the index bytes:
+
+| level | VQ bytes | with mipmaps | change |
+|---|---|---|---|
+| BEACH | 532,288 | 576,192 | +43,904 |
+| CITADEL | 743,040 | 844,672 | +101,632 |
+| DARKCAVE | 248,832 | 283,232 | +34,400 |
+| FINALBOSS | 196,160 | 218,176 | +22,016 |
+| FIRECANYON | 275,840 | 319,744 | +43,904 |
+| JUNGLE | 585,920 | 639,456 | +53,536 |
+| LAVATUBE | 271,744 | 311,584 | +39,840 |
+| MAINCAVE | 351,360 | 389,888 | +38,528 |
+| MISTY | 484,480 | 546,272 | +61,792 |
+| OGRE | 318,080 | 371,552 | +53,472 |
+| ROBOCAVE | 412,032 | 465,696 | +53,664 |
+| ROLLING | 456,384 | 508,544 | +52,160 |
+| SNOW | 549,696 | 606,016 | +56,320 |
+| SUNKEN | 411,712 | 459,872 | +48,160 |
+| SUNKENB | 396,992 | 445,152 | +48,160 |
+| SWAMP | 408,064 | 451,968 | +43,904 |
+| VILLAGE2 | 804,672 | 854,112 | +49,440 |
+| VILLAGE3 | 609,664 | 664,512 | +54,848 |
+| VILLAGE1 | 678,016 | 723,360 | +45,344 |
+| total | 8,734,976 | 9,680,000 | +945,024 |
+
+The frame times are unchanged (Sandover 46.2 ms; Snowy Mountain's run
+varies between 42 and 53 ms from one run to the next):
+
+| continue point | logic ms | draw ms | frame ms |
+|---|---|---|---|
+| beach-start | 17.4 | 10.6 | 28.0 |
+| jungle-start | 50.0 | 38.1 | 88.1 |
+| misty-start | 30.9 | 28.4 | 59.3 |
+| firecanyon-start | 15.5 | 18.1 | 33.7 |
+| village2-start | 32.8 | 32.2 | 65.0 |
+| sunken-start | 53.8 | 29.3 | 83.1 |
+| swamp-start | 24.0 | 18.7 | 42.7 |
+| rolling-start | 16.3 | 13.6 | 29.9 |
+| ogre-start | 21.3 | 17.4 | 38.7 |
+| village3-start | 37.2 | 26.3 | 63.4 |
+| snow-start | 28.9 | 13.0 | 42.0 |
+| robocave-start | 57.5 | 33.3 | 90.9 |
+| lavatube-start | 21.1 | 18.3 | 39.3 |
+| citadel-start | 51.6 | 21.5 | 73.1 |
+| finalboss-start | 13.6 | 14.7 | 28.3 |
+
+The Jak ELF's C heap (`arena_jak_memory.h`) takes 32 KiB of the arena's
+13 MiB instead of 16 KiB: with the new texture checks, GAME.CGO object 285
+again came up a few hundred bytes short (out of memory) while the arena had
+room to spare.
