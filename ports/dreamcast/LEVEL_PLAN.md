@@ -3243,3 +3243,35 @@ file) as a call; the same arithmetic is inline.
 | lavatube-start | 21.0 | 18.4 | 39.4 |
 | citadel-start | 51.6 | 21.7 | 73.4 |
 | finalboss-start | 13.6 | 14.9 | 28.6 |
+
+### Model centre and scale in the joint rows (2026-11-30)
+
+**Sandover 46.3 -> 46.2 ms.**
+
+`skin` rebuilt each vertex's position as centre + raw x scale before its joint
+rows. `joints()` now folds the model's centre and scale into each joint's rows
+once (V p = (V scale) raw + (V centre + V3)), and `skin` reads the raw int16
+steps. Tried and dropped again: rigid vertices (63% of Sandover's) through
+`ftrv` with the joint loaded into XMTRX only when it changes (one in five):
+slower, 20.8 -> 21.0 ms draw. Measured on the way: all 4,935 model triangles
+a Sandover frame go out whole (none clipped or culled by a plane), and
+skipping the store-queue commits does not make the pass faster: its time is
+the CPU's, not the TA's.
+
+| continue point | logic ms | draw ms | frame ms |
+|---|---|---|---|
+| beach-start | 17.3 | 10.6 | 28.0 |
+| jungle-start | 50.1 | 38.1 | 88.1 |
+| misty-start | 30.9 | 28.4 | 59.3 |
+| firecanyon-start | 15.5 | 18.1 | 33.7 |
+| village2-start | 32.8 | 32.2 | 65.0 |
+| sunken-start | 53.9 | 29.3 | 83.2 |
+| swamp-start | 24.0 | 18.7 | 42.7 |
+| rolling-start | 16.3 | 13.6 | 29.9 |
+| ogre-start | 21.3 | 17.4 | 38.7 |
+| village3-start | 37.2 | 26.2 | 63.4 |
+| snow-start | 34.8 | 18.2 | 52.9 |
+| robocave-start | 57.6 | 33.3 | 90.9 |
+| lavatube-start | 21.1 | 18.3 | 39.3 |
+| citadel-start | 51.6 | 21.6 | 73.2 |
+| finalboss-start | 13.7 | 14.7 | 28.3 |

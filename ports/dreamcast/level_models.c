@@ -498,6 +498,11 @@ static int joints(dc_goal_runtime *rt,model *m,uint32_t proc,const float b[10],c
   _Pragma("GCC unroll 3")for(r=0;r<3;++r){
    _Pragma("GCC unroll 4")for(c=0;c<4;++c)V[n][4*r+c]=__fipr(bind[4*c],bind[4*c+1],bind[4*c+2],bind[4*c+3],S[0][r],S[1][r],S[2][r],S[3][r]);
    V[n][4*r+3]=V[n][4*r+3]/4096.f-camb[r]+(r==2?b[9]:0.f);
+   /* the model's centre and scale folded in (AI-assisted): a vertex's
+    * position is centre + raw * scale, so V p = (V scale) raw + (V centre +
+    * V3), and skin reads the raw int16 steps */
+   V[n][4*r+3]=V[n][4*r+3]+V[n][4*r]*m->centre[0]+V[n][4*r+1]*m->centre[1]+V[n][4*r+2]*m->centre[2];
+   V[n][4*r]*=m->scale;V[n][4*r+1]*=m->scale;V[n][4*r+2]*=m->scale;
   }
   have[n>>5]|=1u<<(n&31u);
  }
@@ -512,7 +517,7 @@ static inline __attribute__((always_inline)) void skin(const model *m,uint32_t i
  const dsk_vertex *v=&m->v[i];float p[3];unsigned k;
  const unsigned w[3]={v->weight[0],v->weight[1],255u-v->weight[0]-v->weight[1]};
  o[0]=o[1]=o[2]=0;
- p[0]=m->centre[0]+v->x*m->scale;p[1]=m->centre[1]+v->y*m->scale;p[2]=m->centre[2]+v->z*m->scale;
+ p[0]=v->x;p[1]=v->y;p[2]=v->z;  /* centre and scale are in V (joints) */
  _Pragma("GCC unroll 4")for(k=0;k<3;++k){const float *q;float f;
   if(!w[k])continue;
   q=V[v->joint[k]];f=w[k]*(1.f/255.f);
