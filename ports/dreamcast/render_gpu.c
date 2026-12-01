@@ -31,8 +31,11 @@ const char *dc_render_gpu_make(const dc_render_catalog *catalog,dc_render_gpu *o
  for(i=0;i<catalog->texture_count;++i) {
   dc_render_texture t;
   if(!dc_render_texture_get(catalog,i,&t)||!t.pixels||((uintptr_t)t.pixels&3u)
-    ||t.width<8u||t.width>64u||t.height<8u||t.height>64u||(t.width&(t.width-1u))||(t.height&(t.height-1u))
-    ||(t.format<1u||t.format>3u)||t.bytes!=t.width*t.height*(t.format==2u?1u:2u)||(t.bytes&31u))return "GPU catalog texture";
+    ||(t.format==4u?(t.width!=t.height||t.width<8u||t.width>128u||(t.width&(t.width-1u))
+                     ||t.bytes!=((2048u+t.width*t.height/4u+31u)&~31u))
+       :(t.width<8u||t.width>64u||t.height<8u||t.height>64u||(t.width&(t.width-1u))||(t.height&(t.height-1u))
+         ||t.format<1u||t.format>3u||t.bytes!=t.width*t.height*(t.format==2u?1u:2u)))
+    ||(t.bytes&31u))return "GPU catalog texture";  /* format 4: VQ, uploaded as it is (AI-assisted) */
   if(t.format!=2u){made.bytes+=t.bytes;++made.colors;}
  }
  if(made.bytes>2097152u)return "GPU catalog budget";

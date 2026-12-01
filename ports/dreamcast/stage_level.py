@@ -114,6 +114,7 @@ def main():
     ap.add_argument('--half', type=float, default=9.0, help="terrain window half width (m)")
     ap.add_argument('--models-python', default=sys.executable, help='a Python with numpy and Pillow')
     ap.add_argument('--skip-code', action='store_true')
+    ap.add_argument('--vq', type=int, default=0, help='128: square opaque/masked base maps whose source reaches 128 pixels as VQ (make_level_render_assets.py --vq)')
     a = ap.parse_args()
     nick = a.level.upper()
     name, folder_name, villagep = LEVELS[nick]
@@ -145,6 +146,8 @@ def main():
               f'--at={(x0 + x1) / 2:.1f},{y:.1f},{(z0 + z1) / 2:.1f}',
               f'--area={x0:.0f},{z0:.0f},{x1:.0f},{z1:.0f}', '--large', '--half', str(HALF.get(nick, a.half)),
               '--header', work / 'fixture.h']
+    if a.vq:
+        render += ['--vq', str(a.vq)]
     # 16 m sectors, else the runtime's catalog limits pick the size (level_draw.c
     # reads it from the catalog): a dense level (Spider Cave's scaffolding) has
     # sectors past 4096 faces, so smaller ones; a sprawling one (the final boss)

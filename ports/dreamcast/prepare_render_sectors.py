@@ -50,6 +50,15 @@ SECTOR_FLAG_GLOBAL = 1
 TEXTURE_ARGB1555 = 1
 # BLEND materials keep 4-bit alpha (translucent list); ARGB1555 has one bit.
 TEXTURE_ARGB4444 = 3
+# Twiddled ARGB1555 full-codebook VQ (vq_texture.py, TEXTURES.md): a 2,048-byte
+# codebook of 2x2 blocks, then a byte a block. Only when VQ_TEXTURE_SIZE is set
+# (make_level_render_assets.py --vq 128): a square opaque or masked base map
+# whose source reaches that size is baked there and compressed (a 128-pixel
+# map is 6,144 bytes, less than a 64-pixel ARGB1555 map's 8,192); every other
+# map stays as before. 0 keeps every package byte-identical. (AI-assisted)
+TEXTURE_VQ_ARGB1555 = 4
+VQ_TEXTURE_SIZE = 0
+VQ_MAX_TEXTURE_SIZE = 128
 TEXTURE_STRENGTH_U8 = 2
 ABSENT_TEXTURE = 0xFFFFFFFF
 # Header value 1: world-space float32 normals, each unit length or all zeros.
@@ -1001,6 +1010,13 @@ def _interval_overlap(a0, a1, b0, b1):
 def _texture_record_ok(texture, pixel_blob, unpadded):
     width = texture["width"]
     height = texture["height"]
+    if texture["format"] == TEXTURE_VQ_ARGB1555:
+        if width != height or not MIN_TEXTURE_SIZE <= width <= VQ_MAX_TEXTURE_SIZE or width & (width - 1):
+            return False
+        if texture["pixel_bytes"] != (2048 + width * height // 4 + 31) & ~31:
+            return False
+        end = texture["pixel_offset"] + texture["pixel_bytes"]
+        return 0 <= texture["pixel_offset"] and end <= unpadded and end <= len(pixel_blob)
     if texture["format"] in (TEXTURE_ARGB1555, TEXTURE_ARGB4444):
         channels = 2
     elif texture["format"] == TEXTURE_STRENGTH_U8:
@@ -1046,8 +1062,8 @@ def _material_ok(material, textures):
     if not _unit_range(material["alpha_cutoff"]):
         return False
     base = material["base_texture"]
-    base_format = TEXTURE_ARGB4444 if flags & FLAG_BLEND else TEXTURE_ARGB1555
-    if not 0 <= base < len(textures) or textures[base]["format"] != base_format:
+    base_formats = (TEXTURE_ARGB4444,) if flags & FLAG_BLEND else (TEXTURE_ARGB1555, TEXTURE_VQ_ARGB1555)
+    if not 0 <= base < len(textures) or textures[base]["format"] not in base_formats:
         return False
     strength = material["strength_texture"]
     spec = material["spec_color_texture"]
@@ -1739,8 +1755,17 @@ def _material_for(doc, binary, primitive, texture_size, state):
         width, height, pixels = blend_pixels(doc, binary, image_id, texture_size)
         base_index = _register_texture(state, base_key, width, height, pixels, TEXTURE_ARGB4444)
     else:
-        width, height, pixels = texture_pixels(doc, binary, image_id, mode, cutoff, texture_size)
-        base_index = _register_texture(state, base_key, width, height, pixels, TEXTURE_ARGB1555)
+        vq = None
+        if VQ_TEXTURE_SIZE and image_id is not None:
+            width, height, pixels = texture_pixels(doc, binary, image_id, mode, cutoff, VQ_TEXTURE_SIZE)
+            if width == height == VQ_TEXTURE_SIZE:
+                import vq_texture
+                vq, _quality = vq_texture.encode(pixels, width, height)
+        if vq is not None:
+            base_index = _register_texture(state, base_key, width, height, vq, TEXTURE_VQ_ARGB1555)
+        else:
+            width, height, pixels = texture_pixels(doc, binary, image_id, mode, cutoff, texture_size)
+            base_index = _register_texture(state, base_key, width, height, pixels, TEXTURE_ARGB1555)
 
     metallic = f32(1.0)
     roughness = f32(1.0)

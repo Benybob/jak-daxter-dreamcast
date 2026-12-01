@@ -46,7 +46,9 @@ def main():
     ap.add_argument('--large', action='store_true', help='allow a staged package of up to 64 MiB (render_package.c accepts both caps)')
     ap.add_argument('--cell', type=float, default=16.0, help='terrain sector size in meters (8 for a level whose 16 m sectors pass 4096 faces)')
     ap.add_argument('--window-margin', type=float, default=4.0, help="level_draw.c's WINDOW_MARGIN_M (with --area)")
+    ap.add_argument('--vq', type=int, default=0, help='bake square opaque/masked base maps whose source reaches this size (128) as VQ (prepare_render_sectors.VQ_TEXTURE_SIZE)')
     a = ap.parse_args()
+    fly.rs.VQ_TEXTURE_SIZE = a.vq
     x, y, z = (float(v) for v in a.at.split(','))
     r = a.radius
     # Window rows on a ring around AT; coverage is the whole square.

@@ -3275,3 +3275,50 @@ the CPU's, not the TA's.
 | lavatube-start | 21.1 | 18.3 | 39.3 |
 | citadel-start | 51.6 | 21.6 | 73.2 |
 | finalboss-start | 13.7 | 14.7 | 28.3 |
+
+### 128-pixel VQ scenery textures, Sandover (2026-11-30)
+
+**Art, not speed: Sandover's 35 square 128-pixel source maps are drawn at 128
+pixels instead of 64, in 72 KB less VRAM (716,416 -> 644,736 bytes of
+textures), at the same 46.2 ms.**
+
+The PVR's VQ format (TEXTURES.md: a 2,048-byte codebook of 2x2 ARGB1555
+blocks and a byte a block, decoded by the hardware) was proven on the
+textured target in October but never reached the levels: every level fit
+VRAM at the 64-pixel cap. A 128-pixel VQ map is 6,144 bytes, less than a
+64-pixel ARGB1555 map's 8,192, so the cap can double where the source has the
+pixels. The DRM2 manifest gains texture format 4 (square VQ ARGB1555, 8 to
+128 pixels, payload `(2048 + w*w/4 + 31) & ~31`), accepted as an opaque or
+masked base map by `render_package.c`, uploaded as it is by `render_gpu.c` and
+compiled with `PVR_TXRFMT_VQ_ENABLE` by `render_base.c`; terrain and scenery
+share these headers. `prepare_render_sectors.py` bakes a base map at
+`VQ_TEXTURE_SIZE` and compresses it (`vq_texture.encode`, `build/vq-encode.exe`,
+alpha patterns exact) only when it comes out square at that size; every other
+map stays as it was, and the default (0) leaves packages byte-identical
+(66 render-sector, package, GPU and VQ tests pass). `stage_level.py --vq 128`
+and `make_level_render_assets.py --vq 128` turn it on. Blended (ARGB4444) and
+rectangular maps stay at 64; the VQ profile has no mipmaps.
+
+Sandover's render data was restaged with the current tools for this (the
+previous disc copy came from an older crop that they no longer reproduce;
+the plain restage runs the same 46.2 ms). Its trip passes 7,240 of 7,240
+checks with VQ; frame 540 shows the grass fields' detail where the 64-pixel
+maps were a blur. Other levels are still staged without VQ.
+
+| continue point | logic ms | draw ms | frame ms |
+|---|---|---|---|
+| beach-start | 17.4 | 10.6 | 28.0 |
+| jungle-start | 50.0 | 38.1 | 88.1 |
+| misty-start | 30.9 | 28.4 | 59.4 |
+| firecanyon-start | 15.5 | 18.1 | 33.7 |
+| village2-start | 32.8 | 32.2 | 65.0 |
+| sunken-start | 54.0 | 29.3 | 83.3 |
+| swamp-start | 24.0 | 18.7 | 42.7 |
+| rolling-start | 16.3 | 13.6 | 29.9 |
+| ogre-start | 21.3 | 17.4 | 38.7 |
+| village3-start | 37.2 | 26.2 | 63.4 |
+| snow-start | 31.4 | 13.1 | 44.4 |
+| robocave-start | 57.5 | 33.3 | 90.8 |
+| lavatube-start | 21.1 | 18.3 | 39.3 |
+| citadel-start | 51.6 | 21.5 | 73.1 |
+| finalboss-start | 13.6 | 14.7 | 28.3 |
