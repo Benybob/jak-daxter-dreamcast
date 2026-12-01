@@ -3322,3 +3322,56 @@ maps were a blur. Other levels are still staged without VQ.
 | lavatube-start | 21.1 | 18.3 | 39.3 |
 | citadel-start | 51.6 | 21.5 | 73.1 |
 | finalboss-start | 13.6 | 14.7 | 28.3 |
+
+### 128-pixel VQ textures in every level (2026-12-01)
+
+Every staged level but Geyser Rock (which has no instance package in its work
+folder) was restaged with step 5 alone and `--vq 128` (its last cell size,
+from its report), its previous disc render files kept in
+`build/disc-backup/<FOLDER>`. Texture VRAM, before and after (bytes; VQ maps
+at 128 pixels):
+
+| level | before | after | VQ maps |
+|---|---|---|---|
+| BEACH | 502,016 | 430,336 | 35 |
+| CITADEL | 683,392 | 564,608 | 58 |
+| DARKCAVE | 315,392 | 258,048 | 28 |
+| FINALBOS | 178,688 | 145,920 | 16 |
+| FIRECANY | 241,920 | 200,960 | 20 |
+| JUNGLE | 566,272 | 506,880 | 29 |
+| LAVATUBE | 319,872 | 272,768 | 23 |
+| MAINCAVE | 416,896 | 349,312 | 33 |
+| MISTY | 459,648 | 383,872 | 37 |
+| OGRE | 295,552 | 250,496 | 22 |
+| ROBOCAVE | 472,320 | 388,352 | 41 |
+| ROLLING | 383,104 | 325,760 | 28 |
+| SNOW | 535,808 | 464,128 | 35 |
+| SUNKEN | 428,544 | 350,720 | 38 |
+| SUNKENB | 414,080 | 336,256 | 38 |
+| SWAMP | 392,576 | 341,376 | 25 |
+| VILLAGE1 | 713,216 | 644,736 | 35 |
+| VILLAGE2 | 770,304 | 694,528 | 37 |
+| VILLAGE3 | 577,920 | 530,816 | 23 |
+
+622 maps now draw at the PS2's own 128 pixels (lossy VQ colour, no
+mipmaps), each level 33 to 119 KB lighter in VRAM, which was never the tight
+memory (3 to 4 MB stay free after textures; the KOS heap is the tight one).
+Every level's checks: 0 mismatches, frames the same or a little faster.
+
+| continue point | logic ms | draw ms | frame ms |
+|---|---|---|---|
+| beach-start | 17.4 | 10.6 | 28.0 |
+| jungle-start | 50.0 | 38.1 | 88.1 |
+| misty-start | 30.9 | 28.4 | 59.4 |
+| firecanyon-start | 15.5 | 18.1 | 33.7 |
+| village2-start | 32.8 | 32.2 | 65.0 |
+| sunken-start | 54.0 | 29.3 | 83.3 |
+| swamp-start | 24.0 | 18.7 | 42.7 |
+| rolling-start | 16.3 | 13.6 | 29.9 |
+| ogre-start | 21.3 | 17.4 | 38.7 |
+| village3-start | 37.2 | 26.2 | 63.4 |
+| snow-start | 31.4 | 13.1 | 44.4 |
+| robocave-start | 57.5 | 33.3 | 90.8 |
+| lavatube-start | 21.1 | 18.3 | 39.3 |
+| citadel-start | 51.6 | 21.5 | 73.1 |
+| finalboss-start | 13.6 | 14.7 | 28.3 |
