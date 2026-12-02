@@ -3508,3 +3508,103 @@ The Jak ELF's C heap (`arena_jak_memory.h`) takes 32 KiB of the arena's
 13 MiB instead of 16 KiB: with the new texture checks, GAME.CGO object 285
 again came up a few hundred bytes short (out of memory) while the arena had
 room to spare.
+
+### Free memory by level; a main-RAM collision cache tried and dropped (2026-12-01)
+
+Measured at frame 512 of each continue point (a scratch probe, since removed):
+
+| level | free VRAM MB | renderer slab: largest free block KB | collision fragments | their unpacked KB | unpacks a frame |
+|---|---|---|---|---|---|
+| Sandover | 2.18 | 517 | 39 | 60 | 59 |
+| beach-start | 2.26 | 885 | 37 | 54 | 41 |
+| jungle-start | 1.99 | 828 | 96 | 153 | 95 |
+| misty-start | 2.13 | 920 | 159 | 238 | 46 |
+| firecanyon-start | 2.38 | 1146 | 31 | 51 | 52 |
+| village2-start | 2.09 | 605 | 60 | 95 | 90 |
+| sunken-start | 2.38 | 811 | 83 | 180 | 90 |
+| swamp-start | 2.38 | 1005 | 90 | 159 | 67 |
+| rolling-start | 2.38 | 918 | 32 | 50 | 39 |
+| ogre-start | 2.36 | 1075 | 39 | 58 | 49 |
+| village3-start | 2.13 | 422 | 27 | 48 | 55 |
+| snow-start | 1.97 | 848 | 374 | 626 | 84 |
+| robocave-start | 2.34 | 395 | 209 | 434 | 171 |
+| lavatube-start | 2.38 | 1109 | 31 | 56 | 79 |
+| citadel-start | 1.72 | 641 | 50 | 60 | 82 |
+| finalboss-start | 2.38 | 883 | 46 | 63 | 45 |
+
+Free VRAM averages 2.22 MB (1.72 to 2.38). The renderer's files route
+`malloc` to its slab (`arena_slab.h`), so the third column is the slab, not
+the C heap; the C heap has about 110 KB free at its lowest.
+
+Method 32's unpacked fragments, cached: a 128 KB ring from the renderer's
+slab while a level is open, emptied whenever a level object loads, every
+entry checked against the fragment's header, upload source and instance
+matrix, and `__pc-upload-collide-frag` deferred so a hit skips it too. It was
+correct (Sandover 33,247 hits and 58 misses, Robot Cave 97,757 and 698; the
+first 256 hits of each matched a fresh unpack) but no faster: Sandover 46.2 ms
+either way, Robot Cave 90.9 without and 91.0 with it (92.5 with the upload
+not deferred). In Flycast, copying a cached fragment costs about what
+unpacking it does. Not measured on a console.
+
+### Robot Cave's missing actors: borrowed code and a larger process ledger (2026-12-02)
+
+A Robot Cave profile put 35% of the display process (about 5 ms a frame) in
+dead-pool-heap's `gap-size` and `find-gap-by-size`: about 26 spawns a frame
+walked 258 records of `*nk-dead-pool*` and found no gap (14,352 of 14,756
+calls failed). The 984 KiB actor heap was full, for two reasons:
+
+- **Code from Spider Cave's DGO.** The robot cave's crushers, trapdoors, flame
+  pots, elevators, driller lurkers and webs are `maincave-obs`,
+  `driller-lurker` and `spiderwebs` objects; the original has Spider Cave
+  resident beside it. Without them `birth!` made each a `viewer` stand-in (72
+  of them, 245 KB). `BORROWED` in `stage_level.py` now compiles those three
+  and `cavecrystal-light` (the trapdoors connect to its control) into ROB.
+- **The process ledger.** A row per live process (`process_spans.c`); the
+  level's table had 256 and Robot Cave holds 366. Each actor born past the
+  last row stayed `'ready` with its 16 KiB init heap, never shrunk: 28 of
+  them, two power cells among them (fuel-cell-56, -57), spider eggs, launchers
+  and the camera-start. The table has 512 rows; the KERNEL.CGO and GAME.CGO
+  results share one 32 KiB buffer, which pays for them (each native install
+  loads a module, which needs 256 KiB of C heap in 32 KiB pieces at boot, so
+  the boot's C heap has no room for more static data).
+
+`find-gap-by-size` is also in C now (`res_native.c`; the first 256 calls are
+compared with the GOAL method), and an `init-entity` wrapper counts births,
+actors left `'ready` and viewers (`dc_actor_births`), with the ledger's most
+rows and refusals in `dc_goal_span_rows`.
+
+With every actor born, the level ELF's 320 spawned fibers (one per running
+process's main thread, 336 bytes each) left Robot Cave short again: 17,285
+imports refused (`dc_goal_spawned_full`), their processes not running. There
+are 384 now (and 394 registry slots); the C heap's lowest point is 108,784
+bytes (was 120,256).
+
+Robot Cave: 480 inits, none left `'ready`, no viewers, 481 spawns and none
+failed, 366 ledger rows, no refused fibers; the frame is 98.0 ms (was 90.8),
+the crushers, trapdoors, spiders and the two power cells now running.
+
+Every continue point, frame 560 (the probe in the play ELF; Robot Cave after
+its borrowed objects, Sandover through `--gdi`):
+
+| level | actor inits | left 'ready | viewers | spawns (none failed) | most ledger rows | frame ms |
+|---|---|---|---|---|---|---|
+| Sandover | 296 | 0 | 0 | 300 | 166 | 46.5 |
+| beach-start | 190 | 0 | 0 | 190 | 153 | 28.1 |
+| jungle-start | 338 | 0 | 0 | 342 | 228 | 88.4 |
+| misty-start | 302 | 0 | 0 | 303 | 189 | 59.7 |
+| firecanyon-start | 140 | 0 | 0 | 140 | 152 | 32.1 |
+| village2-start | 271 | 0 | 0 | 273 | 159 | 65.3 |
+| sunken-start | 334 | 0 | 0 | 369 | 255 | 83.7 |
+| swamp-start | 244 | 0 | 0 | 247 | 161 | 42.8 |
+| rolling-start | 199 | 0 | 0 | 199 | 152 | 30.0 |
+| ogre-start | 203 | 0 | 0 | 205 | 153 | 38.9 |
+| village3-start | 286 | 0 | 2 | 301 | 186 | 63.9 |
+| snow-start | 901 | 0 | 0 | 973 | 230 | 53.5 |
+| robocave-start | 480 | 0 | 0 | 481 | 366 | 98.0 |
+| lavatube-start | 170 | 0 | 0 | 172 | 156 | 39.4 |
+| citadel-start | 326 | 0 | 0 | 341 | 225 | 73.8 |
+| finalboss-start | 149 | 0 | 0 | 149 | 152 | 28.4 |
+
+Village3's two viewers are `lavaspoutdrip`, which has art in VI3.DGO and no
+code anywhere in the original: the retail game makes the same stand-ins.
+Sunken came within one row of the old 256.

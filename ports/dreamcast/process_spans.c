@@ -83,8 +83,13 @@ int dc_goal_process_spans_init(dc_goal_process_spans *table,dc_goal_runtime *r,
  return 1;
 }
 int dc_goal_process_spans_registered(dc_goal_runtime *r){return state(r);}
+/* Most rows the ledger has held, and refusals for want of a row (AI-assisted).
+ * A refused row leaves its process's init unrun. --dump dc_goal_span_rows 8 */
+volatile uint32_t dc_goal_span_rows[2];
 int dc_goal_process_span_room(dc_goal_runtime *r){
  int s=state(r);if(s!=1)return s;
+ if(active->count>dc_goal_span_rows[0])dc_goal_span_rows[0]=active->count;
+ if(active->count==registered_capacity)++dc_goal_span_rows[1];
  if(active->count==registered_capacity||next_generation==UINT64_MAX){fail(r,DC_GOAL_OUT_OF_MEMORY);return -1;}
  return 1;
 }

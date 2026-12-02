@@ -107,6 +107,10 @@ volatile uint32_t dc_boot_display_frame;  /* the frame now running, for a run th
 /* Read by verify_backend.py --dump: arena use around every GAME.CGO object. */
 struct dc_boot_memory_trace {uint32_t magic,objects,completed,failed,capacity,before,failed_request,after[DC_GOAL_DGO_MAX_OBJECTS];};
 struct dc_boot_memory_trace dc_boot_memory_trace;
+/* The KERNEL.CGO and GAME.CGO loads' results (32 KiB each with their name and
+ * arena tables), never both live: one buffer (AI-assisted), which leaves the
+ * C heap the room for a 512-row process ledger. */
+static dc_goal_dgo_result boot_cgo_result __attribute__((unused));
 #else
 #include "build/boot_gcommon.h"
 #include "build/boot_gstring_h.h"
@@ -169,21 +173,21 @@ uint32_t dc_kernel_boot_cases(void *memory,uint32_t capacity,dc_runtime_check ch
 #ifdef DC_KERNEL_DGO
   /* Native counterpart of the C++ kernel's load_and_link_dgo("KERNEL.CGO"). */
   {
-    static dc_goal_dgo_result dgo;
+    dc_goal_dgo_result *const dgo=&boot_cgo_result;  /* KERNEL.CGO, then GAME.CGO: one at a time */
     static const char *const order[]={"gcommon","dc-scalar-valid","gstring-h","gkernel-h","gkernel",
                                       "pskernel","gstring","dgo-h","gstate"};
     FILE *file=fopen("/rd/KERNEL.CGO","rb");int loaded;unsigned i;
     CHECK(file!=NULL,1,"KERNEL.CGO opens from the romdisk");if(!file)goto done;
-    loaded=dc_goal_load_dgo(&rt,file,sync_code,NULL,&dgo);fclose(file);
+    loaded=dc_goal_load_dgo(&rt,file,sync_code,NULL,dgo);fclose(file);
     CHECK(loaded?1:100+rt.error,1,"every KERNEL.CGO object links and runs its original startup in order");
-    CHECK(dgo.failed_object,UINT32_MAX,"no KERNEL.CGO object fails");
-    CHECK(strcmp(dgo.name,"KERNEL.CGO"),0,"DGO header names KERNEL.CGO");
-    CHECK(dgo.objects,9,"eight original objects plus the scalar valid? override");
-    CHECK(dgo.completed,9,"all nine objects complete");
-    CHECK(dgo.initializers,8,"each original object runs its top-level startup");
-    for(i=0;i<9;++i)CHECK(strcmp(dgo.object_names[i],order[i]),0,"objects load in original KERNEL.CGO order");
+    CHECK(dgo->failed_object,UINT32_MAX,"no KERNEL.CGO object fails");
+    CHECK(strcmp(dgo->name,"KERNEL.CGO"),0,"DGO header names KERNEL.CGO");
+    CHECK(dgo->objects,9,"eight original objects plus the scalar valid? override");
+    CHECK(dgo->completed,9,"all nine objects complete");
+    CHECK(dgo->initializers,8,"each original object runs its top-level startup");
+    for(i=0;i<9;++i)CHECK(strcmp(dgo->object_names[i],order[i]),0,"objects load in original KERNEL.CGO order");
     if(!loaded)goto done;
-    code_bytes+=dgo.code_bytes;(void)value;
+    code_bytes+=dgo->code_bytes;(void)value;
   }
 #else
   /* The unchanged original kernel files, in their original KERNEL.CGO load order. */
@@ -234,7 +238,7 @@ uint32_t dc_kernel_boot_cases(void *memory,uint32_t capacity,dc_runtime_check ch
   dc_level_sound_install(&rt);
 #endif
   {
-    static dc_goal_dgo_result game;
+    dc_goal_dgo_result *const game=&boot_cgo_result;
     static dc_goal_process_spans game_spans;static dc_goal_process_span game_rows[64];
     static dc_goal_pp_scope_stack game_scopes;
     FILE *file=dc_goal_open_zst("/rd/GAME.CGO.zst");int loaded;unsigned i;
@@ -259,19 +263,19 @@ uint32_t dc_kernel_boot_cases(void *memory,uint32_t capacity,dc_runtime_check ch
     CHECK(dc_goal_place_in_extension(&rt,"dma-buffer",256u*1024u),1,"large dma-buffers placed in VRAM");
     if(file){
       method_set_depth(&rt,1);
-      loaded=dc_goal_load_dgo(&rt,file,sync_code,NULL,&game);fclose(file);
+      loaded=dc_goal_load_dgo(&rt,file,sync_code,NULL,game);fclose(file);
       method_set_depth(&rt,-1);
       dc_boot_game_error_site=dc_goal_error_site;  /* read by verify_backend.py --dump */
-      dc_boot_memory_trace.objects=game.objects;dc_boot_memory_trace.completed=game.completed;
-      dc_boot_memory_trace.failed=game.failed_object;dc_boot_memory_trace.capacity=capacity;
-      dc_boot_memory_trace.before=game.arena_before;dc_boot_memory_trace.failed_request=dc_goal_last_failed_alloc;
-      memcpy(dc_boot_memory_trace.after,game.arena_after,sizeof game.arena_after);
+      dc_boot_memory_trace.objects=game->objects;dc_boot_memory_trace.completed=game->completed;
+      dc_boot_memory_trace.failed=game->failed_object;dc_boot_memory_trace.capacity=capacity;
+      dc_boot_memory_trace.before=game->arena_before;dc_boot_memory_trace.failed_request=dc_goal_last_failed_alloc;
+      memcpy(dc_boot_memory_trace.after,game->arena_after,sizeof game->arena_after);
       dc_boot_memory_trace.magic=0x4d454d54u;  /* "TMEM" */
-      CHECK(game.failed_object==UINT32_MAX?0u:1000u*game.failed_object+rt.error,0,
+      CHECK(game->failed_object==UINT32_MAX?0u:1000u*game->failed_object+rt.error,0,
             "no GAME.CGO object fails (observed = 1000 * object index + error)");
       CHECK(loaded?1:100+rt.error,1,"GAME.CGO prefix links and runs each original startup in order");
-      CHECK(game.objects,DC_GAME_PREFIX,"GAME.CGO holds the compiled prefix of original engine files");
-      CHECK(game.initializers,DC_GAME_PREFIX,"each engine file runs its top-level startup");
+      CHECK(game->objects,DC_GAME_PREFIX,"GAME.CGO holds the compiled prefix of original engine files");
+      CHECK(game->initializers,DC_GAME_PREFIX,"each engine file runs its top-level startup");
       /* As the C kernel does (klisten.cpp InitListener, kmachine.cpp after
        * GAME.CGO): the packages now resident, so original load-package (from
        * alloc-levels!) does not ask dgo-load for ART or COMMON again. */
@@ -324,9 +328,9 @@ uint32_t dc_kernel_boot_cases(void *memory,uint32_t capacity,dc_runtime_check ch
       {uint32_t placed_bytes,placed=dc_goal_extension_placed(&placed_bytes);
        CHECK(placed,2,"display's two global DMA buffers live in VRAM");
        CHECK(placed_bytes>=2u*384u*1024u && rt.extension_used>=placed_bytes,1,"they take their 384 KiB each there (dreamcast_memory_budget.gc)");}
-      for(i=0;i<DC_GAME_PREFIX;++i)CHECK(strcmp(game.object_names[i],dc_game_order[i]),0,"engine objects in original GAME.CGO order");
+      for(i=0;i<DC_GAME_PREFIX;++i)CHECK(strcmp(game->object_names[i],dc_game_order[i]),0,"engine objects in original GAME.CGO order");
       CHECK(entry(&rt,"rand-vu-init")!=0 && entry(&rt,"truncate")!=0,1,"original math functions are installed");
-      code_bytes+=game.code_bytes;rt.error=DC_GOAL_OK;
+      code_bytes+=game->code_bytes;rt.error=DC_GOAL_OK;
     }
     CHECK(dc_goal_pp_scope_depth(&rt),0,"every startup scope was left");
     /* time-of-day's startup spawned *time-of-day-proc* through the original
@@ -381,14 +385,14 @@ uint32_t dc_kernel_boot_cases(void *memory,uint32_t capacity,dc_runtime_check ch
     typedef uint64_t (*eight_fn)(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t);
     enum {STATUS=32,PID=36,MAIN=40,TOP=44,HEAP_TOP=80,RESUME_HOOK=16,NEXT_PID=12,SELF=24,CHILD=16,GET_PROCESS=14,ACTIVATE=9,DEACTIVATE=10,
           STACK_BYTES=16384,FRAMES=3};
-    static dc_goal_process_spans table;static dc_goal_process_span rows[256];static dc_goal_pp_scope_stack scopes;  /* a level's actors */
+    static dc_goal_process_spans table;static dc_goal_process_span rows[512];static dc_goal_pp_scope_stack scopes;  /* a row per live process: Robot Cave holds 366; at 256 its last actors never ran their inits */
     static dc_goal_fiber fiber;
     uint32_t pool=entry(&rt,"*8k-dead-pool*"),parent=entry(&rt,"*default-pool*"),process_type=entry(&rt,"process");
     uint32_t name=dc_goal_intern(&rt,"dc-boot-spawn"),suspended=dc_goal_intern(&rt,"suspended");
     uint32_t proc,thread,stack,bytes,pid,i;
     zero_fn dispatch=(zero_fn)(uintptr_t)entry(&rt,"kernel-dispatcher");
     CHECK(dispatch!=NULL && entry(&rt,"looping-code")!=0,1,"original kernel-dispatcher and looping-code booted");
-    CHECK(dc_goal_register_process_spans(&rt,&table,rows,256),1,"ownership ledger registered after boot");
+    CHECK(dc_goal_register_process_spans(&rt,&table,rows,512),1,"ownership ledger registered after boot");
     CHECK(dc_goal_register_pp_scope(&rt,&scopes),1,"lexical scope metadata registered after boot");
     /* Original post hooks run on *kernel-dram-stack*: the 32 KiB *dram-stack*
      * array's data, which starts 12 bytes after its tagged pointer. */

@@ -58,7 +58,12 @@ SEAMS = [('BEA', 'VI1'), ('CIT', 'FIN'), ('CIT', 'LAV'), ('DAR', 'MAI'), ('FIC',
 # beside it there; here the neighbour is only a seam, so the level carries it.
 BORROWED = {
     'DAR': ['cavecrystal-light'],  # darkcave-obs drives Spider Cave's crystal lights
-    'ROB': ['baby-spider', 'mother-spider-h', 'mother-spider-egg'],  # cave-trap spawns baby spiders; spider-egg's particles
+    # cave-trap spawns baby spiders; spider-egg's particles; Spider Cave's objects
+    # for the robot cave's own actors (else each is a viewer stand-in): maincave-obs
+    # (crushers, trapdoors, flame pots, elevators; its trapdoors connect to
+    # cavecrystal-light's control), driller-lurker and spiderwebs
+    'ROB': ['cavecrystal-light', 'maincave-obs', 'driller-lurker', 'spiderwebs',
+            'baby-spider', 'mother-spider-h', 'mother-spider-egg'],
 }
 
 # Terrain window half widths (m) past the 9 m default's memory: Spider Cave's

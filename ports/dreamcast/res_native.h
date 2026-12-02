@@ -80,4 +80,12 @@ void dc_native_cspace_ptq(uint32_t cspace,uint32_t transformq,float out[20]);
 typedef struct {uint32_t calls,checked,mismatches;} dc_orbiter_native_counts;
 extern volatile dc_orbiter_native_counts dc_orbiter_native;
 void dc_native_sp_orbiter(uint32_t cpuinfo,uint32_t sprite,float frame_y);
+/* dead-pool-heap's find-gap-by-size in C. --dump dc_gap_native 20: calls,
+ * records walked, calls with no gap (the spawn fails), compared, mismatches. */
+extern volatile uint32_t dc_gap_native[5];
+/* Actor births through init-entity. --dump dc_actor_births 336: inits, actors
+ * left 'ready (never initialized), viewer stand-ins (type code not loaded),
+ * then up to 8 names of each. */
+typedef struct {uint32_t inits,ready,viewers;char ready_name[8][20],viewer_name[8][20];uint32_t pad;} dc_actor_births_counts;
+extern volatile dc_actor_births_counts dc_actor_births;
 #endif

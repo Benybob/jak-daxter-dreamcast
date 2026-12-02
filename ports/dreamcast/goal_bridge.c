@@ -1553,7 +1553,7 @@ static uint64_t suspend_current(void) {
 /* Original cpu-thread resume-hook targets: registered native fibers by thread. */
 /* a level's live actors (every spawned slot), plus the player, cameras and the display */
 #if defined(DC_ARENA_JAK_PLAYER) && defined(DC_ARENA_COEXIST) && !defined(DC_ARENA_LIVE)  /* the level ELF */
-#define DC_THREAD_FIBERS 330
+#define DC_THREAD_FIBERS 394
 #else
 #define DC_THREAD_FIBERS 200
 #endif
@@ -1595,9 +1595,10 @@ int dc_goal_unregister_thread_fiber(dc_goal_runtime *rt,dc_goal_fiber *fiber) {
 /* Geyser Rock with village1: 115 actors born; each slot is 336 bytes of bss.
  * 192 left Robot Cave, Jungle, Sunken and Citadel short (2026-11-28, AI-assisted):
  * every slot held a live process and 9,000-24,000 imports a run were refused,
- * so those actors never ran. */
+ * so those actors never ran. 320 left Robot Cave short again once all its
+ * actors were born (2026-12-02: 17,285 refused; 366 live processes). */
 #if defined(DC_ARENA_JAK_PLAYER) && defined(DC_ARENA_COEXIST) && !defined(DC_ARENA_LIVE)  /* the level ELF */
-#define DC_SPAWNED_FIBERS 320
+#define DC_SPAWNED_FIBERS 384
 #else  /* the arena ELFs: one level's actors, and GAME.CGO needs the bss */
 #define DC_SPAWNED_FIBERS 192
 #endif

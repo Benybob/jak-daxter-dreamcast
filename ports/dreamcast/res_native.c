@@ -1021,6 +1021,88 @@ static int install_art_lookup(dc_goal_runtime *rt,dc_goal_cache_sync sync){
  if(!native || !dc_goal_method_set(rt,type,ART_LOOKUP_METHOD,native,1))return 0;
  return dc_goal_get_method(rt,type,ART_LOOKUP_METHOD)==native;
 }
+/* dead-pool-heap's find-gap-by-size (method 24, gkernel.gc) in C (AI-assisted):
+ * from first-gap, each alive record's gap-size until one holds size bytes.
+ * get-process calls it for every process spawned into *nk-dead-pool*; with
+ * the pool full (Robot Cave's actors failing to start, 2026-12-02) the GOAL
+ * walk was about 5 ms of a frame. Basic fields are 4 bytes below their
+ * offsets: the pool's first-gap +48 and its kheap's base +60 and top +64; a
+ * process's allocated-length +68, its type's size (112) from the process
+ * type; a record's process +0 and next +8. The first GAP_CHECKED calls also
+ * run the GOAL method and compare. --dump dc_gap_native 20: calls, records
+ * walked, calls answering #f (no gap: the spawn fails), compared, mismatches. */
+enum {GAP_METHOD=24,GAP_CHECKED=256};
+volatile uint32_t dc_gap_native[5];
+static uint32_t gap_false,gap_process_size,gap_viewer,gap_ready;
+static goal_fn2 gap_goal;
+static inline uint32_t gap_word(uint32_t a){uint32_t v;memcpy(&v,(const void *)(uintptr_t)a,4);return v;}
+static int32_t gap_size_of(uint32_t pool,uint32_t rec){
+ const uint32_t proc=gap_word(rec),next=gap_word(rec+8u);
+ if(proc!=gap_false){
+  const uint32_t end=proc+gap_process_size+gap_word(proc+68u);
+  return next!=gap_false?(int32_t)(gap_word(next)-end):(int32_t)(gap_word(pool+64u)-(end+4u));
+ }
+ return next!=gap_false?(int32_t)(gap_word(next)-(gap_word(pool+60u)+4u)):(int32_t)(gap_word(pool+64u)-gap_word(pool+60u));
+}
+static uint64_t gap_native(uint64_t pool,uint64_t size){
+ const uint32_t p=(uint32_t)pool;uint32_t rec=gap_word(p+48u),walked=0;
+ while(rec!=gap_false && (int64_t)gap_size_of(p,rec)<(int64_t)size){rec=gap_word(rec+8u);++walked;}
+ ++dc_gap_native[0];dc_gap_native[1]+=walked;
+ if(rec==gap_false)++dc_gap_native[2];
+ if(dc_gap_native[3]<GAP_CHECKED){
+  const uint64_t want=gap_goal(pool,size);
+  ++dc_gap_native[3];
+  if((uint32_t)want!=rec){++dc_gap_native[4];return want;}
+ }
+ return rec;
+}
+/* init-entity (entity.gc) around the GOAL function (AI-assisted), for the
+ * level checks: an actor still 'ready after it never ran its init (the
+ * runtime refused it: the process ledger was full), and a viewer is the
+ * stand-in birth! makes for an actor whose type's code is not loaded (a
+ * neighbour's DGO object stage_level.py's BORROWED lacks). --dump
+ * dc_actor_births 336: inits, left 'ready, viewers, then the first 16 names
+ * of each (20 characters). */
+volatile dc_actor_births_counts dc_actor_births;
+static goal_fn2 init_entity_goal;
+static void gap_name(volatile char *d,uint32_t proc){
+ const uint32_t s=gap_word(proc);uint32_t n,i;
+ if(!s || (s&3u) || s==gap_false)return;
+ n=gap_word(s);if(n>19u)n=19u;
+ for(i=0;i<n;++i)d[i]=*(const char *)(uintptr_t)(s+4u+i);
+}
+static uint64_t init_entity_native(uint64_t proc,uint64_t ent){
+ const uint64_t r=init_entity_goal(proc,ent);const uint32_t p=(uint32_t)proc;
+ ++dc_actor_births.inits;
+ if(gap_word(p-4u)==gap_viewer){if(dc_actor_births.viewers<8u)gap_name(dc_actor_births.viewer_name[dc_actor_births.viewers],p);++dc_actor_births.viewers;}
+ if(gap_word(p+32u)==gap_ready){if(dc_actor_births.ready<8u)gap_name(dc_actor_births.ready_name[dc_actor_births.ready],p);++dc_actor_births.ready;}
+ return r;
+}
+static int install_gap(dc_goal_runtime *rt,dc_goal_cache_sync sync){
+ static unsigned char code[12]={1,0xd0,0x2b,0x40,9,0,9,0,0,0,0,0};
+ dc_goal_code_export function={"dc-native-find-gap-by-size",code,12,NULL,0};
+ dc_goal_module_result result;uint32_t target=(uint32_t)(uintptr_t)gap_native,type,old,native,symbol,ptype;
+ enum dc_goal_error prior=rt->error;
+ symbol=dc_goal_find(rt,"dead-pool-heap");type=symbol?dc_goal_symbol_value(rt,symbol):0;
+ symbol=dc_goal_find(rt,"process");ptype=symbol?dc_goal_symbol_value(rt,symbol):0;
+ old=type?dc_goal_get_method(rt,type,GAP_METHOD):0;
+ if(rt->error!=DC_GOAL_OK || !type || !old || !ptype){rt->error=prior;return 0;}
+ gap_process_size=*(const uint16_t *)(uintptr_t)(ptype+8u);
+ if(gap_process_size!=112u)return 0;
+ memcpy(code+8,&target,4);
+ if(!dc_goal_load_module(rt,&function,1,sync,NULL,&result)){rt->error=prior;return 0;}
+ symbol=dc_goal_find(rt,"dc-native-find-gap-by-size");native=symbol?dc_goal_symbol_value(rt,symbol):0;
+ gap_false=rt->s7;gap_goal=(goal_fn2)(uintptr_t)old;
+ if(!native || !dc_goal_method_set(rt,type,GAP_METHOD,native,1)){rt->error=prior;return 0;}
+ return dc_goal_get_method(rt,type,GAP_METHOD)==native;
+}
+static int install_births(dc_goal_runtime *rt,dc_goal_cache_sync sync){
+ uint32_t old=0,v=dc_goal_find(rt,"viewer");
+ gap_viewer=v?dc_goal_symbol_value(rt,v):0;gap_ready=dc_goal_find(rt,"ready");gap_false=rt->s7;
+ if(!gap_ready || !rebind(rt,sync,"init-entity","dc-native-init-entity",(uint32_t)(uintptr_t)init_entity_native,&old))return 0;
+ init_entity_goal=(goal_fn2)(uintptr_t)old;
+ return 1;
+}
 int dc_res_native_install_decomp(dc_goal_runtime *rt,dc_goal_cache_sync sync){
  uint32_t a=0,b=0,g=0;
  if(!rebind(rt,sync,"decomp-fixed","dc-native-decomp-fixed",(uint32_t)(uintptr_t)decomp_fixed_native,&a))return 0;
@@ -1039,6 +1121,8 @@ int dc_res_native_install_decomp(dc_goal_runtime *rt,dc_goal_cache_sync sync){
   if(!rebind(rt,sync,"vector-cross!","dc-native-vector-cross!",(uint32_t)(uintptr_t)vcross_native,&x))return 0;
   vcross_goal=(vcross_fn)(uintptr_t)x;}
  dc_art_native.installed=(uint32_t)install_art_lookup(rt,sync);
+ (void)install_gap(rt,sync);
+ (void)install_births(rt,sync);
  dc_spblock_native[1]=(uint32_t)install_spblock(rt,sync);
  {uint32_t m=0,c=0;
   if(rebind(rt,sync,"vector-matrix*!","dc-native-vector-matrix*!",(uint32_t)(uintptr_t)vmat_native,&m))vmat_goal=(vmat_fn)(uintptr_t)m;
