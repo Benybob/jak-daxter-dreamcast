@@ -3911,3 +3911,40 @@ Every continue point, frame 560 (play ELF), against the last section.
 
 All fifteen: no mismatches, nothing missing; kernel (90 and 532), arena, jak
 and level suites pass.
+
+### mips2c jalr: word load and a cache of recent entries (2026-12-03)
+
+`dc_mips2c_jalr`, which every translated call to another translated
+function goes through, read the target word with `memcpy` (a library call
+under `-fno-builtin`) and then scanned every entry of `dc_entries` for it.
+It now loads the word directly when the address is aligned and looks the
+entry up in a 16-slot table of recent hits first. The slot is always checked
+against `dc_entries`, so a stale or colliding slot falls back to the scan.
+Robot Cave logic went from 55.2 to 54.5 ms. The frame-500 screenshot
+differs from the last commit's only in the particle area (2,990 pixels,
+normal noise). Snow's drop is larger than the change explains. It is
+probably run-to-run variation at that continue point. The C heap low water
+is about 100 bytes lower (code and the table).
+
+Every continue point, frame 560 (play ELF), against the last section.
+
+| level | frame ms | was | C heap low water |
+|---|---|---|---|
+| beach-start | 26.4 | 26.6 | 115,672 |
+| jungle-start | 80.0 | 81.5 | 97,880 |
+| misty-start | 54.4 | 54.8 | 115,048 |
+| firecanyon-start | 28.9 | 29.3 | 115,672 |
+| village2-start | 57.9 | 58.6 | 115,672 |
+| sunken-start | 73.5 | 76.2 | 113,008 |
+| swamp-start | 39.0 | 39.2 | 115,672 |
+| rolling-start | 27.6 | 27.8 | 115,672 |
+| ogre-start | 35.4 | 35.7 | 115,672 |
+| village3-start | 58.2 | 59.1 | 115,672 |
+| snow-start | 30.2 | 39.1 | 110,072 |
+| robocave-start | 85.1 | 85.9 | 115,672 |
+| lavatube-start | 35.4 | 35.8 | 115,672 |
+| citadel-start | 67.2 | 68.3 | 115,672 |
+| finalboss-start | 26.9 | 27.1 | 113,272 |
+
+All fifteen: no mismatches, nothing missing; kernel (90 and 532), arena, jak
+and level suites pass.

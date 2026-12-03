@@ -370,10 +370,27 @@ extern "C" bool dc_mips2c_jalr(u32 addr, const u64* args, u64* result) {
   if (addr && !(addr & 1) && !is_stub && typed_callee(addr, args, result))
     return true;
   if (!is_stub) return false;
-  memcpy(&target, (const void*)(uintptr_t)(addr + 8), 4);
+  /* the target word loaded as a word when aligned, and the entry found
+   * through a 16-slot cache of recent hits, checked against dc_entries on
+   * every use (AI-assisted): memcpy is a library call under -fno-builtin, and
+   * the scan of every entry was most of this function's time */
+  static uint8_t recent[16];
+  if (!(addr & 3))
+    target = ((const u32*)(uintptr_t)addr)[2];
+  else
+    memcpy(&target, (const void*)(uintptr_t)(addr + 8), 4);
+  {
+    const unsigned r = recent[(target >> 2) & 15u];
+    if (r < kEntries && dc_entries[r].entry == target) {
+      ++g_jalr;
+      *result = dc_entries[r].generic(args);
+      return true;
+    }
+  }
   for (unsigned i = 0; i < kEntries; ++i) {
     if (dc_entries[i].entry == target) {
       ++g_jalr;
+      if (i < 256u) recent[(target >> 2) & 15u] = (uint8_t)i;
       *result = dc_entries[i].generic(args);
       return true;
     }
