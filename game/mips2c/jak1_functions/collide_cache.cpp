@@ -170,6 +170,38 @@ static u32 m32_frag(u32 frag, u32 inst, bool matrix, u8* out, u32* vi1_end) {
   typedef s32 __attribute__((may_alias)) aw;
   const af* const in = (const af*)vu0_buffer;
   s32 lo0 = 0x7fffffff, lo1 = 0x7fffffff, lo2 = 0x7fffffff, hi0 = -0x7fffffff - 1, hi1 = hi0, hi2 = hi0;
+  if (!matrix) {
+    /* The same vertices without a matrix (AI-assisted), written for SH-4's
+     * addressing: loads post-increment, float stores pre-decrement from the
+     * vertex's end (fmov has no displacement form). Same operations. */
+    const af* ip = in;
+    u8* o = out;
+    for (u32 v = 0; v < count; ++v) {
+      const float x = *ip++ - off[0];
+      const float y = *ip++ - off[1];
+      const float z = *ip++ - off[2];
+      const float w = *ip++;
+      const s32 ix = (s32)x, iy = (s32)y, iz = (s32)z, iw = (s32)w;
+      aw* const wo = (aw*)(void*)o;
+      wo[0] = ix; wo[1] = iy; wo[2] = iz; wo[3] = iw;
+      o += 32;
+      {
+        /* volatile: a store-only asm (its pointer output unused) is
+         * otherwise deleted */
+        u8* fp = o;
+        __asm__ __volatile__("fmov.s %1,@-%0\n\tfmov.s %2,@-%0\n\tfmov.s %3,@-%0\n\tfmov.s %4,@-%0"
+                             : "+r"(fp)
+                             : "f"(w), "f"(z), "f"(y), "f"(x)
+                             : "memory");
+      }
+      if (ix < lo0) lo0 = ix;
+      if (ix > hi0) hi0 = ix;
+      if (iy < lo1) lo1 = iy;
+      if (iy > hi1) hi1 = iy;
+      if (iz < lo2) lo2 = iz;
+      if (iz > hi2) hi2 = iz;
+    }
+  } else
   for (u32 v = 0; v < count; ++v) {
     float q[4], r[4];
     _Pragma("GCC unroll 4")

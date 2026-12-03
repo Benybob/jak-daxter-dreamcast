@@ -3986,3 +3986,40 @@ Every continue point, frame 560 (play ELF), against the last section.
 All fifteen: no mismatches, nothing missing; kernel (90 and 532), arena, jak
 and level suites pass. The C heap low water is about 350 bytes lower (code
 size).
+
+### Fragment unpack without a matrix: post-increment loads, pre-decrement stores (2026-12-03)
+
+`m32_frag` (method 32 of collide-cache) spends almost all its time on
+fragments without an instance matrix. Its loop worked out each address as a
+base plus an offset, two instructions before every float load and store,
+because SH-4's `fmov` has no displacement form. That path now has a loop of
+its own: loads post-increment through `vu0_buffer`, and the four float lanes
+are stored with `fmov.s @-Rn` from the vertex's end in one `volatile` asm
+block. The operations and their order are unchanged. The first 256 calls of
+a run are still compared byte for byte with the translation
+(`dc_m32_native`). Robot Cave logic went from 54.1 to 53.1 ms. The frame-500
+screenshot differs from the last commit's only in the particle area (3,651
+pixels).
+
+Every continue point, frame 560 (play ELF), against the last section.
+
+| level | frame ms | was | C heap low water |
+|---|---|---|---|
+| beach-start | 26.2 | 26.3 | 115,840 |
+| jungle-start | 78.9 | 79.6 | 98,032 |
+| misty-start | 54.2 | 54.4 | 115,200 |
+| firecanyon-start | 28.5 | 28.6 | 115,840 |
+| village2-start | 57.3 | 57.7 | 115,840 |
+| sunken-start | 73.0 | 73.4 | 113,176 |
+| swamp-start | 38.4 | 38.7 | 115,840 |
+| rolling-start | 27.4 | 27.5 | 115,840 |
+| ogre-start | 35.0 | 35.2 | 115,840 |
+| village3-start | 57.7 | 57.9 | 115,840 |
+| snow-start | 29.9 | 30.2 | 110,208 |
+| robocave-start | 83.8 | 84.8 | 115,840 |
+| lavatube-start | 34.7 | 34.7 | 115,840 |
+| citadel-start | 66.7 | 67.1 | 115,840 |
+| finalboss-start | 26.6 | 26.8 | 113,416 |
+
+All fifteen: no mismatches, nothing missing; kernel (90 and 532), arena, jak
+and level suites pass.
