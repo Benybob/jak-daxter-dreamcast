@@ -3658,3 +3658,57 @@ Every continue point, frame 560 (play ELF), against the last section:
 
 All fifteen: no mismatches, nothing missing; kernel (90 and 532), arena, jak
 and level suites pass.
+
+### Frustum test, lights and matrix*! in C (2026-12-02)
+
+Three more GOAL functions run in C (`res_native.c`). Each one compares its
+first 256 calls with the GOAL function:
+
+- `sphere-in-view-frustum?` (`dc_frustum_native`): every drawn
+  process-drawable tests its sphere against `*math-camera*`'s four planes.
+- `vu-lights<-light-group!` (`dc_lights_native`): the first direction's w is
+  the address of a static vector, as GOAL stores it, so the C version learns
+  that word from GOAL's first call.
+- `matrix*!` (`dc_mmul_native`).
+
+Each sum is rounded as the VU code rounds it, with no fused multiply-add. A
+Snow run that checked every call found no mismatch: 82,380 frustum, 18,355
+lights and 60,932 matrix calls. Robot Cave's display process went from 12.7
+to 11.8 ms.
+
+Snow's median rose from 48.9 to 55.6 ms, but not because these functions are
+slower. Its first 42 timed frames are faster (41-42 ms, was 45-46). The faster
+run then reaches a heavier stretch of 55-58 ms: it drew 132 frames in the
+window, against 88 for the last build, which never reached that stretch.
+
+Tried and dropped:
+
+- **Triangle strips for instances:** 62% of triangles continued a strip, so
+  41% fewer vertices were written. Flycast charges almost nothing for those
+  writes, so the draw was no faster.
+- **Per-vertex outcodes in mips2c method 27:** slower.
+- **Keeping unpacked collide fragments across queries:** 64 slots would hit
+  63%, but they need about 135 KiB, more than the free heap.
+
+Every continue point, frame 560 (play ELF), against the last section:
+
+| level | frame ms | was | C heap low water |
+|---|---|---|---|
+| beach-start | 27.4 | 27.6 | 117,248 |
+| jungle-start | 85.7 | 86.1 | 99,400 |
+| misty-start | 57.5 | 57.9 | 116,608 |
+| firecanyon-start | 31.7 | 31.8 | 117,248 |
+| village2-start | 63.7 | 63.9 | 117,248 |
+| sunken-start | 79.9 | 80.3 | 116,112 |
+| swamp-start | 41.7 | 41.9 | 117,248 |
+| rolling-start | 29.3 | 29.5 | 117,248 |
+| ogre-start | 38.2 | 38.2 | 117,248 |
+| village3-start | 62.1 | 62.5 | 117,248 |
+| snow-start | 55.6 | 48.9 | 102,984 |
+| robocave-start | 92.4 | 93.4 | 117,248 |
+| lavatube-start | 39.0 | 39.0 | 117,248 |
+| citadel-start | 70.9 | 71.4 | 117,248 |
+| finalboss-start | 28.0 | 28.1 | 114,824 |
+
+All fifteen: no mismatches, nothing missing; kernel (90 and 532), arena, jak
+and level suites pass.

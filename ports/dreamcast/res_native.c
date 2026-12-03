@@ -318,11 +318,11 @@ static uint64_t qnorm_native(uint64_t quat){
  * replacement above); the function it held is returned in *original. */
 static int rebind(dc_goal_runtime *rt,dc_goal_cache_sync sync,const char *name,const char *native_name,
                   uint32_t target,uint32_t *original){
- static unsigned char code[12][12];static unsigned used;
+ static unsigned char code[16][12];static unsigned used;
  static const unsigned char stub[12]={1,0xd0,0x2b,0x40,9,0,9,0,0,0,0,0};
  dc_goal_code_export function;dc_goal_module_result result;dc_goal_code_entry_info info;
  uint32_t symbol,old,native;enum dc_goal_error prior=rt->error;
- if(used>=12)return 0;
+ if(used>=16)return 0;
  symbol=dc_goal_find(rt,name);old=symbol?dc_goal_symbol_value(rt,symbol):0;
  if(rt->error!=DC_GOAL_OK || !old || !dc_goal_code_entry(rt,old,&info) || info.symbol!=symbol){rt->error=prior;return 0;}
  memcpy(code[used],stub,12);memcpy(code[used]+8,&target,4);
@@ -373,6 +373,77 @@ static uint64_t box_test_native(uint64_t sphere){
   ++dc_box_native.checked;if(box_goal(sphere)!=answer)++dc_box_native.mismatches;
  }
  return answer;
+}
+/* sphere-in-view-frustum? (drawable.gc) in C (AI-assisted). Every drawn
+ * process-drawable (dma-add-process-drawable) and other draw code tests its
+ * bounding sphere against *math-camera*'s four planes, stored by component
+ * (plane 0 the x of each, at +860 of the basic). Lane by lane, as the VU code:
+ * x p0 + y p1 + z p2 (acc), less p3 (vf0.w, exact), plus the radius, each
+ * step one binary32 operation; inside when no lane has its sign bit set
+ * (pcgtw against zero, ppach, zero?). The first FRUSTUM_CHECKED calls also
+ * run the GOAL function and compare the answers. */
+enum {FRUSTUM_CHECKED=256};
+volatile uint32_t dc_frustum_native[3];  /* calls, checked, mismatches */
+static goal_fn1 frustum_goal;
+static uint32_t frustum_camera_slot,frustum_false,frustum_true;
+__attribute__((optimize("fp-contract=off")))  /* no FMAC: each step rounds, as GOAL's */
+static uint64_t frustum_native(uint64_t sphere){
+ const float *a=QUAT_AT(sphere);
+ const float *p=(const float *)(uintptr_t)(*(const volatile uint32_t *)(uintptr_t)frustum_camera_slot+860u);
+ const float x=a[0],y=a[1],z=a[2],w=a[3];uint32_t sign=0;unsigned i;uint64_t answer;
+ _Pragma("GCC unroll 4")for(i=0;i<4;++i){
+  float acc=p[i]*x;
+  {const float t=p[4+i]*y;acc=acc+t;}
+  {const float t=p[8+i]*z;acc=acc+t;}
+  {const float v=(acc-p[12+i])+w;uint32_t bits;__builtin_memcpy(&bits,&v,4);sign|=bits;}
+ }
+ answer=(sign&0x80000000u)?frustum_false:frustum_true;
+ ++dc_frustum_native[0];
+ if(dc_frustum_native[1]<FRUSTUM_CHECKED){
+  ++dc_frustum_native[1];if(frustum_goal(sphere)!=answer)++dc_frustum_native[2];
+ }
+ return answer;
+}
+/* vu-lights<-light-group! (bones.gc) in C (AI-assisted): the light group's
+ * three directions as columns (the "vector of ones" is the-as uint128 of its
+ * address: the first direction's w is that address's word, learned from the
+ * first GOAL call, the others 0),
+ * each light's colour times its level's x with w 0 (min of vf0.x), and the
+ * ambient colour times its level's x with w 1 (max of vf0.w), each product one
+ * binary32 multiply. Every drawn process-drawable runs it. The first
+ * LIGHTS_CHECKED calls also run the GOAL function and compare the 112 bytes. */
+enum {LIGHTS_CHECKED=256};
+volatile uint32_t dc_lights_native[3];  /* calls, checked, mismatches */
+typedef uint64_t (*goal_fn2l)(uint64_t,uint64_t);
+static goal_fn2l lights_goal;
+static uint32_t lights_w0;
+static uint64_t lights_native(uint64_t dst,uint64_t group){
+ const float *g=QUAT_AT(group);float out[28];unsigned i;
+ _Pragma("GCC unroll 4")for(i=0;i<3;++i){out[4*i]=g[i];out[4*i+1]=g[12+i];out[4*i+2]=g[24+i];out[4*i+3]=0.f;}
+ memcpy(&out[3],&lights_w0,4);
+ _Pragma("GCC unroll 4")for(i=0;i<4;++i){const float *l=g+12*i;const float k=l[8];
+  out[12+4*i]=l[4]*k;out[13+4*i]=l[5]*k;out[14+4*i]=l[6]*k;out[15+4*i]=i<3?0.f:1.f;}
+ ++dc_lights_native[0];
+ if(dc_lights_native[1]<LIGHTS_CHECKED){
+  lights_goal(dst,group);
+  if(!dc_lights_native[1])memcpy(&lights_w0,QUAT_AT(dst)+3,4);
+  memcpy(&out[3],&lights_w0,4);
+  ++dc_lights_native[1];if(memcmp(out,QUAT_AT(dst),sizeof out))++dc_lights_native[2];
+  return 0;
+ }
+ {float *d=QUAT_AT(dst);_Pragma("GCC unroll 28")for(i=0;i<28;++i)d[i]=out[i];}
+ return 0;
+}
+static int install_frustum(dc_goal_runtime *rt,dc_goal_cache_sync sync){
+ uint32_t old=0,camera=dc_goal_find(rt,"*math-camera*");
+ if(!camera || rt->error!=DC_GOAL_OK || !dc_goal_symbol_value(rt,camera))return 0;
+ frustum_camera_slot=camera;frustum_false=rt->s7;frustum_true=rt->s7+DC_FIX_SYM_TRUE;
+ if(!rebind(rt,sync,"sphere-in-view-frustum?","dc-native-sphere-in-view-frustum?",
+            (uint32_t)(uintptr_t)frustum_native,&old))return 0;
+ frustum_goal=(goal_fn1)(uintptr_t)old;
+ if(rebind(rt,sync,"vu-lights<-light-group!","dc-native-vu-lights<-light-group!",
+           (uint32_t)(uintptr_t)lights_native,&old))lights_goal=(goal_fn2l)(uintptr_t)old;
+ return 1;
 }
 /* (method collide-with-box draw-node) in C (AI-assisted). Every box query
  * walks the level's draw-node trees: for each node of the run (32 bytes
@@ -448,6 +519,7 @@ int dc_res_native_install_box_test(dc_goal_runtime *rt,dc_goal_cache_sync sync){
             (uint32_t)(uintptr_t)box_test_native,&old))return 0;
  box_goal=(goal_fn1)(uintptr_t)old;
  (void)install_node(rt,sync);  /* the walk stays GOAL's where it cannot be bound */
+ (void)install_frustum(rt,sync);
  return 1;
 }
 
@@ -905,6 +977,35 @@ static uint64_t vmat_native(uint64_t dst,uint64_t vec,uint64_t mat){
  d[0]=r[0];d[1]=r[1];d[2]=r[2];d[3]=r[3];
  return dst;
 }
+/* matrix*! (matrix.gc) in C (AI-assisted): dst = src1 * src2, each row of
+ * src1 through src2 as vector-matrix*! above (acc = row0 x, + row1 y, + row2
+ * z, then + row3 w, each a binary32 operation). Any arguments may be the same
+ * matrix: all 32 inputs are read first. The first 256 calls also run GOAL's
+ * and compare the 64 bytes. */
+volatile uint32_t dc_mmul_native[3];  /* calls, checked, mismatches */
+static vmat_fn mmul_goal;
+__attribute__((optimize("fp-contract=off")))
+static uint64_t mmul_native(uint64_t dst,uint64_t src1,uint64_t src2){
+ const float *a=QUAT_AT(src1),*b=QUAT_AT(src2);float in[16],m[16],r[16],*d=QUAT_AT(dst);unsigned i,j;
+ _Pragma("GCC unroll 16")for(i=0;i<16;++i){in[i]=a[i];m[i]=b[i];}
+ _Pragma("GCC unroll 4")for(j=0;j<4;++j){
+  const float x=in[4*j],y=in[4*j+1],z=in[4*j+2],w=in[4*j+3];
+  _Pragma("GCC unroll 4")for(i=0;i<4;++i){
+   float acc=m[i]*x;
+   acc=acc+m[4+i]*y;
+   acc=acc+m[8+i]*z;
+   r[4*j+i]=acc+m[12+i]*w;
+  }
+ }
+ ++dc_mmul_native[0];
+ if(dc_mmul_native[1]<256u){
+  mmul_goal(dst,src1,src2);
+  ++dc_mmul_native[1];if(memcmp(r,d,64))++dc_mmul_native[2];
+  return dst;
+ }
+ _Pragma("GCC unroll 16")for(i=0;i<16;++i)d[i]=r[i];
+ return dst;
+}
 /* mem-copy! (gcommon.gc) in C (AI-assisted): an ascending byte copy of size
  * bytes (none when size is not positive), returning dst. Where the ascending
  * copy cannot read a byte it wrote (dst not inside (src, src+size)), it is a
@@ -1225,6 +1326,7 @@ int dc_res_native_install_decomp(dc_goal_runtime *rt,dc_goal_cache_sync sync){
  dc_spblock_native[1]=(uint32_t)install_spblock(rt,sync);
  {uint32_t m=0,c=0;
   if(rebind(rt,sync,"vector-matrix*!","dc-native-vector-matrix*!",(uint32_t)(uintptr_t)vmat_native,&m))vmat_goal=(vmat_fn)(uintptr_t)m;
+  if(rebind(rt,sync,"matrix*!","dc-native-matrix*!",(uint32_t)(uintptr_t)mmul_native,&m))mmul_goal=(vmat_fn)(uintptr_t)m;
   if(rebind(rt,sync,"mem-copy!","dc-native-mem-copy!",(uint32_t)(uintptr_t)mcopy_native,&c)){mcopy_goal=(mcopy_fn)(uintptr_t)c;dc_mcopy_native.installed=1;}}
  return 1;
 }
