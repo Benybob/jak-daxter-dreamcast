@@ -4084,3 +4084,43 @@ Every continue point, frame 560 (play ELF), against the last section.
 
 All fifteen: no mismatches, nothing missing; kernel (90 and 532), arena, jak
 and level suites pass.
+
+### Distant actors' joints at half rate (2026-12-03)
+
+The play build (only) wraps `do-joint-math!` (process-drawable method 17)
+with a native method (`dc-native-do-joint-math!`, res_native.c). When an
+actor called it last frame, was drawn last frame (draw-control status bit
+3), and its origin is more than 40 m from the camera, this frame's call is
+skipped and the bones from last frame are drawn again. The actor's logic,
+position and collision still run every frame, and a skipped actor always
+recomputes on the next frame, so nothing is ever two frames stale. The
+level build's checks still see the original method.
+
+Robot Cave, frames 400 to 560: 8,183 of 34,636 calls skipped (24%);
+display 11.8 to 10.9 ms, frame 83.8 to 83.0 ms. The frame-500 screenshot
+matches the last commit apart from particles (3,171 pixels). The 2 KB table
+of last-frame calls is static, so the C heap low water drops by about 2.9 KB.
+Counters: `dc_anim_lod` (calls, skipped, installed).
+
+Every continue point, frame 560 (play ELF), against the last section.
+
+| level | frame ms | was | C heap low water |
+|---|---|---|---|
+| beach-start | 26.8 | 27.0 | 112,192 |
+| jungle-start | 78.8 | 79.2 | 102,304 |
+| misty-start | 53.5 | 54.3 | 111,568 |
+| firecanyon-start | 29.1 | 29.1 | 112,192 |
+| village2-start | 57.3 | 57.4 | 112,192 |
+| sunken-start | 72.5 | 72.5 | 111,320 |
+| swamp-start | 38.3 | 38.4 | 112,192 |
+| rolling-start | 27.4 | 27.6 | 112,192 |
+| ogre-start | 35.0 | 35.0 | 112,192 |
+| village3-start | 57.5 | 57.6 | 112,192 |
+| snow-start | 38.8 | 40.0 | 106,600 |
+| robocave-start | 83.0 | 83.8 | 112,192 |
+| lavatube-start | 34.6 | 34.7 | 112,192 |
+| citadel-start | 66.3 | 66.5 | 112,192 |
+| finalboss-start | 27.2 | 27.1 | 109,792 |
+
+All fifteen: no mismatches, nothing missing; kernel (90 and 532), arena, jak
+and level suites pass.

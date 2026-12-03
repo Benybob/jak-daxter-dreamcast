@@ -1347,6 +1347,62 @@ static int install_ffg(dc_goal_runtime *rt,dc_goal_cache_sync sync){
  if(!nbox || !nyp || !dc_goal_method_set(rt,type,FFG_BOX,nbox,1) || !dc_goal_method_set(rt,type,FFG_YPROBE,nyp,1)){rt->error=prior;return 0;}
  return dc_goal_get_method(rt,type,FFG_BOX)==nbox && dc_goal_get_method(rt,type,FFG_YPROBE)==nyp;
 }
+/* Distant actors' joints at half rate (AI-assisted). process-drawable's
+ * do-joint-math! (method 17, process-drawable.gc) turns an actor's animation
+ * into its bone matrices, about a third of the display process in Robot
+ * Cave. When the play ELF turns this on (dc_anim_lod_on, level_draw.c's
+ * pacing), an actor whose draw origin is more than ANIM_LOD_M from
+ * *math-camera*'s position, that was drawn last frame and whose joints were
+ * worked out last frame, keeps last frame's bones for one frame: its joints
+ * are worked out every other frame. It never skips twice in a row, and an
+ * actor seen for the first time (or after a slot clash in the table) always
+ * runs. Its logic, root and collision run every frame as before; only bone
+ * matrices and the draw origin are a frame old on the frames skipped. Basic
+ * fields are 4 bytes below their offsets: the process's draw +116; the
+ * draw-control's status byte +0 and origin +108; *math-camera*'s trans +844.
+ * --dump dc_anim_lod 12: calls, skipped, installed. */
+enum {JMATH_METHOD=17,ANIM_LOD_M=40};
+volatile uint32_t dc_anim_lod[3];
+volatile uint32_t dc_anim_lod_on,dc_anim_frame;
+static goal_fn1 jmath_goal;
+static uint32_t jmath_camera_symbol,jmath_false;
+static struct {uint32_t proc,frame;} jmath_seen[256];
+static uint64_t jmath_native(uint64_t obj){
+ const uint32_t p=(uint32_t)obj,h=((p>>4)^(p>>12))&255u,frame=dc_anim_frame;
+ uint64_t r;
+ ++dc_anim_lod[0];
+ if(dc_anim_lod_on && jmath_seen[h].proc==p && jmath_seen[h].frame+1u==frame){
+  const uint32_t draw=gap_word(p+116u),camera=gap_word(jmath_camera_symbol);
+  if(draw && draw!=jmath_false && !(draw&3u) && camera && camera!=jmath_false && !(camera&3u) &&
+     (*(const uint8_t *)(uintptr_t)draw&0x08u)){  /* was-drawn */
+   float o[3],c[3],d2=0.f;int k;
+   memcpy(o,(const void *)(uintptr_t)(draw+108u),12);memcpy(c,(const void *)(uintptr_t)(camera+844u),12);
+   for(k=0;k<3;++k){const float d=o[k]-c[k];d2+=d*d;}
+   if(d2>(float)ANIM_LOD_M*4096.f*(float)ANIM_LOD_M*4096.f){
+    ++dc_anim_lod[1];jmath_seen[h].proc=0;return 0;}
+  }
+ }
+ r=jmath_goal(obj);
+ jmath_seen[h].proc=p;jmath_seen[h].frame=frame;
+ return r;
+}
+static int install_jmath(dc_goal_runtime *rt,dc_goal_cache_sync sync){
+ static unsigned char code[12]={1,0xd0,0x2b,0x40,9,0,9,0,0,0,0,0};
+ dc_goal_code_export function={"dc-native-do-joint-math!",code,12,NULL,0};
+ dc_goal_module_result result;dc_goal_code_entry_info info;
+ uint32_t target=(uint32_t)(uintptr_t)jmath_native,type,old,native,symbol;
+ enum dc_goal_error prior=rt->error;
+ symbol=dc_goal_find(rt,"process-drawable");type=symbol?dc_goal_symbol_value(rt,symbol):0;
+ jmath_camera_symbol=dc_goal_find(rt,"*math-camera*");
+ old=type?dc_goal_get_method(rt,type,JMATH_METHOD):0;
+ if(rt->error!=DC_GOAL_OK || !type || !jmath_camera_symbol || !old || !dc_goal_code_entry(rt,old,&info)){rt->error=prior;return 0;}
+ jmath_false=rt->s7;jmath_goal=(goal_fn1)(uintptr_t)old;
+ memcpy(code+8,&target,4);
+ if(!dc_goal_load_module(rt,&function,1,sync,NULL,&result))return 0;
+ symbol=dc_goal_find(rt,"dc-native-do-joint-math!");native=symbol?dc_goal_symbol_value(rt,symbol):0;
+ if(!native || !dc_goal_method_set(rt,type,JMATH_METHOD,native,1))return 0;
+ return dc_goal_get_method(rt,type,JMATH_METHOD)==native;
+}
 int dc_res_native_install_decomp(dc_goal_runtime *rt,dc_goal_cache_sync sync){
  uint32_t a=0,b=0,g=0;
  if(!rebind(rt,sync,"decomp-fixed","dc-native-decomp-fixed",(uint32_t)(uintptr_t)decomp_fixed_native,&a))return 0;
@@ -1372,6 +1428,7 @@ int dc_res_native_install_decomp(dc_goal_runtime *rt,dc_goal_cache_sync sync){
  (void)install_births(rt,sync);
  dc_ffg_native[4]=install_ffg(rt,sync)?0u:0xffffffffu;
  dc_spblock_native[1]=(uint32_t)install_spblock(rt,sync);
+ dc_anim_lod[2]=(uint32_t)install_jmath(rt,sync);
  {uint32_t m=0,c=0;
   if(rebind(rt,sync,"vector-matrix*!","dc-native-vector-matrix*!",(uint32_t)(uintptr_t)vmat_native,&m))vmat_goal=(vmat_fn)(uintptr_t)m;
   if(rebind(rt,sync,"matrix*!","dc-native-matrix*!",(uint32_t)(uintptr_t)mmul_native,&m))mmul_goal=(vmat_fn)(uintptr_t)m;

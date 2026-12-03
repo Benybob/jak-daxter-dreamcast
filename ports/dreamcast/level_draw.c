@@ -555,13 +555,15 @@ volatile struct {
  uint32_t wait_us,pad;
 } dc_level_pace_metrics;
 static volatile uint32_t pace_blanks;
+extern volatile uint32_t dc_anim_lod_on,dc_anim_frame;  /* res_native.c */
 static void pace_blank(uint32_t code,void *data){(void)code;(void)data;++pace_blanks;}
 void dc_level_pace(void){
  static int ready;static uint32_t last,target=2,over,fits;static uint64_t game_ns;
  uint32_t work,took;uint64_t t0;
  if(!ready){
   if(vblank_handler_add(pace_blank,NULL)<0)return;
-  ready=1;last=pace_blanks;game_ns=dc_goal_clock_ns();dc_goal_clock_pace(game_ns);dc_level_pace_metrics.target=target;return;
+  ready=1;last=pace_blanks;game_ns=dc_goal_clock_ns();dc_goal_clock_pace(game_ns);dc_level_pace_metrics.target=target;
+  dc_anim_lod_on=1;return;  /* res_native.c: distant actors' joints at half rate */
  }
  /* work: blanks that passed during the frame's work, so it took between work
   * and work + 1 of them. work >= target: it missed its blank; work + 2 <=
@@ -583,7 +585,7 @@ void dc_level_pace(void){
  profile_pacing=0;
  dc_level_pace_metrics.wait_us+=(uint32_t)(timer_us_gettime64()-t0);
  took=pace_blanks-last;last+=took;
- ++dc_level_pace_metrics.frames;dc_level_pace_metrics.target=target;++dc_level_pace_metrics.at_target[took<5u?took-1u:4u];
+ ++dc_level_pace_metrics.frames;++dc_anim_frame;dc_level_pace_metrics.target=target;++dc_level_pace_metrics.at_target[took<5u?took-1u:4u];
  game_ns+=(uint64_t)(took<8u?took:8u)*16500000u;
  dc_goal_clock_pace(game_ns);
  time_last_end=timer_us_gettime64();  /* the next GOAL frame starts after the wait */
