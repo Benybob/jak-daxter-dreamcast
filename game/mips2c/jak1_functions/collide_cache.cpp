@@ -125,6 +125,11 @@ static u8 m32_mine[256 * 32] __attribute__((aligned(16)));
 static inline float m32_f(u32 at) { float f; __builtin_memcpy(&f, __builtin_assume_aligned((const void*)(uintptr_t)at, 4), 4); return f; }
 static inline s32 m32_w(u32 at) { s32 w; __builtin_memcpy(&w, __builtin_assume_aligned((const void*)(uintptr_t)at, 4), 4); return w; }
 static inline s32 m32_h(u32 at) { s16 h; __builtin_memcpy(&h, __builtin_assume_aligned((const void*)(uintptr_t)at, 2), 2); return h; }
+/* The integer box (x, y, z) of the vertices the last call without a matrix
+ * wrote, and where it wrote them (0 after a call with one), for method 26's
+ * whole-fragment test (AI-assisted). */
+u32 m32_box_at;
+s32 m32_lo[3], m32_hi[3];
 /* Writes the vertices to out; returns the bytes written and vi1's end value. */
 static u32 m32_frag(u32 frag, u32 inst, bool matrix, u8* out, u32* vi1_end);
 static u32 m32_run(ExecutionContext* c, u8* out, u32* vi1_end) {
@@ -164,6 +169,7 @@ static u32 m32_frag(u32 frag, u32 inst, bool matrix, u8* out, u32* vi1_end) {
   typedef float __attribute__((may_alias)) af;
   typedef s32 __attribute__((may_alias)) aw;
   const af* const in = (const af*)vu0_buffer;
+  s32 lo0 = 0x7fffffff, lo1 = 0x7fffffff, lo2 = 0x7fffffff, hi0 = -0x7fffffff - 1, hi1 = hi0, hi2 = hi0;
   for (u32 v = 0; v < count; ++v) {
     float q[4], r[4];
     _Pragma("GCC unroll 4")
@@ -184,11 +190,23 @@ static u32 m32_frag(u32 frag, u32 inst, bool matrix, u8* out, u32* vi1_end) {
     }
     aw* const wo = (aw*)(void*)(out + 32 * v);
     af* const fo = (af*)(void*)(out + 32 * v + 16);
+    s32 w[4];
     _Pragma("GCC unroll 4")
-    for (int i = 0; i < 4; ++i) wo[i] = (s32)r[i];
+    for (int i = 0; i < 4; ++i) wo[i] = w[i] = (s32)r[i];
     _Pragma("GCC unroll 4")
     for (int i = 0; i < 4; ++i) fo[i] = r[i];
+    if (!matrix) {
+      if (w[0] < lo0) lo0 = w[0];
+      if (w[0] > hi0) hi0 = w[0];
+      if (w[1] < lo1) lo1 = w[1];
+      if (w[1] > hi1) hi1 = w[1];
+      if (w[2] < lo2) lo2 = w[2];
+      if (w[2] > hi2) hi2 = w[2];
+    }
   }
+  m32_box_at = matrix ? 0 : (u32)(uintptr_t)out;
+  m32_lo[0] = lo0; m32_lo[1] = lo1; m32_lo[2] = lo2;
+  m32_hi[0] = hi0; m32_hi[1] = hi1; m32_hi[2] = hi2;
   return 32 * count;
 }
 #endif
@@ -686,6 +704,9 @@ namespace Mips2C::jak1 {
 extern "C" {
 volatile u32 dc_m27_checked, dc_m27_mismatches, dc_m27_calls;
 volatile u32 dc_m26_checked, dc_m26_mismatches, dc_m29_checked, dc_m29_mismatches;
+/* Fragments methods 27 and 26 skipped whole because their vertex box misses
+ * the query box (AI-assisted): skipped, checked against the walk, mismatches. */
+volatile u32 dc_m27_skip[3], dc_m26_skip[3];
 }
 /* Aligned operands (MIPS lq/lw would trap otherwise): GCC moves words inline
  * instead of calling memcpy, which -fno-builtin and SH-4's alignment rules
@@ -764,10 +785,14 @@ static u32 m27_hash(u32 gp, u32 first, u32 count) {
  * matrix (+48, four columns) and truncated to integers at +4096, four vertices
  * a group and at least one group, as the MIPS loop. The products and sums are
  * in the translation's order (built with -ffp-contract=off): the same bits. */
+/* m29_lo/m29_hi: the box of every vertex written (x, y, z), so method 27 can
+ * see that no triangle of the fragment reaches its query box (AI-assisted). */
+static s32 m29_lo[3], m29_hi[3];
 static void m29_transform(u32 work, u32 spad, u32 count) {
   float m[4][4];
   __builtin_memcpy(m, M27_AT(work + 48, 16), sizeof m);
   u32 n = count <= 4 ? 4 : (count + 3u) & ~3u;
+  s32 lo0 = 0x7fffffff, lo1 = 0x7fffffff, lo2 = 0x7fffffff, hi0 = -0x7fffffff - 1, hi1 = hi0, hi2 = hi0;
   for (u32 i = 0; i < n; ++i) {
     float v[4];
     s32 o[4];
@@ -780,7 +805,21 @@ static void m29_transform(u32 work, u32 spad, u32 count) {
       o[k] = (s32)(acc + m[2][k] * v[2]);
     }
     __builtin_memcpy(M27_AT(spad + 4096 + 32 * i, 16), o, 16);
+    if (o[0] < lo0) lo0 = o[0];
+    if (o[0] > hi0) hi0 = o[0];
+    if (o[1] < lo1) lo1 = o[1];
+    if (o[1] > hi1) hi1 = o[1];
+    if (o[2] < lo2) lo2 = o[2];
+    if (o[2] > hi2) hi2 = o[2];
   }
+  m29_lo[0] = lo0; m29_lo[1] = lo1; m29_lo[2] = lo2;
+  m29_hi[0] = hi0; m29_hi[1] = hi1; m29_hi[2] = hi2;
+}
+/* A fragment whose box misses the query box on one axis: every triangle's
+ * extent is inside the fragment's, so m27_out rejects each one. */
+static inline bool m29_misses(const s32* lo, const s32* hi) {
+  return m29_lo[0] > hi[0] || lo[0] > m29_hi[0] || m29_lo[1] > hi[1] || lo[1] > m29_hi[1] ||
+         m29_lo[2] > hi[2] || lo[2] > m29_hi[2];
 }
 static u32 m29_hash(u32 spad, u32 count) {
   u32 h = 2166136261u, n = count <= 4 ? 4 : (count + 3u) & ~3u;
@@ -820,8 +859,22 @@ static bool direct(const u64* args, u64* result) {
   const u32 strips = base + 16u * *(const u8*)(uintptr_t)(mesh + 25);
   const u32 pats = *(const u32*)(uintptr_t)(mesh + 4);
   const u32 patidx = strips + *(const u16*)(uintptr_t)(mesh + 8);
-  const u32 n = m27_walk(spad, 0, strips, pats, patidx, *(const u32*)(uintptr_t)(cc + 8), first, max,
-                         cc + 4908 + 64 * first, lo, hi);
+  u32 n;
+  using method_32_collide_cache::m32_lo;
+  using method_32_collide_cache::m32_hi;
+  if (method_32_collide_cache::m32_box_at == spad &&
+      (m32_lo[0] > hi[0] || lo[0] > m32_hi[0] || m32_lo[1] > hi[1] || lo[1] > m32_hi[1] ||
+       m32_lo[2] > hi[2] || lo[2] > m32_hi[2])) {
+    n = first;
+    ++dc_m26_skip[0];
+    if (dc_m26_skip[1] < 256u) {
+      ++dc_m26_skip[1];
+      if (m27_walk(spad, 0, strips, pats, patidx, *(const u32*)(uintptr_t)(cc + 8), first, max,
+                   cc + 4908 + 64 * first, lo, hi) != first) ++dc_m26_skip[2];
+    }
+  } else
+    n = m27_walk(spad, 0, strips, pats, patidx, *(const u32*)(uintptr_t)(cc + 8), first, max,
+                 cc + 4908 + 64 * first, lo, hi);
   __builtin_memcpy((void*)(uintptr_t)cc, &n, 4);
   *result = 0;
   return true;
@@ -1465,8 +1518,18 @@ static bool direct(const u64* args, u64* result) {
   const u32 strips = base + 16u * *(const u8*)(uintptr_t)(mesh + 25);
   const u32 pats = *(const u32*)(uintptr_t)(mesh + 4);
   const u32 patidx = strips + *(const u16*)(uintptr_t)(mesh + 8);
-  const u32 n = m27_walk(spad, 4096, strips, pats, patidx, *(const u32*)(uintptr_t)(cc + 8), first, max,
-                         cc + 4908 + 64 * first, lo, hi);
+  u32 n;
+  if (m29_misses(lo, hi)) {
+    n = first;
+    ++dc_m27_skip[0];
+    if (dc_m27_skip[1] < 256u) {
+      ++dc_m27_skip[1];
+      if (m27_walk(spad, 4096, strips, pats, patidx, *(const u32*)(uintptr_t)(cc + 8), first, max,
+                   cc + 4908 + 64 * first, lo, hi) != first) ++dc_m27_skip[2];
+    }
+  } else
+    n = m27_walk(spad, 4096, strips, pats, patidx, *(const u32*)(uintptr_t)(cc + 8), first, max,
+                 cc + 4908 + 64 * first, lo, hi);
   ++dc_m27_calls;
   __builtin_memcpy((void*)(uintptr_t)cc, &n, 4);
   *result = 0;

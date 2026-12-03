@@ -3768,3 +3768,61 @@ take that much:
 
 All fifteen: no mismatches, nothing missing; kernel (90 and 532), arena, jak
 and level suites pass.
+
+### Collision fragments skipped whole when their box misses (2026-12-03)
+
+Robot Cave, frame 560: 88.8 to 88.4 ms. Jak's own process (target) is 15.1
+to 14.5 ms.
+
+Methods 26 and 27 of collide-cache walk every triangle of an unpacked
+fragment against the query box. In Robot Cave, 70% of method 27's walks and
+most of method 26's add no triangle. Unpacking now records the box of the
+vertices it writes:
+
+- for method 27, `m29_transform`'s box of the transformed vertices;
+- for method 26, `m32_frag`'s box of the integer vertices it writes when it
+  has no matrix.
+
+A triangle's extent lies inside its fragment's box, so when that box misses
+the query box on any axis, every triangle would fail `m27_out`. The walk is
+then skipped and the count is left as it was. A Robot Cave run that checked
+every skip against the walk found no difference: 7,916 skips for method 27
+and 22,600 for method 26. The first 256 skips of each method in every run
+are still checked (`dc_m27_skip`, `dc_m26_skip`; the level check reads
+their mismatch counts).
+
+Tried and dropped: model vertices laid out as `pvr_vertex_t` words, with u,
+v and the tint worked out when a vertex is projected. Many projected
+vertices are never sent, so the model draw slowed from 12.1 to 12.8 ms, and
+the C heap low water fell 37 KB.
+
+Measured: translated functions that still take `dc_run`'s
+ExecutionContext path run about 200 times a frame in Robot Cave. The most
+frequent are moving-sphere-triangle-intersect, collide-do-primitives,
+particle-adgif and sp-launch-particles-var. At about 0.25 ms, clearing the
+context on those calls is not worth the risk to collide-edge-grab.
+
+Every continue point, frame 560 (play ELF), against the last section. Snow's
+drop is the timing-window effect described two sections up, in reverse:
+this run's window happened not to reach the heavy stretch.
+
+| level | frame ms | was | C heap low water |
+|---|---|---|---|
+| beach-start | 26.7 | 27.0 | 115,944 |
+| jungle-start | 82.8 | 82.7 | 98,080 |
+| misty-start | 55.5 | 56.0 | 115,304 |
+| firecanyon-start | 30.0 | 30.2 | 115,944 |
+| village2-start | 60.2 | 60.9 | 115,944 |
+| sunken-start | 76.5 | 76.8 | 114,792 |
+| swamp-start | 39.8 | 40.2 | 115,944 |
+| rolling-start | 28.2 | 28.4 | 115,944 |
+| ogre-start | 36.7 | 36.8 | 115,944 |
+| village3-start | 60.2 | 60.3 | 115,944 |
+| snow-start | 39.3 | 55.4 | 101,688 |
+| robocave-start | 88.4 | 88.8 | 115,944 |
+| lavatube-start | 36.6 | 37.3 | 115,944 |
+| citadel-start | 68.6 | 68.9 | 115,944 |
+| finalboss-start | 27.2 | 27.4 | 113,528 |
+
+All fifteen: no mismatches, nothing missing; kernel (90 and 532), arena, jak
+and level suites pass.
