@@ -3948,3 +3948,41 @@ Every continue point, frame 560 (play ELF), against the last section.
 
 All fifteen: no mismatches, nothing missing; kernel (90 and 532), arena, jak
 and level suites pass.
+
+### Collision walk by vertex outcodes (2026-12-03)
+
+`m27_walk` (methods 26 and 27 of collide-cache) loaded three 16-byte vertices
+for each triangle, then worked out the triangle's min and max on each axis
+against the query box. Each vertex now gets a 6-bit outcode as it enters the
+strip: one bit for below the box and one for above it, on each of x, y and z.
+A triangle's min on an axis is above the box exactly when all three vertices
+are, and likewise for its max below, so the old test is the same as
+`(oA & oB & oC) != 0`. The strip carries three codes instead of copying
+vertices. Robot Cave logic went from 54.5 to 54.1 ms. The frame-500
+screenshot differs from the last commit's only in the particle area (3,756
+pixels). The walk's first calls are still compared against the translation
+(`dc_m27_checked`, `dc_m26_checked`).
+
+Every continue point, frame 560 (play ELF), against the last section.
+
+| level | frame ms | was | C heap low water |
+|---|---|---|---|
+| beach-start | 26.3 | 26.4 | 115,328 |
+| jungle-start | 79.6 | 80.0 | 97,520 |
+| misty-start | 54.4 | 54.4 | 114,688 |
+| firecanyon-start | 28.6 | 28.9 | 115,328 |
+| village2-start | 57.7 | 57.9 | 115,328 |
+| sunken-start | 73.4 | 73.5 | 112,664 |
+| swamp-start | 38.7 | 39.0 | 115,328 |
+| rolling-start | 27.5 | 27.6 | 115,328 |
+| ogre-start | 35.2 | 35.4 | 115,328 |
+| village3-start | 57.9 | 58.2 | 115,328 |
+| snow-start | 30.2 | 30.2 | 109,704 |
+| robocave-start | 84.8 | 85.1 | 115,328 |
+| lavatube-start | 34.7 | 35.4 | 115,328 |
+| citadel-start | 67.1 | 67.2 | 115,328 |
+| finalboss-start | 26.8 | 26.9 | 112,920 |
+
+All fifteen: no mismatches, nothing missing; kernel (90 and 532), arena, jak
+and level suites pass. The C heap low water is about 350 bytes lower (code
+size).

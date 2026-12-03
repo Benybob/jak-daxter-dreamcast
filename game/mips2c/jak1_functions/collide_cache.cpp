@@ -736,17 +736,25 @@ static u32 m27_walk(u32 spad, u32 bounds, u32 strips, u32 pats, u32 patidx, u32 
                     u32 out, const s32* lo, const s32* hi) {
   const s8* a3 = (const s8*)(uintptr_t)strips;
   const u8* t2 = (const u8*)(uintptr_t)patidx;
+  /* Each vertex's outcode against the query box (AI-assisted): bit k set when
+   * below lo[k], bit k+3 when above hi[k]. A triangle's min on an axis is above
+   * hi exactly when all three vertices are, and likewise for lo, so m27_out is
+   * (oA & oB & oC) != 0: the same test without the per-triangle min and max. */
+  const s32 l0 = lo[0], l1 = lo[1], l2 = lo[2], h0 = hi[0], h1 = hi[1], h2 = hi[2];
+  auto code = [&](u32 v) -> u32 {
+    const s32* p = (const s32*)M27_AT(v + bounds, 16);
+    const s32 x = p[0], y = p[1], z = p[2];
+    return (u32)(x < l0) | (u32)(y < l1) << 1 | (u32)(z < l2) << 2 | (u32)(x > h0) << 3 |
+           (u32)(y > h1) << 4 | (u32)(z > h2) << 5;
+  };
   for (;;) {
     s32 i0 = a3[0], i1 = a3[1], i2 = a3[2];
     if (i0 < 0) return count;
     u32 A = spad + 32 * (u32)i0, B = spad + 32 * (u32)i1, C = spad + 32 * (u32)i2;
-    s32 vA[4], vB[4], vC[4];
-    m27_ld(vA, A + bounds);
-    m27_ld(vB, B + bounds);
-    m27_ld(vC, C + bounds);
+    u32 oA = code(A), oB = code(B), oC = code(C);
     u32 pat;
     __builtin_memcpy(&pat, M27_AT(pats + 4u * *t2, 4), 4);
-    if (!m27_out(vA, vB, vC, lo, hi)) {
+    if (!(oA & oB & oC)) {
       if (count == max) return max;
       if (!(pat & mask)) { m27_tri(out, A, B, C, pat); out += 64; ++count; }
     }
@@ -757,14 +765,14 @@ static u32 m27_walk(u32 spad, u32 bounds, u32 strips, u32 pats, u32 patidx, u32 
       s32 k = *a3++;
       if (k == 0) break;
       if (k < 0) k = -k;
-      else { __builtin_memcpy(vA, vB, 16); A = B; wind = -wind; }
+      else { oA = oB; A = B; wind = -wind; }
       --k;
       B = C;
-      __builtin_memcpy(vB, vC, 16);
+      oB = oC;
       C = spad + 32 * (u32)k;
-      m27_ld(vC, C + bounds);
+      oC = code(C);
       u32 idx = *t2++;
-      if (m27_out(vA, vB, vC, lo, hi)) continue;
+      if (oA & oB & oC) continue;
       __builtin_memcpy(&pat, M27_AT(pats + 4u * idx, 4), 4);
       if (pat & mask) continue;
       if (count == max) return max;
