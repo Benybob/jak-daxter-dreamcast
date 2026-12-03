@@ -243,6 +243,35 @@ static inline void emit_cached(pvr_dr_state_t *state,const struct vertex_cache *
  d[0]=flags;d[1]=c->w[0];d[2]=c->w[1];d[3]=c->w[2];d[4]=c->w[3];d[5]=c->w[4];d[6]=c->argb;d[7]=0;
  pvr_dr_commit(d);
 }
+/* A triangle of cached vertices (AI-assisted). An inside entry holds
+ * PVR_CMD_VERTEX in its first word and 0 in its last, so it is the whole
+ * pvr_vertex_t: with FPSCR.SZ=1 (fschg) four 64-bit moves read it and four
+ * write it to the store queue, half the moves of word copies. The third
+ * vertex's first word is then made PVR_CMD_VERTEX_EOL. Its target is the
+ * first's half again, as three pvr_dr_target calls give. */
+static inline void emit_triangle(pvr_dr_state_t *state,const struct vertex_cache *c0,
+                                 const struct vertex_cache *c1,const struct vertex_cache *c2){
+#if defined(__sh__) && defined(__SH_FPU_DOUBLE__)
+ char *d0=(char *)(void *)pvr_dr_target(*state),*d1=(char *)(void *)pvr_dr_target(*state);
+ char *e0=d0+32,*e1=d1+32,*e2;
+ (void)pvr_dr_target(*state);e2=d0+32;
+ __asm__ volatile(
+  "fschg\n\t"
+  "fmov @%0+,dr0\n\tfmov @%0+,dr2\n\tfmov @%0+,dr4\n\tfmov @%0,dr6\n\t"
+  "fmov dr6,@-%3\n\tfmov dr4,@-%3\n\tfmov dr2,@-%3\n\tfmov dr0,@-%3\n\tpref @%3\n\t"
+  "fmov @%1+,dr0\n\tfmov @%1+,dr2\n\tfmov @%1+,dr4\n\tfmov @%1,dr6\n\t"
+  "fmov dr6,@-%4\n\tfmov dr4,@-%4\n\tfmov dr2,@-%4\n\tfmov dr0,@-%4\n\tpref @%4\n\t"
+  "fmov @%2+,dr0\n\tfmov @%2+,dr2\n\tfmov @%2+,dr4\n\tfmov @%2,dr6\n\t"
+  "fmov dr6,@-%5\n\tfmov dr4,@-%5\n\tfmov dr2,@-%5\n\tfmov dr0,@-%5\n\t"
+  "mov.l %6,@%5\n\tpref @%5\n\t"
+  "fschg"
+  :"+r"(c0),"+r"(c1),"+r"(c2),"+r"(e0),"+r"(e1),"+r"(e2)
+  :"r"((uint32_t)PVR_CMD_VERTEX_EOL)
+  :"fr0","fr1","fr2","fr3","fr4","fr5","fr6","fr7","memory");
+#else
+ emit_cached(state,c0,PVR_CMD_VERTEX);emit_cached(state,c1,PVR_CMD_VERTEX);emit_cached(state,c2,PVR_CMD_VERTEX_EOL);
+#endif
+}
 /* inside: in front of the near plane and within the guard band around the
  * viewport (the PVR clips those triangles to the screen itself). */
 /* The planes a vertex is clearly outside of, by dc_render_clip_viewport's own
@@ -320,14 +349,19 @@ static int draw(const dc_instance_package *pkg,const dc_instance_camera *cam,flo
      for(k=0;k<nv;++k){struct vertex_cache *c=&vertex_cache[k];const dc_instance_cvertex *s=&cs[k];
       float x=s->x,y=s->y,z=s->z;uint32_t inside=0;float px=0,py=0,inv=0;
       mat_trans_single3_nodiv(x,y,z);dst[k][0]=x;dst[k][1]=y;dst[k][2]=z;
-      if(z>=DC_SCENE_NEAR&&z<=4e6f){inv=1.f/z;px=320.f+390.f*x*inv;py=260.f-390.f*y*inv;
+      /* one compare a bound (AI-assisted): !(z<near) is z>=near for any z the
+       * second test passes; z<4e6 fails for NaN as z<=4e6 did, and differs
+       * from it only at 4e6 itself, which then takes the clipper path */
+      if(!(z<DC_SCENE_NEAR)&&z<4e6f){inv=1.f/z;px=320.f+390.f*x*inv;py=260.f-390.f*y*inv;
        inside=!(px< -1024.f)&&!(px>1664.f)&&!(py< -1024.f)&&!(py>1504.f);}  /* px, py finite here: one compare each */
-      c->inside=inside;
-      if(!inside){c->out=clearly_outside(x,y,z);all_out&=c->out;vertex_flag[k]=(uint8_t)c->out;continue;}
-      c->out=0;all_out=0;vertex_flag[k]=VFLAG_INSIDE;
-      c->px=px;c->py=py;c->inv=inv;c->u=0;c->v=0;
-      c->argb=lighting?dc_instance_palette_colour(pkg,lighting,table,g,k):s->argb;
-      if(textured){c->u=s->u*(1.f/2048.f);c->v=s->v*(1.f/2048.f);}
+      if(!inside){const uint32_t o=clearly_outside(x,y,z);all_out&=o;vertex_flag[k]=(uint8_t)o;continue;}
+      all_out=0;vertex_flag[k]=VFLAG_INSIDE;
+      /* the whole entry, last word first (AI-assisted): stores back from the
+       * end of the entry instead of an address add before each float store */
+      {const uint32_t argb=lighting?dc_instance_palette_colour(pkg,lighting,table,g,k):s->argb;
+       float u=0,v=0;
+       if(textured){u=s->u*(1.f/2048.f);v=s->v*(1.f/2048.f);}
+       c->out=0;c->argb=argb;c->v=v;c->u=u;c->inv=inv;c->py=py;c->px=px;c->inside=PVR_CMD_VERTEX;}
      }
      cached=1;goto vertices_done;
     }
@@ -347,7 +381,7 @@ static int draw(const dc_instance_package *pkg,const dc_instance_camera *cam,flo
       inside=!(px< -1024.f)&&!(px>1664.f)&&!(py< -1024.f)&&!(py>1504.f);}  /* px, py finite here: one compare each */
      c->inside=inside;
      if(!inside){c->out=cs?clearly_outside(x,y,z):0;all_out&=c->out;vertex_flag[k]=(uint8_t)c->out;continue;}
-     c->out=0;all_out=0;vertex_flag[k]=VFLAG_INSIDE;
+     c->inside=PVR_CMD_VERTEX;c->out=0;all_out=0;vertex_flag[k]=VFLAG_INSIDE;
      c->px=px;c->py=py;c->inv=inv;c->u=0;c->v=0;
      if(cs){const dc_instance_cvertex *s=&cs[k];
       c->argb=lighting?dc_instance_palette_colour(pkg,lighting,table,g,k):s->argb;
@@ -377,7 +411,7 @@ static int draw(const dc_instance_package *pkg,const dc_instance_camera *cam,flo
        if(area==0){++culled;continue;}
        if(area<0){++culled;++back_faces;continue;}
       }
-      emit_cached(&dr,c0,PVR_CMD_VERTEX);emit_cached(&dr,c1,PVR_CMD_VERTEX);emit_cached(&dr,c2,PVR_CMD_VERTEX_EOL);
+      emit_triangle(&dr,c0,c1,c2);
       ++submitted;
       continue;
      }

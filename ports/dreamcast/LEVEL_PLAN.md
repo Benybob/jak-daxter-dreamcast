@@ -3826,3 +3826,46 @@ this run's window happened not to reach the heavy stretch.
 
 All fifteen: no mismatches, nothing missing; kernel (90 and 532), arena, jak
 and level suites pass.
+
+### Instance triangles to the store queue with 64-bit moves (2026-12-03)
+
+The instance pass now writes each triangle's three vertices to the store
+queue with `fmov.d`: `fschg` switches the FPU to 64-bit moves, then each
+32-byte vertex is four 64-bit loads from the vertex cache and four 64-bit
+stores, written from the end down, then a `pref` sends it. The third
+vertex's first word is then overwritten with the end-of-strip command. That
+is half the moves of the 32-bit copy. To make each vertex one block copy, a
+cache entry now holds the whole `pvr_vertex_t` as the PVR takes it: the
+first word is `PVR_CMD_VERTEX` and the last is 0, and the per-vertex culling
+state moved to `vertex_flag[]`. The fused vertex loop for quantised models
+tests z with one compare each way (`!(z<near) && z<4e6`): NaN still fails,
+and a z of exactly 4e6 now takes the clipper path, which draws it the same.
+
+Robot Cave instance drawing went from 13.3 to 12.1 ms. In frame-500
+screenshots against the last commit, instance geometry is pixel-identical;
+only particles and Jak's animation differ.
+
+Every continue point, frame 560 (play ELF), against the last section. Snow
+moved in its timing window again (39.3 to 41.6 ms); its heavy stretch sits
+at the window's edge.
+
+| level | frame ms | was | C heap low water |
+|---|---|---|---|
+| beach-start | 26.7 | 26.7 | 115,968 |
+| jungle-start | 81.8 | 82.8 | 98,136 |
+| misty-start | 54.9 | 55.5 | 115,328 |
+| firecanyon-start | 29.4 | 30.0 | 115,968 |
+| village2-start | 58.8 | 60.2 | 115,968 |
+| sunken-start | 75.6 | 76.5 | 114,840 |
+| swamp-start | 39.2 | 39.8 | 115,968 |
+| rolling-start | 27.9 | 28.2 | 115,968 |
+| ogre-start | 36.2 | 36.7 | 115,968 |
+| village3-start | 60.0 | 60.2 | 115,968 |
+| snow-start | 41.6 | 39.3 | 101,728 |
+| robocave-start | 87.1 | 88.4 | 115,968 |
+| lavatube-start | 36.0 | 36.6 | 115,968 |
+| citadel-start | 68.1 | 68.6 | 115,968 |
+| finalboss-start | 27.1 | 27.2 | 113,560 |
+
+All fifteen: no mismatches, nothing missing; kernel (90 and 532), arena, jak
+and level suites pass.
