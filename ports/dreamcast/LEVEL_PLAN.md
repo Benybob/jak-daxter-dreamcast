@@ -3608,3 +3608,53 @@ its borrowed objects, Sandover through `--gdi`):
 Village3's two viewers are `lavaspoutdrip`, which has art in VI3.DGO and no
 code anywhere in the original: the retail game makes the same stand-ins.
 Sunken came within one row of the old 256.
+
+### Hashed fiber lookups and the foreground collide walk in C (2026-12-02)
+
+Finding the fiber for a thread or process searched all 384 slots from the
+top. A 1024-entry hash per key kind (`goal_bridge.c`, `fiber_by_key`) now
+holds the slot plus a 7-bit tag of the key, so a probe rejects most other
+keys without touching the fiber; a hit is still checked against the fiber's
+own field, and a miss falls back to the old search. Robot Cave: 124,627 hits,
+500 misses. The table is rebuilt from the live fibers at three-quarters full.
+
+The per-process time rows (now 255) also charge each hook (`reset_and_call`)
+to the process it runs for, so Robot Cave's `target` shows its true ~16.7 ms;
+the display (12.7 ms) and `camera-slave` (8.5 ms) are next.
+
+`fill-from-foreground` (collide-cache methods 22 and 24) is in C
+(`res_native.c`, `dc_ffg_native`): the first 256 calls are compared with the
+GOAL methods, and a full check of Jungle's 2,181 calls found no mismatch.
+
+Boot memory: every module link copies the 256 KiB symbol table through a
+scratch buffer from the C heap, and the larger static data left boot check
+398 (fixture forms) without the room. The GAME.CGO result (32 KiB) is now
+taken from the heap when the boot needs it and freed before the level
+reserves, and the copy goes in 8 KiB pieces (was 32 KiB), which a loaded level
+no longer leaves room for (check 437).
+
+Tried and dropped: skipping whole collide fragments in the mips2c method 27
+(44-58% skipped, no mismatch in 4,096 compared) saved no time.
+
+Every continue point, frame 560 (play ELF), against the last section:
+
+| level | frame ms | was | C heap low water |
+|---|---|---|---|
+| beach-start | 27.6 | 28.1 | 120,024 |
+| jungle-start | 86.1 | 88.4 | 102,232 |
+| misty-start | 57.9 | 59.7 | 119,400 |
+| firecanyon-start | 31.8 | 32.1 | 99,048 |
+| village2-start | 63.9 | 65.3 | 99,040 |
+| sunken-start | 80.3 | 83.7 | 118,920 |
+| swamp-start | 41.9 | 42.8 | 98,928 |
+| rolling-start | 29.5 | 30.0 | 99,032 |
+| ogre-start | 38.2 | 38.9 | 120,024 |
+| village3-start | 62.5 | 63.9 | 98,456 |
+| snow-start | 48.9 | 53.5 | 105,792 |
+| robocave-start | 93.4 | 98.0 | 120,024 |
+| lavatube-start | 39.0 | 39.4 | 120,024 |
+| citadel-start | 71.4 | 73.8 | 95,592 |
+| finalboss-start | 28.1 | 28.4 | 117,624 |
+
+All fifteen: no mismatches, nothing missing; kernel (90 and 532), arena, jak
+and level suites pass.

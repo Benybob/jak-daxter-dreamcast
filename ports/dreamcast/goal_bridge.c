@@ -1562,6 +1562,61 @@ static dc_goal_fiber *thread_fibers[DC_THREAD_FIBERS];
  * only by dc_goal_register_thread_fiber, so every registered fiber is below it
  * and searches stop there instead of at DC_THREAD_FIBERS. */
 static unsigned thread_fibers_high;
+/* Registered fibers hashed by thread and by process (AI-assisted): a resume
+ * searched the registry through every fiber (336 bytes apart, a cache miss
+ * each), for each of Robot Cave's 366 processes and their hooks every frame. A
+ * fiber's thread and process are set only by its init, which clears it first,
+ * and a fiber already registered cannot register again, so a registered fiber
+ * keeps them. An entry is slot + 1 (9 bits, 0 empty) and 7 bits of the key, so
+ * most other keys' entries are passed over without reading their fiber; a hit
+ * is still checked against the fiber, and a miss falls back to the search
+ * through the fibers. Linear probing; entries are only added, so a slot
+ * registered again leaves its old key's entry, which the check skips; past 3/4
+ * full both tables are rebuilt from the slots in use. */
+#define FIBER_KEY_TABLE 1024u
+typedef char fiber_key_slot_bits[DC_THREAD_FIBERS<511?1:-1];
+static uint16_t thread_key_table[FIBER_KEY_TABLE],process_key_table[FIBER_KEY_TABLE];
+static unsigned fiber_key_entries;
+/* Lookups the tables answered, and those left to the search (a thread not
+ * registered yet: an import). --dump dc_goal_fiber_keys 8 */
+volatile uint32_t dc_goal_fiber_keys[2];
+static unsigned fiber_key_hash(uint32_t key){return ((key>>4)^(key>>14)^(key>>24))&(FIBER_KEY_TABLE-1u);}
+static unsigned fiber_key_tag(uint32_t key){return ((key*2654435761u)>>25)<<9;}
+static void fiber_key_put(uint16_t *table,uint32_t key,unsigned slot){
+  unsigned h=fiber_key_hash(key);
+  while(table[h])h=(h+1u)&(FIBER_KEY_TABLE-1u);
+  table[h]=(uint16_t)(fiber_key_tag(key)|(slot+1u));
+}
+static void fiber_key_add(unsigned slot){
+  unsigned i;
+  if(fiber_key_entries>=FIBER_KEY_TABLE*3u/4u){
+    memset(thread_key_table,0,sizeof thread_key_table);memset(process_key_table,0,sizeof process_key_table);
+    fiber_key_entries=0;
+    for(i=0;i<thread_fibers_high;++i)if(thread_fibers[i] && i!=slot){
+      fiber_key_put(thread_key_table,thread_fibers[i]->thread,i);
+      fiber_key_put(process_key_table,thread_fibers[i]->process,i);++fiber_key_entries;}
+  }
+  fiber_key_put(thread_key_table,thread_fibers[slot]->thread,slot);
+  fiber_key_put(process_key_table,thread_fibers[slot]->process,slot);
+  ++fiber_key_entries;
+}
+/* The last (highest) registered slot whose fiber has this thread or process,
+ * as the search from the top finds it. */
+static dc_goal_fiber *fiber_by_key(uint32_t key,int by_thread){
+  const uint16_t *table=by_thread?thread_key_table:process_key_table;
+  unsigned h=fiber_key_hash(key),tag=fiber_key_tag(key),i;int best=-1;
+  for(;table[h];h=(h+1u)&(FIBER_KEY_TABLE-1u)){
+    if((table[h]&~511u)!=tag)continue;
+    i=(table[h]&511u)-1u;
+    if((int)i>best && i<thread_fibers_high && thread_fibers[i] &&
+       (by_thread?thread_fibers[i]->thread:thread_fibers[i]->process)==key)best=(int)i;
+  }
+  if(best>=0){++dc_goal_fiber_keys[0];return thread_fibers[best];}
+  ++dc_goal_fiber_keys[1];
+  for(i=thread_fibers_high;i-- >0;)
+    if(thread_fibers[i] && (by_thread?thread_fibers[i]->thread:thread_fibers[i]->process)==key)return thread_fibers[i];
+  return NULL;
+}
 int dc_goal_register_thread_fiber(dc_goal_runtime *rt,dc_goal_fiber *fiber) {
   unsigned i,free_slot=DC_THREAD_FIBERS;
   if(!rt || active_runtime!=rt || !fiber || fiber->runtime!=rt || !fiber->thread || dc_goal_fiber_current()) {
@@ -1579,6 +1634,7 @@ int dc_goal_register_thread_fiber(dc_goal_runtime *rt,dc_goal_fiber *fiber) {
   if(free_slot==DC_THREAD_FIBERS){if(rt->error==DC_GOAL_OK)rt->error=DC_GOAL_OUT_OF_MEMORY;return 0;}
   thread_fibers[free_slot]=fiber;
   if(free_slot>=thread_fibers_high)thread_fibers_high=free_slot+1u;
+  fiber_key_add(free_slot);
   return 1;
 }
 int dc_goal_unregister_thread_fiber(dc_goal_runtime *rt,dc_goal_fiber *fiber) {
@@ -1720,10 +1776,10 @@ __attribute__((unused)) static int focused(uint32_t row){
 static uint64_t thread_resume(uint64_t thread) {
   dc_goal_runtime *rt=active_runtime;
   dc_goal_fiber *fiber=NULL;
-  uint32_t symbol,context,current;unsigned char *fields;uint64_t out=0;unsigned i;
+  uint32_t symbol,context,current;unsigned char *fields;uint64_t out=0;
   if(!rt)return 0;
   /* the last match, as a forward search keeps it: the first from the top */
-  for(i=thread_fibers_high;i-- >0;)if(thread_fibers[i] && thread_fibers[i]->thread==thread){fiber=thread_fibers[i];break;}
+  if(thread<=UINT32_MAX)fiber=fiber_by_key((uint32_t)thread,1);
   /* A go another process delivered (an event: enter-state's branch for a
    * process other than the current one) re-armed this main thread with
    * set-to-run while its fiber was suspended; import the armed image again so
@@ -1927,12 +1983,12 @@ static uint64_t reset_and_call(uint64_t thread,uint64_t func) {
   int trans_went=0;
   dc_goal_runtime *rt=active_runtime;
   dc_goal_fiber *fiber=NULL;
-  uint32_t symbol,context,current,process=0,top,base,bytes;unsigned char *fields,*p;uint64_t out=0;unsigned i;
+  uint32_t symbol,context,current,process=0,top,base,bytes;unsigned char *fields,*p;uint64_t out=0;
   if(!rt)return 0;
   if(thread>UINT32_MAX || func>UINT32_MAX || dc_goal_fiber_current() || execution_context)goto unsupported;
   if(!(p=dc_goal_resolve(rt,(uint32_t)thread+4,4)))goto unsupported;
   memcpy(&process,p,4);
-  for(i=thread_fibers_high;i-- >0;)if(thread_fibers[i] && thread_fibers[i]->process==process){fiber=thread_fibers[i];break;}  /* the last match */
+  fiber=fiber_by_key(process,0);  /* the last match */
   if(!fiber || fiber->runtime!=rt || (fiber->phase!=DC_FIBER_SUSPENDED && fiber->phase!=DC_FIBER_NEW))goto unsupported;
   if(!dc_goal_fiber_ownership_check(fiber,rt))return 0;
   if(!(p=dc_goal_resolve(rt,(uint32_t)thread+28,4)))goto unsupported;
@@ -1962,6 +2018,12 @@ static uint64_t reset_and_call(uint64_t thread,uint64_t func) {
 #ifdef DC_ARENA_JAK_PLAYER
   jak_beat(DC_JAK_BEAT_RESET_BEFORE,process,(uint32_t)thread,(uint32_t)fiber->phase,(uint32_t)func);
 #endif
+#ifdef DC_ARENA_COEXIST
+  /* a hook's time is its process's, as its resumes' are (AI-assisted) */
+  {uint32_t row=DC_PROCESS_TIME_ROWS;uint64_t start=0;
+   if(dc_goal_process_time.on){row=process_row(rt,process);dc_goal_profile_focus_now=focused(row);
+     start=timer_us_gettime64();dc_goal_profile_in_process=1;}
+#endif
   /* A trans hook (on the main stack) runs as a temporary fiber. An original go
    * from it re-arms the main thread with set-to-run: enter-state's branch for a
    * process other than the current one then returns into the hook, and its
@@ -1986,6 +2048,11 @@ static uint64_t reset_and_call(uint64_t thread,uint64_t func) {
       if(!dc_goal_call_on_stack(rt,(uint32_t)func,base,bytes,&out))out=0;
     }
   } else if(!dc_goal_call_on_stack(rt,(uint32_t)func,base,bytes,&out))out=0;
+#ifdef DC_ARENA_COEXIST
+   if(start){uint32_t us=(uint32_t)(timer_us_gettime64()-start);
+     dc_goal_profile_focus_now=0;dc_goal_profile_in_process=0;
+     if(row<DC_PROCESS_TIME_ROWS)dc_goal_process_time.row[row].us+=us;else dc_goal_process_time.other_us+=us;}}
+#endif
 #ifdef DC_ARENA_JAK_PLAYER
   jak_beat(DC_JAK_BEAT_RESET_AFTER,process,(uint32_t)thread,(uint32_t)fiber->phase,(uint32_t)func);
 #endif

@@ -43,7 +43,8 @@ SLAB_FAIL_BYTES = 32 + SLAB_MAP * 8
 HEAP_LOADS = 24
 HEAP_WATCH_BYTES = 32 + HEAP_LOADS * 24
 TIMING_BYTES = 1152
-PROCESS_TIME_BYTES = 8 + 160 * 32 + 4
+PROCESS_TIME_ROWS = 255  # goal_bridge.h DC_PROCESS_TIME_ROWS
+PROCESS_TIME_BYTES = 8 + PROCESS_TIME_ROWS * 32 + 4
 PROFILE_BYTES = 24 + 192 * 36 + 8
 PROFILE_PCS_BYTES = 2048 * 8
 STAGES = ('samp', 'cell', 'wind', 'base', 'prep', 'modl', 'rdy', 'OP', 'PT', 'TR', 'TA', 'rend', 'logc', 'mdrw', 'disp')
@@ -209,7 +210,7 @@ def timing_report(data):
 def process_report(data, frames):
     count, other = struct.unpack_from('<2I', data)
     rows = []
-    for i in range(min(count, 160)):
+    for i in range(min(count, PROCESS_TIME_ROWS)):
         _, us, calls = struct.unpack_from('<3I', data, 8 + 32 * i)
         text = data[8 + 32 * i + 12:8 + 32 * i + 32].split(b'\x00')[0].decode('latin-1')
         rows.append((us, calls, text))

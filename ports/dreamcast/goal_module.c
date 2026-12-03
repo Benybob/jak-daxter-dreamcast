@@ -298,8 +298,9 @@ int dc_goal_load_module_temporary(dc_goal_runtime *rt,const dc_goal_code_export 
   dc_goal_runtime saved;
   /* The symbol table as it was, for a rollback: in SNAPSHOT_PIECE pieces
    * (AI-assisted). After the level's boot reserves the KOS heap has the room
-   * but no single 256 KiB block, and a level fills the arena. */
-  enum {SNAPSHOT_PIECE=32768u,SNAPSHOT_PIECES=(DC_GOAL_SYMBOL_BYTES+SNAPSHOT_PIECE-1u)/SNAPSHOT_PIECE};
+   * but no single 256 KiB block, and a level fills the arena; 8 KiB pieces
+   * once a loaded level leaves no 32 KiB block (check 437). */
+  enum {SNAPSHOT_PIECE=8192u,SNAPSHOT_PIECES=(DC_GOAL_SYMBOL_BYTES+SNAPSHOT_PIECE-1u)/SNAPSHOT_PIECE};
   unsigned char *snapshot[SNAPSHOT_PIECES];
   uint32_t i,j,total_code=0,total_data=0,*data_addresses=NULL;
   if (result) memset(result,0,sizeof(*result));

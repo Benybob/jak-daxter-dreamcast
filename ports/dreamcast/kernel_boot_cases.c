@@ -109,8 +109,15 @@ struct dc_boot_memory_trace {uint32_t magic,objects,completed,failed,capacity,be
 struct dc_boot_memory_trace dc_boot_memory_trace;
 /* The KERNEL.CGO and GAME.CGO loads' results (32 KiB each with their name and
  * arena tables), never both live: one buffer (AI-assisted), which leaves the
- * C heap the room for a 512-row process ledger. */
-static dc_goal_dgo_result boot_cgo_result __attribute__((unused));
+ * C heap the room for a 512-row process ledger. From the heap, and freed
+ * before the level's reserves: as static data its 32 KiB were missing when
+ * check 398's module link needed its symbol-table snapshot. */
+static dc_goal_dgo_result *boot_cgo_result __attribute__((unused));
+static dc_goal_dgo_result *boot_cgo_buffer(void) __attribute__((unused));
+static dc_goal_dgo_result *boot_cgo_buffer(void){
+  if(!boot_cgo_result)boot_cgo_result=malloc(sizeof *boot_cgo_result);
+  return boot_cgo_result;
+}
 #else
 #include "build/boot_gcommon.h"
 #include "build/boot_gstring_h.h"
@@ -173,11 +180,12 @@ uint32_t dc_kernel_boot_cases(void *memory,uint32_t capacity,dc_runtime_check ch
 #ifdef DC_KERNEL_DGO
   /* Native counterpart of the C++ kernel's load_and_link_dgo("KERNEL.CGO"). */
   {
-    dc_goal_dgo_result *const dgo=&boot_cgo_result;  /* KERNEL.CGO, then GAME.CGO: one at a time */
+    dc_goal_dgo_result *const dgo=boot_cgo_buffer();  /* KERNEL.CGO, then GAME.CGO: one at a time */
     static const char *const order[]={"gcommon","dc-scalar-valid","gstring-h","gkernel-h","gkernel",
                                       "pskernel","gstring","dgo-h","gstate"};
     FILE *file=fopen("/rd/KERNEL.CGO","rb");int loaded;unsigned i;
     CHECK(file!=NULL,1,"KERNEL.CGO opens from the romdisk");if(!file)goto done;
+    if(!dgo){fclose(file);goto done;}
     loaded=dc_goal_load_dgo(&rt,file,sync_code,NULL,dgo);fclose(file);
     CHECK(loaded?1:100+rt.error,1,"every KERNEL.CGO object links and runs its original startup in order");
     CHECK(dgo->failed_object,UINT32_MAX,"no KERNEL.CGO object fails");
@@ -238,7 +246,7 @@ uint32_t dc_kernel_boot_cases(void *memory,uint32_t capacity,dc_runtime_check ch
   dc_level_sound_install(&rt);
 #endif
   {
-    dc_goal_dgo_result *const game=&boot_cgo_result;
+    dc_goal_dgo_result *const game=boot_cgo_buffer();
     static dc_goal_process_spans game_spans;static dc_goal_process_span game_rows[64];
     static dc_goal_pp_scope_stack game_scopes;
     FILE *file=dc_goal_open_zst("/rd/GAME.CGO.zst");int loaded;unsigned i;
@@ -261,6 +269,7 @@ uint32_t dc_kernel_boot_cases(void *memory,uint32_t capacity,dc_runtime_check ch
           "idle VRAM registered as the GOAL extension region");
 #endif
     CHECK(dc_goal_place_in_extension(&rt,"dma-buffer",256u*1024u),1,"large dma-buffers placed in VRAM");
+    if(file && !game){fclose(file);goto done;}
     if(file){
       method_set_depth(&rt,1);
       loaded=dc_goal_load_dgo(&rt,file,sync_code,NULL,game);fclose(file);
@@ -339,6 +348,7 @@ uint32_t dc_kernel_boot_cases(void *memory,uint32_t capacity,dc_runtime_check ch
      CHECK(word(&rt,tod,32),waiting,"spawned time-of-day process waits to run after its init");rt.error=DC_GOAL_OK;}
     CHECK(dc_goal_pp_scope_detach(&game_scopes,&rt),1,"quiescent GAME.CGO scope metadata detaches");
     CHECK(dc_goal_process_spans_detach(&rt),1,"GAME.CGO ownership ledger detaches");
+    free(boot_cgo_result);boot_cgo_result=NULL;
 #ifdef DC_LEVEL_LOGIC
     /* The level's large KOS blocks, once GAME.CGO's load buffers are freed and
      * before the level stage's temporaries can split the heap. */

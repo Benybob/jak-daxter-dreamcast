@@ -1103,6 +1103,104 @@ static int install_births(dc_goal_runtime *rt,dc_goal_cache_sync sync){
  init_entity_goal=(goal_fn2)(uintptr_t)old;
  return 1;
 }
+/* collide-cache's fill-from-foreground-using-box and -using-y-probe (methods
+ * 22 and 24, collide-cache.gc) in C (AI-assisted): the walk of the four
+ * collide lists. Each list's alive connections (engine +28 the first, +44
+ * the end node), a connection's collide-shape (+20), its root prim (+156) and
+ * process (+136); a prim whose collide-as (+28, 64 bits) meets the cache's
+ * collide-with (+92) and whose world sphere (+12) as an integer box (centre
+ * minus and plus the radius, truncated) overlaps the cache's box4w (+60, +76)
+ * in x, y and z, and whose process is not the cache's proc (+12), is added
+ * by its own add-fg-prim method (12 box, 14 y-probe) from its type's table.
+ * The lists are the player list (collide-with bit 4), then, with any of bits
+ * 1 to 3, hit-by-player (1), usually-hit-by-player (2) and hit-by-others (3).
+ * Robot Cave's 366 live processes made the GOAL walk, with its 128-bit
+ * compares and a 64-bit shift call per prim, 2 ms of Jak's frame. The first
+ * FFG_CHECKED calls also run the GOAL method on the same cache and compare
+ * the prims and triangles added. --dump dc_ffg_native 24: calls, prims added,
+ * compared, mismatches, the last mismatch's method, compared calls
+ * that added prims (24 bytes). */
+enum {FFG_BOX=22,FFG_YPROBE=24,FFG_CHECKED=256};
+volatile uint32_t dc_ffg_native[6];
+static uint32_t ffg_list_sym[4];
+static goal_fn1 ffg_goal[2];
+static inline uint64_t ffg_dword(uint32_t a){uint64_t v;memcpy(&v,(const void *)(uintptr_t)a,8);return v;}
+static void ffg_walk(uint32_t cc,uint32_t sym,uint64_t with,uint32_t method){
+ const uint32_t engine=gap_word(sym),proc=gap_word(cc+12u),end=engine+44u;
+ int32_t lo[3],hi[3];uint32_t v,next;
+ memcpy(lo,(const void *)(uintptr_t)(cc+60u),12);memcpy(hi,(const void *)(uintptr_t)(cc+76u),12);
+ v=gap_word(engine+28u);next=gap_word(v);
+ while(v!=end){
+  const uint32_t shape=gap_word(v+20u),prim=gap_word(shape+156u);
+  if(ffg_dword(prim+28u)&with){
+   float s[4];int k,out=0;
+   memcpy(s,(const void *)(uintptr_t)(prim+12u),16);
+   for(k=0;k<3;++k){const int32_t mn=(int32_t)(s[k]-s[3]),mx=(int32_t)(s[k]+s[3]);if(mn>hi[k] || lo[k]>mx)out=1;}
+   if(!out && gap_word(shape+136u)!=proc){
+    const uint32_t type=gap_word(prim-4u);
+    ((goal_fn2)(uintptr_t)gap_word(type+16u+4u*method))(prim,cc);
+    ++dc_ffg_native[1];
+   }
+  }
+  v=next;next=gap_word(next);
+ }
+}
+static void ffg_run(uint32_t cc,uint32_t method){
+ const uint64_t with=ffg_dword(cc+92u);
+ if(with&16u)ffg_walk(cc,ffg_list_sym[0],with,method);
+ if(with&14u){
+  if(with&2u)ffg_walk(cc,ffg_list_sym[1],with,method);
+  if(with&4u)ffg_walk(cc,ffg_list_sym[2],with,method);
+  if(with&8u)ffg_walk(cc,ffg_list_sym[3],with,method);
+ }
+}
+static uint32_t ffg_hash(uint32_t cc,uint32_t p0,uint32_t t0){
+ const uint32_t p1=gap_word(cc+4u),t1=gap_word(cc);uint32_t h=2166136261u^p1^(t1<<16),i;
+ const unsigned char *b;
+ if(p1>=p0 && p1<=100u)for(b=(const unsigned char *)(uintptr_t)(cc+108u+48u*p0),i=0;i<48u*(p1-p0);++i)h=(h^b[i])*16777619u;
+ if(t1>=t0 && t1<=461u)for(b=(const unsigned char *)(uintptr_t)(cc+4908u+64u*t0),i=0;i<64u*(t1-t0);++i)h=(h^b[i])*16777619u;
+ return h;
+}
+static uint64_t ffg_checked(uint32_t cc,uint32_t method,unsigned which){
+ const uint32_t p0=gap_word(cc+4u),t0=gap_word(cc);uint32_t mine,want;
+ ffg_run(cc,method);mine=ffg_hash(cc,p0,t0);
+ memcpy((void *)(uintptr_t)(cc+4u),&p0,4);memcpy((void *)(uintptr_t)cc,&t0,4);
+ ffg_goal[which](cc);want=ffg_hash(cc,p0,t0);
+ ++dc_ffg_native[2];
+ if(gap_word(cc+4u)!=p0 || gap_word(cc)!=t0)++dc_ffg_native[5];
+ if(mine!=want){++dc_ffg_native[3];dc_ffg_native[4]=method;}
+ return 0;
+}
+static uint64_t ffg_box_native(uint64_t cc){
+ ++dc_ffg_native[0];
+ if(dc_ffg_native[2]<FFG_CHECKED)return ffg_checked((uint32_t)cc,12u,0);
+ ffg_run((uint32_t)cc,12u);return 0;
+}
+static uint64_t ffg_yprobe_native(uint64_t cc){
+ ++dc_ffg_native[0];
+ if(dc_ffg_native[2]<FFG_CHECKED)return ffg_checked((uint32_t)cc,14u,1);
+ ffg_run((uint32_t)cc,14u);return 0;
+}
+static int install_ffg(dc_goal_runtime *rt,dc_goal_cache_sync sync){
+ static unsigned char code[2][12]={{1,0xd0,0x2b,0x40,9,0,9,0,0,0,0,0},{1,0xd0,0x2b,0x40,9,0,9,0,0,0,0,0}};
+ static const char *const lists[4]={"*collide-player-list*","*collide-hit-by-player-list*",
+   "*collide-usually-hit-by-player-list*","*collide-hit-by-others-list*"};
+ dc_goal_code_export function[2]={{"dc-native-fill-from-foreground-using-box",code[0],12,NULL,0},
+   {"dc-native-fill-from-foreground-using-y-probe",code[1],12,NULL,0}};
+ dc_goal_module_result result;uint32_t box=(uint32_t)(uintptr_t)ffg_box_native,yp=(uint32_t)(uintptr_t)ffg_yprobe_native;
+ uint32_t type,symbol,nbox,nyp,old0,old1;unsigned i;enum dc_goal_error prior=rt->error;
+ symbol=dc_goal_find(rt,"collide-cache");type=symbol?dc_goal_symbol_value(rt,symbol):0;
+ old0=type?dc_goal_get_method(rt,type,FFG_BOX):0;old1=type?dc_goal_get_method(rt,type,FFG_YPROBE):0;
+ for(i=0;i<4;++i)if(!(ffg_list_sym[i]=dc_goal_find(rt,lists[i])) || !dc_goal_symbol_value(rt,ffg_list_sym[i]))old0=0;
+ if(rt->error!=DC_GOAL_OK || !type || !old0 || !old1){rt->error=prior;return 0;}
+ memcpy(code[0]+8,&box,4);memcpy(code[1]+8,&yp,4);
+ if(!dc_goal_load_module(rt,function,2,sync,NULL,&result)){rt->error=prior;return 0;}
+ symbol=dc_goal_find(rt,function[0].name);nbox=symbol?dc_goal_symbol_value(rt,symbol):0;
+ symbol=dc_goal_find(rt,function[1].name);nyp=symbol?dc_goal_symbol_value(rt,symbol):0;
+ ffg_goal[0]=(goal_fn1)(uintptr_t)old0;ffg_goal[1]=(goal_fn1)(uintptr_t)old1;
+ if(!nbox || !nyp || !dc_goal_method_set(rt,type,FFG_BOX,nbox,1) || !dc_goal_method_set(rt,type,FFG_YPROBE,nyp,1)){rt->error=prior;return 0;}
+ return dc_goal_get_method(rt,type,FFG_BOX)==nbox && dc_goal_get_method(rt,type,FFG_YPROBE)==nyp;
+}
 int dc_res_native_install_decomp(dc_goal_runtime *rt,dc_goal_cache_sync sync){
  uint32_t a=0,b=0,g=0;
  if(!rebind(rt,sync,"decomp-fixed","dc-native-decomp-fixed",(uint32_t)(uintptr_t)decomp_fixed_native,&a))return 0;
@@ -1123,6 +1221,7 @@ int dc_res_native_install_decomp(dc_goal_runtime *rt,dc_goal_cache_sync sync){
  dc_art_native.installed=(uint32_t)install_art_lookup(rt,sync);
  (void)install_gap(rt,sync);
  (void)install_births(rt,sync);
+ dc_ffg_native[4]=install_ffg(rt,sync)?0u:0xffffffffu;
  dc_spblock_native[1]=(uint32_t)install_spblock(rt,sync);
  {uint32_t m=0,c=0;
   if(rebind(rt,sync,"vector-matrix*!","dc-native-vector-matrix*!",(uint32_t)(uintptr_t)vmat_native,&m))vmat_goal=(vmat_fn)(uintptr_t)m;
