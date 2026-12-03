@@ -121,8 +121,10 @@ static uintptr_t profile_mem[2][2];  /* memcpy (with memset after it) and memmov
  * level_trip.py --caller-of before the window starts. */
 volatile uint32_t dc_level_profile_callers[8][2];
 static volatile uint32_t profile_drawing;  /* inside dc_level_draw_frame */
+static volatile uint32_t profile_pacing;   /* inside dc_level_pace's wait: not sampled */
 static void profile_tick(irq_t source,irq_context_t *context,void *data){
  uint32_t pc=context->pc,key,h;unsigned n;
+ if(profile_pacing){timer_clear(TMU1);return;}
  if((pc>=profile_mem[0][0]&&pc<profile_mem[0][1])||(pc>=profile_mem[1][0]&&pc<profile_mem[1][1]))
   pc=context->pr|1u;  /* odd: "in a leaf called from" */
  else for(n=0;n<8u && dc_level_profile_callers[n][1];++n)
@@ -534,6 +536,57 @@ static int draw_frame(dc_goal_runtime *rt){
 }
 int dc_level_draw_frame(dc_goal_runtime *rt){
  int r;profile_drawing=1;r=draw_frame(rt);profile_drawing=0;return r;
+}
+/* Frame pacing for the play ELF (AI-assisted). After each draw the frame is
+ * held to a whole number of vertical blanks, its target: 2 (30 a second), 3
+ * (20) or 4 (15), so motion is even. The target rises after two frames in a
+ * row whose work alone took more blanks than it, and falls after 64 frames
+ * whose work all fit in one blank fewer. The game's own clock (__read-ee-
+ * timer, dc_goal_clock_pace) then steps once a frame by the blanks the frame
+ * took, 16.5 ms each: display-frame-start's whole frames, floor(count /
+ * *ticks-per-frame*) + 1, come out as exactly that many, where the real
+ * clock gave one more whenever a frame was a little over a whole number (a
+ * 35 ms frame counted as 3, 50 ms of game time). The wait is not part of the
+ * timing's GOAL frame (stage 12) nor sampled by the profile. Metrics:
+ * --dump dc_level_pace_metrics 48 */
+volatile struct {
+ uint32_t frames,target,raised,lowered,overruns;  /* overruns: frames whose work passed the target */
+ uint32_t at_target[5];                           /* frames that ended at 1, 2, 3, 4, more blanks */
+ uint32_t wait_us,pad;
+} dc_level_pace_metrics;
+static volatile uint32_t pace_blanks;
+static void pace_blank(uint32_t code,void *data){(void)code;(void)data;++pace_blanks;}
+void dc_level_pace(void){
+ static int ready;static uint32_t last,target=2,over,fits;static uint64_t game_ns;
+ uint32_t work,took;uint64_t t0;
+ if(!ready){
+  if(vblank_handler_add(pace_blank,NULL)<0)return;
+  ready=1;last=pace_blanks;game_ns=dc_goal_clock_ns();dc_goal_clock_pace(game_ns);dc_level_pace_metrics.target=target;return;
+ }
+ /* work: blanks that passed during the frame's work, so it took between work
+  * and work + 1 of them. work >= target: it missed its blank; work + 2 <=
+  * target: it would have made the blank before. */
+ work=pace_blanks-last;
+ if(work>=target){
+  ++dc_level_pace_metrics.overruns;fits=0;
+  if(++over>=2u && target<4u){target=work+1u<4u?work+1u:4u;++dc_level_pace_metrics.raised;over=0;}
+ }else{
+  over=0;
+  if(target>2u && work+2u<=target){if(++fits>=64u){--target;++dc_level_pace_metrics.lowered;fits=0;}}
+  else fits=0;
+ }
+ t0=timer_us_gettime64();profile_pacing=1;
+ /* on the interrupt's count alone: vid_waitvbl polls the register and can
+  * return before the handler counts that blank, and a second call then waits
+  * a whole frame more */
+ while(pace_blanks-last<target)thd_pass();
+ profile_pacing=0;
+ dc_level_pace_metrics.wait_us+=(uint32_t)(timer_us_gettime64()-t0);
+ took=pace_blanks-last;last+=took;
+ ++dc_level_pace_metrics.frames;dc_level_pace_metrics.target=target;++dc_level_pace_metrics.at_target[took<5u?took-1u:4u];
+ game_ns+=(uint64_t)(took<8u?took:8u)*16500000u;
+ dc_goal_clock_pace(game_ns);
+ time_last_end=timer_us_gettime64();  /* the next GOAL frame starts after the wait */
 }
 int dc_level_draw_finish(void){
  dc_level_draw_metrics.slab_high_water=dc_arena_slab_high_water;dc_level_draw_metrics.slab_failures=dc_arena_slab_failures;

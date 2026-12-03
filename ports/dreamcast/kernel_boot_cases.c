@@ -565,6 +565,9 @@ uint32_t dc_kernel_boot_cases(void *memory,uint32_t capacity,dc_runtime_check ch
 #ifdef DC_ARENA_COEXIST
          if(!dc_arena_dispatch(&rt))goto done;
 #endif
+#ifdef DC_LEVEL_PLAY  /* each frame held to its target blanks (level_draw.c, AI-assisted) */
+         {void dc_level_pace(void);dc_level_pace();}
+#endif
          if(rt.error==DC_GOAL_OK && word(&rt,dproc,STATUS)==suspended)++completed;
          else {dc_boot_display_error=rt.error|((uint32_t)dc_goal_sticky_error<<8);dc_boot_display_site=dc_goal_error_site;}
        }

@@ -4023,3 +4023,64 @@ Every continue point, frame 560 (play ELF), against the last section.
 
 All fifteen: no mismatches, nothing missing; kernel (90 and 532), arena, jak
 and level suites pass.
+
+### Frame pacing in the play ELF; the game clock steps by whole blanks (2026-12-03)
+
+The play ELF ran each frame as fast as it could, and the game took its time
+step from the real clock: `display-frame-start` counts
+`floor(elapsed / *ticks-per-frame*) + 1` frames, capped at 4. On the PS2,
+`syncv` holds every frame to a vertical blank, and the timer is reset just
+after one, so that count is right. Here `syncv` returns at once. A 35 ms frame
+counted as 3 (50 ms of game time), and the step changed from frame to frame
+with the work, so motion was uneven and mid-weight levels ran fast.
+
+`dc_level_pace` (level_draw.c) now runs after every draw. It holds the frame
+to a target number of blanks: 2 (30 a second), 3 (20) or 4 (15). It waits on
+a vblank-interrupt count with `thd_pass`; `vid_waitvbl` could return before
+the interrupt counted the blank, so the loop's next call waited a whole extra
+frame. The target rises after two frames in a row whose work alone missed
+it, and falls after 64 frames whose work would have made the blank before.
+GOAL's `__read-ee-timer` (`dc_goal_clock_pace`, goal_bridge.c) then steps
+once a frame by the blanks the frame took, 16.5 ms each, so
+`display-frame-start` counts exactly that many. The audio stream keeps the
+real clock. The wait is outside the timing's GOAL frame and is not sampled by
+the profile (`dc_level_pace_metrics`: frames, target, raises, falls,
+overruns, frames ending at 1 to 5+ blanks, wait).
+
+Where each level settles at frames 400 to 560 (Flycast):
+
+| level | work ms | target | rate |
+|---|---|---|---|
+| beach-start | 27 | 2 | 30 a second |
+| lavatube-start | 35 | 3 | 20 a second |
+| robocave-start | 84 | 4 | 15 a second (most frames take 5 or 6 blanks; the game runs at about 0.75 speed) |
+
+A level whose work is past 4 blanks (67 ms) still runs slow, as it did
+before: jungle, sunken, citadel and Robot Cave. The frame-500 screenshot in
+Robot Cave matches the last commit apart from particles (3,367 pixels).
+Levels whose time step changed reach a different moment by frame 560, so
+their frame times move. Snow's has moved before between runs: 39.1, then
+30.2, now 40.0.
+
+Every continue point, frame 560 (play ELF), against the last section.
+
+| level | frame ms | was | C heap low water |
+|---|---|---|---|
+| beach-start | 27.0 | 26.2 | 115,056 |
+| jungle-start | 79.2 | 78.9 | 97,216 |
+| misty-start | 54.3 | 54.2 | 114,400 |
+| firecanyon-start | 29.1 | 28.5 | 115,056 |
+| village2-start | 57.4 | 57.3 | 115,056 |
+| sunken-start | 72.5 | 73.0 | 112,256 |
+| swamp-start | 38.4 | 38.4 | 115,056 |
+| rolling-start | 27.6 | 27.4 | 115,056 |
+| ogre-start | 35.0 | 35.0 | 115,056 |
+| village3-start | 57.6 | 57.7 | 115,056 |
+| snow-start | 40.0 | 29.9 | 109,440 |
+| robocave-start | 83.8 | 83.8 | 115,056 |
+| lavatube-start | 34.7 | 34.7 | 115,056 |
+| citadel-start | 66.5 | 66.7 | 115,056 |
+| finalboss-start | 27.1 | 26.6 | 112,624 |
+
+All fifteen: no mismatches, nothing missing; kernel (90 and 532), arena, jak
+and level suites pass.

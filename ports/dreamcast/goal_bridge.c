@@ -2453,7 +2453,12 @@ uint64_t dc_goal_clock_ns(void){
   return 0;
 #endif
 }
-static uint64_t read_ee_timer_native(void){return dc_goal_clock_ns()*3u/10u;}
+/* The play ELF's frame pacing (level_draw.c dc_level_pace, AI-assisted) gives
+ * GOAL a clock that steps once a frame by the blanks it took; the rest of the
+ * runtime (the audio stream) keeps the real clock. */
+static int clock_paced;static uint64_t clock_paced_ns;
+void dc_goal_clock_pace(uint64_t ns){clock_paced=1;clock_paced_ns=ns;}
+static uint64_t read_ee_timer_native(void){return (clock_paced&&!clock_fixed?clock_paced_ns:dc_goal_clock_ns())*3u/10u;}
 /* Kernel string->symbol (kscheme.cpp intern): the symbol a GOAL string names,
  * interned if new. Original initialize-skeleton-by-name finds *<name>-sg* so. */
 static uint64_t string_to_symbol_native(uint64_t string){

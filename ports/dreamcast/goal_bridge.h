@@ -146,6 +146,7 @@ extern uint64_t (*dc_goal_rpc_busy_handler)(uint64_t port);
 void dc_goal_clock_fix(uint64_t ns);
 void dc_goal_clock_free(void);
 uint64_t dc_goal_clock_ns(void);
+void dc_goal_clock_pace(uint64_t ns);  /* GOAL's __read-ee-timer from now on (AI-assisted) */
 extern dc_goal_link_hook dc_goal_link_begin_handler;
 /* The STR server (rpc-call port 4) and the C kernel's link (streamed art
  * chunks), both optional: without them port 4 answers error and link refuses. */
