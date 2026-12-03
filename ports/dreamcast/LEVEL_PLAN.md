@@ -3869,3 +3869,45 @@ at the window's edge.
 
 All fifteen: no mismatches, nothing missing; kernel (90 and 532), arena, jak
 and level suites pass.
+
+### Terrain fast path unrolled per face (2026-12-03)
+
+`dc_render_base_draw_fast` runs two three-vertex loops per face: one projects
+and tests, the other copies to the store queue. Rolled, GCC kept the
+per-vertex screen positions in stack arrays and their pointers in stack
+slots, reloading and storing them every vertex. Unrolled
+(`GCC unroll 3`), they stay in registers; the arrays start zeroed only so
+GCC can see they are set. The z test is one compare each way, as in the
+instance pass: NaN still fails, and a z of exactly 4e6 takes the clipper
+path. Robot Cave's draw went from 31.9 to 30.7 ms. A frame-500 screenshot
+matches the last commit's except about 1,900 pixels of particles, as
+between earlier builds. The C heap low water is 192 bytes lower (code size).
+
+Tried and dropped: storing the instance and model vertices with
+`fmov.s @-Rn` instead of an address add before each float store. With the
+asm kept (it first went without `volatile`, so GCC deleted it, the instance
+cache was never written and the scenery vanished: 1.8 ms that was no
+drawing), neither path changed its time.
+
+Every continue point, frame 560 (play ELF), against the last section.
+
+| level | frame ms | was | C heap low water |
+|---|---|---|---|
+| beach-start | 26.6 | 26.7 | 115,776 |
+| jungle-start | 81.5 | 81.8 | 97,944 |
+| misty-start | 54.8 | 54.9 | 115,136 |
+| firecanyon-start | 29.3 | 29.4 | 115,776 |
+| village2-start | 58.6 | 58.8 | 115,776 |
+| sunken-start | 76.2 | 75.6 | 114,648 |
+| swamp-start | 39.2 | 39.2 | 115,776 |
+| rolling-start | 27.8 | 27.9 | 115,776 |
+| ogre-start | 35.7 | 36.2 | 115,776 |
+| village3-start | 59.1 | 60.0 | 115,776 |
+| snow-start | 39.1 | 41.6 | 101,544 |
+| robocave-start | 85.9 | 87.1 | 115,776 |
+| lavatube-start | 35.8 | 36.0 | 115,776 |
+| citadel-start | 68.3 | 68.1 | 115,776 |
+| finalboss-start | 27.1 | 27.1 | 113,368 |
+
+All fifteen: no mismatches, nothing missing; kernel (90 and 532), arena, jak
+and level suites pass.

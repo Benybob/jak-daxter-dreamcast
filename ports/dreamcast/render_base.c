@@ -235,10 +235,13 @@ int dc_render_base_draw_fast(const dc_render_base_bank *bank,const dc_render_bas
   for(index=frame->first[material];index<frame->first[material+1];++index) {
    const uint16_t *shared=frame->draw->faces[frame->order[index]].v;
    const dc_view_vertex *view=frame->draw->view;const unsigned char *vertices=frame->draw->vertices;
-   float px[3],py[3],pz[3];unsigned inside=0;
+   float px[3]={0},py[3]={0},pz[3]={0};unsigned inside=0;  /* zeroed: unrolled, GCC cannot see inside==3 sets them */
    ++stats->faces;
-   for(j=0;j<3;++j){const dc_view_vertex *v=&view[shared[j]];
-    if(v->z>=DC_SCENE_NEAR&&v->z<=4e6f){float inv=1.f/v->z;px[j]=320.f+390.f*v->x*inv;py[j]=260.f-390.f*v->y*inv;pz[j]=inv;
+   /* one compare a bound for z (AI-assisted): !(z<near) is z>=near for any z
+    * the second test passes; z<4e6 fails for NaN as z<=4e6 did, and differs
+    * from it only at 4e6 itself, which then takes the clipper path */
+   _Pragma("GCC unroll 3")for(j=0;j<3;++j){const dc_view_vertex *v=&view[shared[j]];
+    if(!(v->z<DC_SCENE_NEAR)&&v->z<4e6f){float inv=1.f/v->z;px[j]=320.f+390.f*v->x*inv;py[j]=260.f-390.f*v->y*inv;pz[j]=inv;
      inside+=px[j]>=-1024.f&&px[j]<=1664.f&&py[j]>=-1024.f&&py[j]<=1504.f;}}
    if(inside==3){
     const float area=(px[1]-px[0])*(py[2]-py[0])-(py[1]-py[0])*(px[2]-px[0]);
@@ -246,7 +249,7 @@ int dc_render_base_draw_fast(const dc_render_base_bank *bank,const dc_render_bas
     /* u, v and the colour as words (AI-assisted): the window's vertices are
      * word aligned (checked above, 24-byte records) and little-endian as
      * read32 reads them; read32's four byte loads were a call each. */
-    for(j=0;j<3;++j){const uint32_t *p=(const uint32_t *)__builtin_assume_aligned(vertices+(size_t)shared[j]*DC_RENDER_DRAW_VERTEX_BYTES,4);
+    _Pragma("GCC unroll 3")for(j=0;j<3;++j){const uint32_t *p=(const uint32_t *)__builtin_assume_aligned(vertices+(size_t)shared[j]*DC_RENDER_DRAW_VERTEX_BYTES,4);
      uint32_t *d=(uint32_t *)(void *)pvr_dr_target(dr);
      d[0]=j==2?PVR_CMD_VERTEX_EOL:PVR_CMD_VERTEX;
      {union {float f;uint32_t u;} x={px[j]},y={py[j]},z={pz[j]};d[1]=x.u;d[2]=y.u;d[3]=z.u;}  /* word stores: memcpy here was three library calls a vertex (-fno-builtin) */
