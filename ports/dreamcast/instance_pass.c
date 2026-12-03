@@ -321,7 +321,7 @@ static int draw(const dc_instance_package *pkg,const dc_instance_camera *cam,flo
       float x=s->x,y=s->y,z=s->z;uint32_t inside=0;float px=0,py=0,inv=0;
       mat_trans_single3_nodiv(x,y,z);dst[k][0]=x;dst[k][1]=y;dst[k][2]=z;
       if(z>=DC_SCENE_NEAR&&z<=4e6f){inv=1.f/z;px=320.f+390.f*x*inv;py=260.f-390.f*y*inv;
-       inside=px>=-1024.f&&px<=1664.f&&py>=-1024.f&&py<=1504.f;}
+       inside=!(px< -1024.f)&&!(px>1664.f)&&!(py< -1024.f)&&!(py>1504.f);}  /* px, py finite here: one compare each */
       c->inside=inside;
       if(!inside){c->out=clearly_outside(x,y,z);all_out&=c->out;vertex_flag[k]=(uint8_t)c->out;continue;}
       c->out=0;all_out=0;vertex_flag[k]=VFLAG_INSIDE;
@@ -344,7 +344,7 @@ static int draw(const dc_instance_package *pkg,const dc_instance_camera *cam,flo
     for(k=0;k<nv;++k){struct vertex_cache *c=&vertex_cache[k];const float x=vw[k][0],y=vw[k][1],z=vw[k][2];
      uint32_t inside=0;float px=0,py=0,inv=0;
      if(z>=DC_SCENE_NEAR&&z<=4e6f){inv=1.f/z;px=320.f+390.f*x*inv;py=260.f-390.f*y*inv;
-      inside=px>=-1024.f&&px<=1664.f&&py>=-1024.f&&py<=1504.f;}
+      inside=!(px< -1024.f)&&!(px>1664.f)&&!(py< -1024.f)&&!(py>1504.f);}  /* px, py finite here: one compare each */
      c->inside=inside;
      if(!inside){c->out=cs?clearly_outside(x,y,z):0;all_out&=c->out;vertex_flag[k]=(uint8_t)c->out;continue;}
      c->out=0;all_out=0;vertex_flag[k]=VFLAG_INSIDE;
@@ -359,24 +359,30 @@ static int draw(const dc_instance_package *pkg,const dc_instance_camera *cam,flo
    /* every vertex clearly outside the same plane: no triangle of it is drawn */
    if(cached&&all_out){st->triangles+=p->indices/3u;st->culled+=p->indices/3u;continue;}
    {const uint16_t *const tri=pkg->indices+p->first_index;const uint32_t ni=p->indices;
-    uint32_t tris=0,culled=0,submitted=0;  /* in registers; added to st after the loop */
+    uint32_t tris=0,culled=0,submitted=0,back_faces=0;  /* in registers; added to st after the loop */
    for(k=0;k<ni;k+=3){
     const uint16_t *ix=tri+k;dc_clip_vertex input[3],poly[DC_RENDER_CLIP_CAP];
     unsigned j,front=0;int n,fan;float px[DC_RENDER_CLIP_CAP],py[DC_RENDER_CLIP_CAP],pz[DC_RENDER_CLIP_CAP];
     ++tris;
     if(cached){
      const unsigned f=vertex_flag[ix[0]]&vertex_flag[ix[1]]&vertex_flag[ix[2]];
-     /* wholly outside one plane: the clipper's own early return, without the call */
-     if(f&31u){++culled;continue;}
+     /* all three inside first (the common case; an inside vertex has no
+      * outside bits). Only a single-sided material needs the screen area
+      * (AI-assisted): a double-sided triangle of zero area covers no pixel,
+      * and the area was a tenth of Robot Cave's instance pass. */
      if(f&VFLAG_INSIDE){
       const struct vertex_cache *c0=&vertex_cache[ix[0]],*c1=&vertex_cache[ix[1]],*c2=&vertex_cache[ix[2]];
-      float area=(c1->px-c0->px)*(c2->py-c0->py)-(c1->py-c0->py)*(c2->px-c0->px);
-      if(area==0){++culled;continue;}
-      if(single&&area<0){++culled;++st->back_faces;continue;}
+      if(single){
+       const float area=(c1->px-c0->px)*(c2->py-c0->py)-(c1->py-c0->py)*(c2->px-c0->px);
+       if(area==0){++culled;continue;}
+       if(area<0){++culled;++back_faces;continue;}
+      }
       emit_cached(&dr,c0,PVR_CMD_VERTEX);emit_cached(&dr,c1,PVR_CMD_VERTEX);emit_cached(&dr,c2,PVR_CMD_VERTEX_EOL);
       ++submitted;
       continue;
      }
+     /* wholly outside one plane: the clipper's own early return, without the call */
+     if(f&31u){++culled;continue;}
     }
     for(j=0;j<3;++j){const float *v=view[ix[j]];float u=0,w=0;uint32_t argb;
      if(pkg->cverts){const dc_instance_cvertex *s=&pkg->cverts[p->first_vert+ix[j]];argb=lighting?dc_instance_palette_colour(pkg,lighting,table,g,ix[j]):s->argb;
@@ -392,7 +398,7 @@ static int draw(const dc_instance_package *pkg,const dc_instance_camera *cam,flo
       inside=z>=DC_SCENE_NEAR&&z<=4e6f&&390.f*x<=319.9f*z&&-390.f*x<=319.9f*z&&390.f*y<=259.9f*z&&-390.f*y<=219.9f*z;}
      if(inside){poly[0]=input[0];poly[1]=input[1];poly[2]=input[2];n=3;}
      else n=dc_render_clip_viewport(input,poly);}
-    if(n<0){st->triangles+=tris;st->culled+=culled;st->submitted+=submitted;++st->invalid;return 0;}
+    if(n<0){st->triangles+=tris;st->culled+=culled;st->submitted+=submitted;st->back_faces+=back_faces;++st->invalid;return 0;}
     if(n<3){++culled;continue;}
     if(front<3)++st->near_clipped;
     for(j=0;j<(unsigned)n;++j){float inv=1.f/poly[j].z;px[j]=320.f+390.f*poly[j].x*inv;py[j]=260.f-390.f*poly[j].y*inv;pz[j]=inv;}
@@ -407,7 +413,7 @@ static int draw(const dc_instance_package *pkg,const dc_instance_camera *cam,flo
      ++submitted;
     }
    }
-   st->triangles+=tris;st->culled+=culled;st->submitted+=submitted;}
+   st->triangles+=tris;st->culled+=culled;st->submitted+=submitted;st->back_faces+=back_faces;}
   }
  }
  return 1;

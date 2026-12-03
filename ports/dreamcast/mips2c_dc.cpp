@@ -169,9 +169,13 @@ u64 dc_run(unsigned index, const u64* args) {
     }
   }
 #endif
+  /* The current process only for a translation that names s6 (AI-assisted):
+   * the collide functions never read it, and its lookup was a sixth of their
+   * calls' overhead. */
+  const bool pp = dc_entries[index].pp;
   if (slot.direct) {
     u64 result = 0;
-    (void)dc_goal_mips2c_current_process();  /* as below: its checks stay */
+    if (pp) (void)dc_goal_mips2c_current_process();  /* as below: its checks stay */
     if (slot.direct(args, &result)) return result;
   }
   ExecutionContext c;
@@ -179,7 +183,7 @@ u64 dc_run(unsigned index, const u64* args) {
   const int positions[8] = {Mips2C::a0, Mips2C::a1, Mips2C::a2, Mips2C::a3,
                             Mips2C::t0, Mips2C::t1, Mips2C::t2, Mips2C::t3};
   for (int i = 0; i < 8; ++i) c.gprs[positions[i]].du64[0] = args[i];
-  c.gprs[Mips2C::s6].du64[0] = dc_goal_mips2c_current_process();
+  if (pp) c.gprs[Mips2C::s6].du64[0] = dc_goal_mips2c_current_process();
   c.gprs[Mips2C::s7].du64[0] = g_rt->s7;
   /* The PS2 callers of the generic/merc functions enter with at holding the
    * scratchpad, and those functions save registers at 12432(at) and up (the

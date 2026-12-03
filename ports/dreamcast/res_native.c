@@ -854,6 +854,51 @@ static float vlen_native(uint64_t a0){
  }
  return r;
 }
+/* pc-port-raw-ray-sphere-implementation (collide-func.gc) in C (AI-assisted).
+ * Collision's ray and moving-sphere tests call it for every sphere they try: a
+ * sphere of radius rad at the origin, a ray from o (vf1) along d (vf2). The VU
+ * code, lane by lane as the backend lowers it, each step one binary32
+ * operation: dd = (dx dx + dy dy) + dz dz, b = (dy oy + dx ox) + dz oz,
+ * c = (oy oy + ox ox) + (oz oz - rad rad). A register moved out of a vector is
+ * its low 64 bits, so its sign is the y lane's: c's sign set is inside (0);
+ * dd 0, b's sign clear, or disc = b b - c dd with its sign set is a miss
+ * (-1e8); so is b + dd and disc - (b + dd)^2 both with their sign set (too
+ * far). Otherwise 0 - (b + sqrt disc) (1 / dd). The first RAY_CHECKED calls
+ * also run the GOAL function and compare the bits. */
+enum {RAY_CHECKED=256};
+volatile uint32_t dc_ray_native[3];  /* calls, checked, mismatches */
+typedef float (*ray_fn)(float,uint64_t,uint64_t);
+static ray_fn ray_goal;
+static volatile float ray_one=1.f,ray_zero=0.f;
+static inline uint32_t ray_bits(float f){uint32_t b;__builtin_memcpy(&b,&f,4);return b;}
+__attribute__((optimize("fp-contract=off")))
+static float ray_of(float rad,const float *o,const float *d){
+ const float one=ray_one,zero=ray_zero,miss=-100000000.f;
+ float dd,b,c,inv,disc,s,e,f;
+ dd=d[0]*d[0];{const float t=d[1]*d[1];dd=dd+t;}{const float t=d[2]*d[2];dd=dd+t;}
+ {const float y=o[1]*o[1],x=o[0]*o[0],z=o[2]*o[2],r=rad*rad;c=y+x;{const float zr=z-r;c=c+zr;}}
+ {const float y=d[1]*o[1],x=d[0]*o[0],z=d[2]*o[2];b=y+x;b=b+z;}
+ if(ray_bits(c)&0x80000000u)return 0.f;
+ if(dd==0.f)return miss;
+ inv=one/dd;inv=one*inv;
+ {const float bb=b*b,cd=c*dd;disc=bb-cd;}
+ if(!(ray_bits(b)&0x80000000u))return miss;
+ if(ray_bits(disc)&0x80000000u)return miss;
+ s=one*__builtin_sqrtf(disc);
+ e=b+dd;{const float e2=e*e;f=disc-e2;}
+ if(ray_bits(e)&ray_bits(f)&0x80000000u)return miss;
+ {const float t=(b+s)*inv;return zero-t;}
+}
+static float ray_native(float rad,uint64_t origin,uint64_t dir){
+ const float r=ray_of(rad,QUAT_AT(origin),QUAT_AT(dir));
+ ++dc_ray_native[0];
+ if(dc_ray_native[1]<RAY_CHECKED){
+  const float g=ray_goal(rad,origin,dir);
+  ++dc_ray_native[1];if(ray_bits(r)!=ray_bits(g))++dc_ray_native[2];
+  return g;
+ }
+ return r;
+}
 /* vector-cross! (vector.gc) in C (AI-assisted), from its IR as the backend
  * lowers it lane by lane, each lane one binary32 operation: (a.y b.z, a.z b.x,
  * a.x b.y, a.x b.x) less (b.y a.z, b.z a.x, b.x a.y, b.x a.x), all four lanes
@@ -1315,6 +1360,9 @@ int dc_res_native_install_decomp(dc_goal_runtime *rt,dc_goal_cache_sync sync){
   if(!rebind_float(rt,sync,"vector-vector-distance","dc-native-vector-vector-distance",(uint32_t)(uintptr_t)vdist_native,&d))return 0;
   vdist_goal=(vdist_fn)(uintptr_t)d;
   if(!rebind_float(rt,sync,"vector-length","dc-native-vector-length",(uint32_t)(uintptr_t)vlen_native,&l))return 0;
+  {uint32_t r=0;
+   if(rebind_float(rt,sync,"pc-port-raw-ray-sphere-implementation","dc-native-raw-ray-sphere",(uint32_t)(uintptr_t)ray_native,&r))
+    ray_goal=(ray_fn)(uintptr_t)r;}
   vlen_goal=(vlen_fn)(uintptr_t)l;}
  {uint32_t x=0;
   if(!rebind(rt,sync,"vector-cross!","dc-native-vector-cross!",(uint32_t)(uintptr_t)vcross_native,&x))return 0;

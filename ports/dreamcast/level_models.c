@@ -544,7 +544,7 @@ static inline __attribute__((always_inline)) void project(const model *m,uint32_
  float o[3];
  skin(m,i,o);++dc_level_model_metrics.skinned_verts;
  if(o[2]>=DC_SCENE_NEAR&&o[2]<=4e6f){float inv=1.f/o[2],px=320.f+390.f*o[0]*inv,py=260.f-390.f*o[1]*inv;
-  if(px>=-1024.f&&px<=1664.f&&py>=-1024.f&&py<=1504.f){
+  if(!(px< -1024.f)&&!(px>1664.f)&&!(py< -1024.f)&&!(py>1504.f)){  /* finite here: one compare each (AI-assisted) */
    scratch[i][0]=px;scratch[i][1]=py;scratch[i][2]=inv;vertex_flags[i]=VERTEX_GUARD|VERTEX_DONE;return;}
  }
  vertex_flags[i]=(uint8_t)(outside_planes(o[0],o[1],o[2])|VERTEX_DONE);

@@ -3712,3 +3712,59 @@ Every continue point, frame 560 (play ELF), against the last section:
 
 All fifteen: no mismatches, nothing missing; kernel (90 and 532), arena, jak
 and level suites pass.
+
+### Ray-sphere in C, cheaper instance culling, no process lookup for collision calls (2026-12-03)
+
+Robot Cave, frame 560: 92.4 to 88.8 ms (logic 57.3 to 55.6 ms).
+
+- **`pc-port-raw-ray-sphere-implementation` in C** (`res_native.c`): the
+  collision ray and moving-sphere tests call it for every sphere they try. It
+  does the same binary32 steps in the same order as the VU code, and reads
+  the sign of the y lane the way the GOAL moves from a vector register do. A
+  Robot Cave run that checked every call found 0 mismatches in 85,645 calls.
+  The first 256 calls in every run still compare against GOAL.
+- **The instance pass only computes screen area for single-sided materials.**
+  For a double-sided triangle, the area only dropped zero-area triangles,
+  which cover no pixel anyway. Robot Cave's instance pass: 15.0 to 13.3 ms.
+- **Guard-band tests take one compare per bound** (instances and models).
+  The values are finite there, so `!(x < lo) && !(x > hi)` is enough. No
+  measured gain on its own.
+- **Translated functions skip the current-process lookup unless they use
+  s6.** `build_mips2c.py` marks every table entry whose C++ names s6.
+  `dc_run` fills s6 only for those: in the level table, calc-animation,
+  cspace<-parented-transformq-joint!, particle-adgif and
+  sp-launch-particles-var. The collision translations never read it.
+
+Measured and left alone:
+
+- **Clearing the 1,208-byte ExecutionContext on each `dc_run` call:** about
+  190 instructions per call. The desktop trampoline does not clear it, but
+  collide-edge-grab reads vector registers it never writes, so the clear stays
+  for determinism.
+- **Model draw order and a branch-free area test:** no gain.
+- **Porting dma-add-process-drawable:** too big for its roughly 1.6 ms.
+
+Every continue point, frame 560 (play ELF), against the last section. C heap
+low water is 640 bytes lower throughout because the new code and counters
+take that much:
+
+| level | frame ms | was | C heap low water |
+|---|---|---|---|
+| beach-start | 27.0 | 27.4 | 116,608 |
+| jungle-start | 82.7 | 85.7 | 98,760 |
+| misty-start | 56.0 | 57.5 | 115,968 |
+| firecanyon-start | 30.2 | 31.7 | 116,608 |
+| village2-start | 60.9 | 63.7 | 116,608 |
+| sunken-start | 76.8 | 79.9 | 115,472 |
+| swamp-start | 40.2 | 41.7 | 116,608 |
+| rolling-start | 28.4 | 29.3 | 116,608 |
+| ogre-start | 36.8 | 38.2 | 116,608 |
+| village3-start | 60.3 | 62.1 | 116,608 |
+| snow-start | 55.4 | 55.6 | 102,360 |
+| robocave-start | 88.8 | 92.4 | 116,608 |
+| lavatube-start | 37.3 | 39.0 | 116,608 |
+| citadel-start | 68.9 | 70.9 | 116,608 |
+| finalboss-start | 27.4 | 28.0 | 114,184 |
+
+All fifteen: no mismatches, nothing missing; kernel (90 and 532), arena, jak
+and level suites pass.
