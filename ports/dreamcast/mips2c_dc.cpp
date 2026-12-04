@@ -119,12 +119,14 @@ int g_cspace = -1;
 constexpr uint32_t CSPACE_CHECKED = 256;
 #endif
 static inline bool msti_rejects(const u64* args) {
-  float o[3], m[3], v[12];
+  /* GOAL vectors are word aligned: float loads in place, not three library
+   * memcpy calls under -fno-builtin (AI-assisted) */
+  typedef float __attribute__((may_alias)) af;
+  const af* const o = (const af*)__builtin_assume_aligned((const void*)(uintptr_t)(u32)args[0], 4);
+  const af* const m = (const af*)__builtin_assume_aligned((const void*)(uintptr_t)(u32)args[1], 4);
+  const af* const v = (const af*)__builtin_assume_aligned((const void*)(uintptr_t)(u32)args[3], 4);
   u32 radius_bits = (u32)args[2];
   float r;
-  __builtin_memcpy(o, (const void*)(uintptr_t)(u32)args[0], 12);
-  __builtin_memcpy(m, (const void*)(uintptr_t)(u32)args[1], 12);
-  __builtin_memcpy(v, (const void*)(uintptr_t)(u32)args[3], 48);
   __builtin_memcpy(&r, &radius_bits, 4);
   for (int i = 0; i < 3; ++i) {
     float end = o[i] + m[i];
@@ -282,6 +284,26 @@ extern "C" unsigned dc_mips2c_install(dc_goal_runtime* rt) {
   for (i = 0; i < sizeof dc_links / sizeof dc_links[0]; ++i) dc_links[i]();
   for (i = 0; i < kEntries; ++i) linked += g_slots[i].exec != nullptr;
   return linked == kEntries ? linked : 0;
+}
+/* A translated file's C version calling another mips2c function directly
+ * (AI-assisted): its index, the call as dc_run makes it (fast paths and C
+ * versions included), and the translation alone, for C versions that compare
+ * themselves with it. */
+extern "C" int dc_mips2c_index(const char* name) {
+  for (unsigned i = 0; i < kEntries; ++i)
+    if (!strcmp(name, dc_entries[i].name) && g_slots[i].exec) return (int)i;
+  return -1;
+}
+extern "C" uint64_t dc_mips2c_run(unsigned index, const uint64_t* args) {
+  return index < kEntries ? dc_run(index, args) : 0;
+}
+extern "C" uint64_t dc_mips2c_run_translated(unsigned index, const uint64_t* args) {
+  if (index >= kEntries) return 0;
+  bool (*const direct)(const u64*, u64*) = g_slots[index].direct;
+  g_slots[index].direct = nullptr;
+  const uint64_t r = dc_run(index, args);
+  g_slots[index].direct = direct;
+  return r;
 }
 extern "C" uint32_t dc_mips2c_find(const char* name) {
   for (unsigned i = 0; i < kEntries; ++i)

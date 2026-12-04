@@ -3448,9 +3448,101 @@ u64 execute(void* ctxt) {
   return c->gprs[v0].du64[0];
 }
 
+#if defined(__sh__) && defined(DC_MIPS2C_LEVEL)
+/* The method in C (AI-assisted): the prim's cached triangles, each through
+ * moving-sphere-triangle-intersect called directly (dc_run: its rejection test
+ * first) instead of through the translation's jalr, the nearest hit kept, and
+ * with flag 1 a hit kept only when the move heads into its normal and the
+ * sphere's centre is on the normal's side. The translation's float operations
+ * in its order. a0 the prim, a1 the result, a2 the sphere (radius in w), a3 the
+ * move, t0 the distance limit, t1 the flags. Its first 64 calls also run the
+ * translation and compare the result and the 84 bytes written
+ * (dc_m9_native: calls, checked, mismatches). */
+}  // namespace method_9_collide_cache_prim
+}  // namespace Mips2C::jak1
+extern "C" {
+volatile u32 dc_m9_native[3];
+int dc_mips2c_index(const char* name);
+u64 dc_mips2c_run(unsigned index, const u64* args);
+u64 dc_mips2c_run_translated(unsigned index, const u64* args);
+}
+namespace Mips2C::jak1 {
+namespace method_9_collide_cache_prim {
+static int m9_index = -1, m9_msti = -1;
+static float m9_bits(u32 b) { float f; __builtin_memcpy(&f, &b, 4); return f; }
+static u32 m9_word(float f) { u32 b; __builtin_memcpy(&b, &f, 4); return b; }
+static u64 m9_native(const u64* args) {
+  static float pn[8] __attribute__((aligned(16)));  /* s3+64: point, s3+80: normal */
+  typedef float __attribute__((may_alias)) af;
+  typedef u32 __attribute__((may_alias)) aw;
+  const u32 prim = (u32)args[0], out = (u32)args[1], sph = (u32)args[2], mv = (u32)args[3];
+  const u32 flags = (u32)args[5];
+  float lim = m9_bits((u32)args[4]);
+  if (!(0.f <= lim)) lim = 2.f;
+  float best = lim;
+  const float first = lim;
+  u32 tri = *(const u32*)(uintptr_t)(prim + 32) + 4908u + 64u * *(const u16*)(uintptr_t)(prim + 40);
+  u32 count = *(const u16*)(uintptr_t)(prim + 42);
+  const af* const S = (const af*)(uintptr_t)sph;
+  const af* const M = (const af*)(uintptr_t)mv;
+  u64 call[8] = {args[2], args[3], (u64)(s64)(s32)*(const aw*)(uintptr_t)(sph + 12), 0,
+                 (u32)(uintptr_t)&pn[0], (u32)(uintptr_t)&pn[4], 0, 0};
+  for (; count; --count, tri += 64) {
+    call[3] = tri;
+    const float u = m9_bits((u32)dc_mips2c_run((unsigned)m9_msti, call));
+    if (u < 0.f) continue;
+    if (best <= u) continue;
+    if (flags & 1) {
+      float d = M[0] * pn[4];
+      d = d + M[1] * pn[5];
+      d = d + M[2] * pn[6];
+      if (0.f <= d) continue;
+      float e = (S[0] - pn[0]) * pn[4];
+      e = e + (S[1] - pn[1]) * pn[5];
+      e = e + (S[2] - pn[2]) * pn[6];
+      if (e < 0.f) continue;
+    }
+    best = u;
+    aw* const o = (aw*)(uintptr_t)out;
+    const aw* const t = (const aw*)(uintptr_t)tri;
+    for (int i = 0; i < 12; ++i) o[i] = t[i];
+    const aw* const q = (const aw*)(const void*)pn;
+    for (int i = 0; i < 8; ++i) o[12 + i] = q[i];
+    o[20] = t[12];
+  }
+  return best == first ? 0xffffffffccbebc20ull : (u64)(s64)(s32)m9_word(best);
+}
+static bool direct(const u64* args, u64* result) {
+  M32_SETTLE();
+  if (m9_msti < 0) {
+    m9_msti = dc_mips2c_index("moving-sphere-triangle-intersect");
+    m9_index = dc_mips2c_index("(method 9 collide-cache-prim)");
+    if (m9_msti < 0 || m9_index < 0) { m9_msti = -1; return false; }
+  }
+  ++dc_m9_native[0];
+  if (dc_m9_native[1] >= 64u) {
+    *result = m9_native(args);
+    return true;
+  }
+  ++dc_m9_native[1];
+  u8 before[84], mine[84];
+  u8* const out = (u8*)(uintptr_t)(u32)args[1];
+  __builtin_memcpy(before, out, 84);
+  const u64 r = m9_native(args);
+  __builtin_memcpy(mine, out, 84);
+  __builtin_memcpy(out, before, 84);
+  *result = dc_mips2c_run_translated((unsigned)m9_index, args);
+  if ((u32)r != (u32)*result || __builtin_memcmp(mine, out, 84)) ++dc_m9_native[2];
+  return true;
+}
+#endif
+
 void link() {
   cache.moving_sphere_triangle_intersect = intern_from_c("moving-sphere-triangle-intersect").c();
   gLinkedFunctionTable.reg("(method 9 collide-cache-prim)", execute, 512);
+#if defined(__sh__) && defined(DC_MIPS2C_LEVEL)
+  dc_mips2c_direct("(method 9 collide-cache-prim)", direct);
+#endif
 }
 
 } // namespace method_9_collide_cache_prim

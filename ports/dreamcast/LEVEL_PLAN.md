@@ -4307,3 +4307,58 @@ All fifteen: no mismatches, nothing missing; kernel (90 and 532), arena, jak
 and level (2,780) suites pass. Robot Cave's play checks are 7,242 of 7,242.
 The frame-500 shot differs from earlier runs only in the particle area, by
 about as much as earlier runs differ from each other.
+
+### Collision against one triangle list in C, sphere pre-test without copies (2026-12-04)
+
+AI-assisted. Second step of the native collision core (A2 in
+`DC_ENGINE_PLAN.md`).
+
+- **`(method 9 collide-cache-prim)` in C.** This is the moving-sphere query
+  against one prim's triangles. The C loop calls
+  `moving-sphere-triangle-intersect` for each triangle through
+  `dc_mips2c_run`, so it gets that function's own C pre-test. It keeps the
+  nearest hit, and with flag 1 applies the translation's two facing tests in
+  the same float order. It writes the same 84 bytes of result (the triangle,
+  the point, the normal and the triangle's word 12). It also saves the
+  1.2 KB context clear and the translation's stack work on every call. The
+  first 64 calls of every run also run the translation and compare the result
+  and all 84 bytes (`dc_m9_native`; a new level-suite check, now 2,781).
+  A Snow run that compared all 12,259 calls found no difference.
+- **Sphere pre-test without `memcpy`.** `msti_rejects` in `mips2c_dc.cpp`
+  reads the sphere, the move and the vertices through aligned `may_alias`
+  float pointers, not word copies.
+
+Robot Cave: 72.0 to 70.9 ms a frame. Jungle's heap low water went back up by
+6.8 KB; the other levels lost about 1 KB to the larger code.
+
+Snow takes a different path now: 7,067 checks to frame 535, where it used to
+reach 7,158 checks at frame 548. Its draw grew from 12.8 to 17.6 ms because
+the camera ends in a heavier view. This is the pacing, not the collision: the
+game clock steps in whole blanks, so shorter frames change the simulation. A
+build that ran both versions on every call and gave the game the C results
+took the old path again. Snow's 39.2 below is therefore a different scene
+from the 36.0 it replaces (its logic went from 23.4 to 22.0 ms).
+
+Every continue point, frame 560 (play ELF), against the last section:
+
+| level | frame ms | was | C heap low water |
+|---|---|---|---|
+| beach-start | 24.4 | 24.6 | 113,384 |
+| jungle-start | 70.3 | 73.6 | 103,432 |
+| misty-start | 46.5 | 47.0 | 112,696 |
+| firecanyon-start | 27.4 | 27.9 | 113,384 |
+| village2-start | 49.0 | 51.4 | 113,384 |
+| sunken-start | 61.6 | 62.9 | 110,584 |
+| swamp-start | 34.2 | 34.6 | 113,384 |
+| rolling-start | 24.7 | 25.1 | 113,384 |
+| ogre-start | 28.5 | 29.0 | 113,384 |
+| village3-start | 48.8 | 50.2 | 113,384 |
+| snow-start | 39.2 | 36.0 | 107,752 |
+| robocave-start | 70.9 | 72.0 | 113,384 |
+| lavatube-start | 30.1 | 30.6 | 113,384 |
+| citadel-start | 54.6 | 56.3 | 113,384 |
+| finalboss-start | 25.6 | 26.0 | 110,920 |
+
+All fifteen: no mismatches, nothing missing. The kernel (90 and 532), arena,
+jak and level (2,781) suites pass. Robot Cave's play checks are 7,242 of
+7,242.
