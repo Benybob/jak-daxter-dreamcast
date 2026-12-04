@@ -166,6 +166,11 @@ static int scheduler_pid_read(dc_goal_runtime *rt, uint32_t process, uint32_t by
 }
 
 static int stack_usable(const dc_goal_runtime *rt, const dc_goal_pp_scope_stack *stack) {
+#ifdef DC_LEAN_RUNTIME
+  /* The play build (AI-assisted): the scope stack is C storage registered at
+   * boot, checked then; it does not move into the arena or a fiber stack. */
+  if (stack && stack == active_stack) return 1;
+#endif
   return stack && storage_ok(rt, stack, sizeof *stack) && outside_fiber(stack, sizeof *stack);
 }
 

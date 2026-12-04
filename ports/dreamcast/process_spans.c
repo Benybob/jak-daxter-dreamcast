@@ -42,6 +42,13 @@ static int valid_output(dc_goal_runtime *r,const void *p,size_t n){
 }
 static int state(dc_goal_runtime *r){
  if(!r||!active||registered_runtime!=r)return 0;
+#ifdef DC_LEAN_RUNTIME
+ /* The play build (AI-assisted): the table and its hooks are set once at boot
+  * and only this file writes them, so a registered table stays as checked
+  * at registration. Every span call made the full check, KOS owner call
+  * included: about 1.5% of a Robot Cave frame. */
+ if(active->magic==SPANS_MAGIC&&active->runtime==r)return 1;
+#endif
  if(!external(r,active,sizeof *active)||!external(r,registered_rows,(size_t)registered_capacity*sizeof *registered_rows)||
     active->magic!=SPANS_MAGIC||active->runtime!=r||active->rows!=registered_rows||
     active->capacity!=registered_capacity||active->count>registered_capacity||active->owner!=registered_owner||

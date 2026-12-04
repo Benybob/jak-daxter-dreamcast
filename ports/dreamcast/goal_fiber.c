@@ -176,6 +176,58 @@ int dc_goal_fiber_step(dc_goal_fiber *f,uint64_t resume_value,uint64_t *out) {
  rt=f->runtime;
  if(dc_goal_pp_scope_blocks_transfer(rt)){if(rt && rt->error==DC_GOAL_OK)rt->error=DC_GOAL_BAD_ARGUMENT;return 0;}
  if(current || !out || (f->phase!=DC_FIBER_NEW && f->phase!=DC_FIBER_SUSPENDED))return bad(rt);
+#if defined(DC_LEAN_RUNTIME) && defined(__DREAMCAST__)
+ /* The play build's resume (AI-assisted): a suspended fiber was checked in
+  * full when it was made and at its first step, and only this file changes
+  * its fields. The checks of every resume (storage, ownership spans, code
+  * entry, KOS owner, the register snapshot) were about a tenth of a Robot
+  * Cave frame. New fibers and restarts still take the full path. */
+ if(rt && view_ok(f) && (f->phase==DC_FIBER_SUSPENDED || !f->image.saved)) {
+  struct dc_goal_native_regs caller;
+  dc_goal_kos_stack os_stack;
+  dc_goal_code_entry_info code;
+  int is_new=f->phase==DC_FIBER_NEW;
+  /* A new fiber (a trans hook's, made each frame) was checked by its init,
+   * which opened its view; it boots from its stack top. */
+  if(is_new) {
+   if(!thread_ok(f,1))return fault(f,DC_GOAL_BAD_ARGUMENT);
+  } else {
+   if(f->image.saved!=1 || f->image.image_sp!=f->native_thread.sp ||
+      f->image.image_bytes!=f->stack_base+f->stack_bytes-f->native_thread.sp || !thread_ok(f,0))
+    return fault(f,DC_GOAL_BAD_ARGUMENT);
+   if(!dc_goal_thread_stack_restore(&f->image))return fault(f,rt->error);
+  }
+  for(;;) {
+   if(!dc_goal_kos_stack_enter(&os_stack,f->stack_base,f->stack_bytes))return fault(f,DC_GOAL_BAD_ARGUMENT);
+   if(!dc_goal_native_regs_snapshot(&caller)){dc_goal_kos_stack_leave(&os_stack);return fault(f,DC_GOAL_BAD_ARGUMENT);}
+   if(is_new)f->native_irq_state=os_stack.root_sr;
+   f->resume_value=resume_value;f->root_expected_sp=caller.sp-4u;f->root_live=1;
+   f->phase=DC_FIBER_RUNNING;current=f;rt->error=DC_GOAL_OK;
+   dc_goal_context_enter_raw(&f->root,&f->native_thread,f->native_irq_state);
+   current=NULL;f->root_live=0;
+   if(!dc_goal_kos_stack_leave(&os_stack))return fault(f,DC_GOAL_BAD_ARGUMENT);
+   if(rt->error!=DC_GOAL_OK)return fault(f,rt->error);
+   if(!f->restart_pending)break;
+   /* enter-state: boot the new entry from the stack top, as below */
+   f->restart_pending=0;
+   if(f->phase!=DC_FIBER_RUNNING)return fault(f,DC_GOAL_BAD_ARGUMENT);
+   f->native_thread.sp=f->stack_base+f->stack_bytes;f->native_thread.pr=PC(dc_goal_context_boot_raw);
+   if(!thread_ok(f,1) || !dc_goal_code_entry(rt,f->entry,&code) ||
+      overlap(f->entry,code.bytes,f->stack_base,f->stack_bytes))return fault(f,DC_GOAL_BAD_ARGUMENT);
+   is_new=1;
+  }
+  if(f->phase==DC_FIBER_SUSPENDED) {
+   uint32_t needed;
+   if(!thread_ok(f,0))return fault(f,DC_GOAL_BAD_ARGUMENT);
+   needed=f->stack_base+f->stack_bytes-f->native_thread.sp;
+   if(needed>f->peak_requested_image_bytes)f->peak_requested_image_bytes=needed;
+   if(!dc_goal_thread_stack_backup(&f->image,f->native_thread.sp))return fault(f,rt->error);
+   *out=f->value;return DC_FIBER_YIELDED;
+  }
+  if(f->phase==DC_FIBER_DONE) {*out=f->value;return DC_FIBER_COMPLETED;}
+  return fault(f,rt->error);
+ }
+#endif
  if(!storage_ok(rt,f,sizeof *f) || !storage_ok(rt,out,sizeof *out) ||
     overlap(address(out),sizeof *out,address(f),sizeof *f))return bad(rt);
  if(f->argument_count>8)return fault(f,DC_GOAL_BAD_ARGUMENT);

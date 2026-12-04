@@ -426,6 +426,10 @@ static uint32_t literal_lookup(dc_goal_runtime *rt,const char *literal,int inter
   uint32_t slot;
   if (rt) rt->error=DC_GOAL_OK;
   if (dc_goal_code_cache_enabled && rt && e->rt==rt && e->name==literal) {
+#ifdef DC_LEAN_RUNTIME
+    /* The play build (AI-assisted): the game never rebinds a symbol's name */
+    return e->slot;
+#endif
     const unsigned char *p=arena_span(rt,e->slot+DC_GOAL_SYM_TO_STRING_OFFSET,4);
     if (p && dc_goal_load_word(p)==e->string) return e->slot;
   }

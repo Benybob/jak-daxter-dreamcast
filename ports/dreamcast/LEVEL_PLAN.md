@@ -4193,3 +4193,60 @@ ones are the VMU install and the boot message. The C heap low water is
 All fifteen: no mismatches, nothing missing; kernel (90 and 532), arena, jak
 and level suites pass. The engine plan that follows from here is in
 `DC_ENGINE_PLAN.md`.
+
+### Lean runtime for the play build (2026-12-04)
+
+AI-assisted. The first engine-plan step (A in `DC_ENGINE_PLAN.md`) measured
+where Robot Cave's logic time actually goes, by CPU location rather than by
+process (frames 400 to 560):
+
+| where | share of the frame | ms |
+|---|---|---|
+| C translations of PS2 assembly (collision, joints) | 22% | 18 |
+| runtime checks and bridges | 17% | 14 |
+| compiled GOAL | 14% | 12 |
+
+The runtime under the game's processes re-checked its own state on every
+process switch and bridge call. That is what the test ELFs need, since they
+feed it bad input on purpose; the game never does. The play ELF now links
+`play_*.o` copies of six runtime files built with `DC_LEAN_RUNTIME`:
+
+- **Fiber resume** (`goal_fiber.c`): a suspended fiber whose init passed is
+  resumed straight away; storage, ownership, receipt and bridge checks ran at
+  init and are not repeated.
+- **Stack image** (`goal_thread_stack.c`): backup and restore trust the view
+  that open checked; the image bounds are still checked.
+- **Span table and scope stack** (`process_spans.c`, `pp_scope.c`): checked
+  when registered, then trusted.
+- **Kernel context and current process** (`goal_bridge.c`): the
+  `*kernel-context*` cell is looked up once and read in place, and the bound
+  process is returned without re-opening its heap.
+- **Symbol cache** (`goal_runtime.c`): a hit returns the slot without
+  comparing the string again.
+
+Robot Cave's logic went 53.0 → 48.6 → 44.9 → 43.4 ms over these steps, and
+its frame from 83.7 to 74.0 ms. The checks are 7,242 of 7,242. The C heap low
+water is 576 bytes lower; the cause was not traced.
+
+Every continue point, frame 560 (play ELF), against the last section:
+
+| level | frame ms | was | C heap low water |
+|---|---|---|---|
+| beach-start | 24.8 | 27.0 | 111,416 |
+| jungle-start | 73.5 | 78.9 | 101,456 |
+| misty-start | 47.5 | 53.5 | 110,744 |
+| firecanyon-start | 28.1 | 29.2 | 111,416 |
+| village2-start | 51.8 | 57.5 | 111,416 |
+| sunken-start | 63.7 | 72.9 | 108,672 |
+| swamp-start | 35.1 | 38.5 | 111,416 |
+| rolling-start | 25.2 | 27.6 | 111,416 |
+| ogre-start | 29.1 | 35.1 | 111,416 |
+| village3-start | 50.7 | 57.9 | 111,416 |
+| snow-start | 36.6 | 39.0 | 105,816 |
+| robocave-start | 74.0 | 83.7 | 111,416 |
+| lavatube-start | 30.8 | 34.8 | 111,416 |
+| citadel-start | 56.3 | 67.0 | 111,416 |
+| finalboss-start | 26.1 | 27.2 | 109,016 |
+
+All fifteen: no mismatches, nothing missing; kernel (90 and 532), arena, jak
+and level suites pass. The test ELFs keep every check.

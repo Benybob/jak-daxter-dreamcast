@@ -42,6 +42,25 @@ static dc_goal_runtime *active_runtime;
 static dc_goal_process_heap active_process_heap;
 static dc_goal_process_heap execution_heap;
 static uint32_t execution_context;
+#ifdef DC_LEAN_RUNTIME
+/* The play build's kernel-context reads (AI-assisted): *kernel-context* is
+ * found once and its value cell read in place, and the bound context's
+ * current-process cell is kept from the bind, so the current process (about
+ * 900 asks a frame) is one compare while no lexical scope is open. */
+static const dc_goal_runtime *lean_kc_rt;static uint32_t lean_kc_symbol;static const unsigned char *lean_kc_cell;
+static const unsigned char *lean_current_cell;
+static uint32_t lean_kernel_context(dc_goal_runtime *rt,uint32_t *symbol) {
+  if(lean_kc_rt!=rt) {
+    uint32_t s=dc_goal_find_literal(rt,"*kernel-context*");const unsigned char *cell=s?dc_goal_resolve(rt,s,4):NULL;
+    if(!cell){*symbol=s;return s?dc_goal_symbol_value(rt,s):0;}
+    lean_kc_symbol=s;lean_kc_cell=cell;lean_kc_rt=rt;
+  }
+  rt->error=DC_GOAL_OK;*symbol=lean_kc_symbol;return dc_goal_load_word(lean_kc_cell);
+}
+#define KERNEL_CONTEXT(rt,symbol) lean_kernel_context(rt,&(symbol))
+#else
+#define KERNEL_CONTEXT(rt,symbol) (((symbol)=dc_goal_find_literal(rt,"*kernel-context*"))?dc_goal_symbol_value(rt,symbol):0)
+#endif
 static int spans_quiescent(const dc_goal_runtime *rt) {
   return rt && active_runtime==rt && !execution_context && !active_process_heap.runtime &&
     dc_goal_pp_scope_runtime_clear_allowed(rt) && !dc_goal_fiber_current();
@@ -106,16 +125,27 @@ int dc_goal_bind_process_context(dc_goal_runtime *rt,uint32_t process,uint32_t a
   if(!rt || active_runtime!=rt) { if(rt) (DC_GOAL_NOTE_SITE(1),rt->error=DC_GOAL_BAD_ARGUMENT); return 0; }
   if(refuse_live_scope(rt))return 0;
   dc_goal_clear_process_context(rt);
+#ifdef DC_LEAN_RUNTIME
+  /* The play build (AI-assisted): the bridge binds a fiber's own process and
+   * reservation, which its init checked against the span table and the heap
+   * rules; it is not checked again at every resume and hook. */
+  memset(&candidate,0,sizeof candidate);
+  candidate.runtime=rt;candidate.process=process;candidate.allocation_bytes=allocation_bytes;
+#else
   if(!known_span_matches(rt,process,allocation_bytes))return 0;
   if(!dc_goal_process_heap_open(&candidate,rt,process,allocation_bytes)) return 0;
-  symbol=dc_goal_find_literal(rt,"*kernel-context*");
-  context=symbol?dc_goal_symbol_value(rt,symbol):0;
+#endif
+  context=KERNEL_CONTEXT(rt,symbol);
   fields=context_fields(rt,context);
   if(!fields) { (DC_GOAL_NOTE_SITE(1),rt->error=DC_GOAL_BAD_ARGUMENT); return 0; }
   memcpy(&current,fields+20,4);
   if(current!=rt->s7) { (DC_GOAL_NOTE_SITE(1),rt->error=DC_GOAL_BAD_ARGUMENT); return 0; }
   execution_context=context; execution_heap=candidate; active_process_heap=candidate;
-  memcpy(fields+20,&process,4); rt->error=DC_GOAL_OK; return 1;
+  memcpy(fields+20,&process,4);
+#ifdef DC_LEAN_RUNTIME
+  lean_current_cell=fields+20;
+#endif
+  rt->error=DC_GOAL_OK; return 1;
 }
 /* Desktop call_goal enters GOAL from C with pp = #f (r13 = the symbol table):
  * a file's top-level startup runs with no process. Natively that root is the
@@ -179,6 +209,11 @@ static uint64_t current_process(void) {
   unsigned char *fields;
   uint32_t symbol,current=0,lexical=0,root=0;int scoped;
   if(!rt) return 0;
+#ifdef DC_LEAN_RUNTIME
+  if(execution_context && execution_heap.runtime==rt && lean_current_cell &&
+     active_process_heap.process==execution_heap.process && !dc_goal_pp_scope_depth(rt) &&
+     dc_goal_load_word(lean_current_cell)==execution_heap.process){rt->error=DC_GOAL_OK;return execution_heap.process;}
+#endif
   scoped=scope_resolve(rt,&lexical);
   if(scoped==DC_GOAL_PP_SCOPE_DENIED)return 0;
   if(scoped==DC_GOAL_PP_SCOPE_READY)return lexical; /* retain faults through cleanup */
@@ -1810,7 +1845,7 @@ static uint64_t thread_resume(uint64_t thread) {
     fiber=import_spawned(rt,(uint32_t)thread);
   if(!fiber || fiber->runtime!=rt || dc_goal_fiber_current() || execution_context)goto unsupported;
   if(!dc_goal_fiber_ownership_check(fiber,rt))return 0;
-  symbol=dc_goal_find_literal(rt,"*kernel-context*");context=symbol?dc_goal_symbol_value(rt,symbol):0;
+  context=KERNEL_CONTEXT(rt,symbol);
   if(!context || !(fields=context_fields(rt,context)))goto unsupported;
   memcpy(&current,fields+20,4);
   if(current!=fiber->process)goto unsupported;
@@ -2013,7 +2048,7 @@ static uint64_t reset_and_call(uint64_t thread,uint64_t func) {
   if((uint32_t)thread>=base && (uint32_t)thread<top)base=((uint32_t)thread+124u+15u)&~15u;
   if(base>=top || top-base<4096u)goto unsupported;
   bytes=top-base;
-  symbol=dc_goal_find_literal(rt,"*kernel-context*");context=symbol?dc_goal_symbol_value(rt,symbol):0;
+  context=KERNEL_CONTEXT(rt,symbol);
   if(!context || !(fields=context_fields(rt,context)))goto unsupported;
   memcpy(&current,fields+20,4);
   if(current!=process)goto unsupported;
@@ -2804,7 +2839,7 @@ uint32_t dc_goal_activate_process(dc_goal_runtime *rt,uint32_t process,uint32_t 
     activation_word(d,20)!=destination+24 || activation_word(d,24)!=destination)goto bad;
  name_type=dc_goal_type_of(rt,name);
  if(name_type!=rt->symbol_type && name_type!=rt->string_type)goto bad;
- symbol=dc_goal_find_literal(rt,"*kernel-context*");context=symbol?dc_goal_symbol_value(rt,symbol):0;
+ context=KERNEL_CONTEXT(rt,symbol);
  c=context_fields(rt,context);
  if(!c || activation_word(c,20)!=rt->s7 || activation_word(c,24)!=rt->s7 ||
     activation_word(c,12)>=INT32_MAX)goto bad;

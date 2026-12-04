@@ -158,9 +158,16 @@ int dc_goal_thread_stack_backup(dc_goal_thread_stack *view,uint32_t sp) {
   rt=view->heap.runtime;
   if(view->valid!=1 || view->saved!=0 || !rt)
     return fail_view(view,DC_GOAL_BAD_ARGUMENT);
+#ifdef DC_LEAN_RUNTIME
+  /* The play build trusts the view it opened (AI-assisted): the process,
+   * thread and schema checks ran at open, and the game, as on PS2, does not
+   * move a thread under a suspended process. The image bounds stay checked. */
+  backup=view->backup_bytes;
+#else
   if(!inspect(rt,view->heap.process,view->heap.allocation_bytes,view->thread,
               view->stack_base,view->stack_bytes,&backup))
     return fail_view(view,rt->error);
+#endif
   if(backup!=view->backup_bytes) return fail_view(view,DC_GOAL_BAD_ARGUMENT);
   if(!add_ok(view->stack_base,view->stack_bytes,&top) || sp<view->stack_base || sp>top)
     return fail_view(view,DC_GOAL_BAD_ARGUMENT);
@@ -182,9 +189,13 @@ int dc_goal_thread_stack_restore(dc_goal_thread_stack *view) {
   rt=view->heap.runtime;
   if(view->valid!=1 || view->saved!=1 || !rt)
     return fail_view(view,DC_GOAL_BAD_ARGUMENT);
+#ifdef DC_LEAN_RUNTIME
+  backup=view->backup_bytes;  /* as in backup above */
+#else
   if(!inspect(rt,view->heap.process,view->heap.allocation_bytes,view->thread,
               view->stack_base,view->stack_bytes,&backup))
     return fail_view(view,rt->error);
+#endif
   if(backup!=view->backup_bytes) return fail_view(view,DC_GOAL_BAD_ARGUMENT);
   if(!add_ok(view->stack_base,view->stack_bytes,&top) ||
      view->image_sp<view->stack_base || view->image_sp>top ||

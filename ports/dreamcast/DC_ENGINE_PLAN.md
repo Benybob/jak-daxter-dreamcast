@@ -51,6 +51,24 @@ LEVEL_PLAN.md gets the per-level frame table.
 
 ### A. Logic: the biggest share (52 of 83 ms in Robot Cave)
 
+The first measurement (2026-12-04, Robot Cave, frames 400 to 560) split the
+logic time by where the CPU actually was, not by process:
+
+| where | share of the frame | ms |
+|---|---|---|
+| C translations of PS2 assembly (collision, joints) | 22% | 18 |
+| runtime checks and bridges (process switches, spans, heap and stack checks, symbol lookups) | 17% | 14 |
+| compiled GOAL | 14% | 12 |
+
+The runtime that runs the game's processes re-checked its own state on
+every switch and bridge call. It is built that way for the test ELFs, which
+feed it bad input on purpose; the game never does.
+
+0. **Lean runtime (done, 2026-12-04).** The play ELF builds the runtime with
+   `DC_LEAN_RUNTIME`: a resume trusts the fiber its init checked, the span
+   table and scope stack are checked at registration, and the kernel context
+   and current process are read in place. The test ELFs keep every check.
+   Robot Cave's logic went from 53.0 to 43.4 ms.
 1. **The compiler.** GOAL is compiled to SH-4 by this port's own backend
    (GOAL_SH4.md), not an optimizing one, and GOAL's 64-bit integers become
    register pairs on a 32-bit CPU. Planned passes:
@@ -103,8 +121,9 @@ LEVEL_PLAN.md gets the per-level frame table.
 
 ## Order and expectations
 
-A1 (the compiler) comes first, because it speeds up all game code with no
-art cost, and its gain decides how much of A2/A3 is needed. Then B1, the
+A0 (the lean runtime) came first: it was the cheapest large win. The compiler
+(A1) now covers 12 ms of logic, and the C translations of the collision and
+joint code 18 ms, so A2's native collision core is worth as much as A1. Then B1, the
 largest draw win, then A2 for the remaining hot systems. C is used only for
 levels still over budget after that.
 
