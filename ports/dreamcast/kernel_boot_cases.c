@@ -521,6 +521,14 @@ uint32_t dc_kernel_boot_cases(void *memory,uint32_t capacity,dc_runtime_check ch
        CHECK(dc_res_native_install_quaternion(&rt,sync_code),1,"the joints' quaternion math runs in C");
        CHECK(dc_res_native_install_box_test(&rt,sync_code),1,"collision's bounding-sphere box test runs in C");
        CHECK(dc_res_native_install_decomp(&rt,sync_code),1,"the joint decompressor's decomp-fixed and decomp-frame run in C");
+#ifdef DC_LEVEL_PLAY  /* the memory-card calls save to the VMU (vmu_save.c, AI-assisted) */
+       {extern int dc_vmu_install(dc_goal_runtime *,dc_goal_cache_sync);
+        CHECK(dc_vmu_install(&rt,sync_code),1,"memory-card calls save to the VMU");}
+       /* The C kernel's boot message (kboot.cpp, kmachine.cpp InitMachine): 'play
+        * for retail. Unset, the game took its demo-disc branches: the demo
+        * pause menu without save and load, "demo-start" on a reset, and more. */
+       CHECK(dc_goal_set_symbol(&rt,dc_goal_intern(&rt,"*kernel-boot-message*"),dc_goal_intern(&rt,"play"))!=0,1,"*kernel-boot-message* is 'play, as retail");
+#endif
        /* Particles update through the original's process-particles under
         * the debug menu's *particles-flag*; level_sprites.c draws them and
         * lets launch groups spawn only within 40 m of the camera, which keeps
@@ -567,6 +575,7 @@ uint32_t dc_kernel_boot_cases(void *memory,uint32_t capacity,dc_runtime_check ch
 #endif
 #ifdef DC_LEVEL_PLAY  /* each frame held to its target blanks (level_draw.c, AI-assisted) */
          {void dc_level_pace(void);dc_level_pace();}
+         {void dc_vmu_frame(dc_goal_runtime *);dc_vmu_frame(&rt);}
 #endif
          if(rt.error==DC_GOAL_OK && word(&rt,dproc,STATUS)==suspended)++completed;
          else {dc_boot_display_error=rt.error|((uint32_t)dc_goal_sticky_error<<8);dc_boot_display_site=dc_goal_error_site;}

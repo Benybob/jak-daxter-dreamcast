@@ -156,6 +156,7 @@ static uint32_t profile_goal(const dc_goal_runtime *rt,uint32_t pc){
   return rt->resident_base+(uint32_t)(a-(uintptr_t)rt->resident_memory);
  return 0;
 }
+static dc_goal_runtime *profile_rt;
 static void profile_stop(dc_goal_runtime *rt){
  static uint32_t at_goal[PROFILE_SLOTS];static uint16_t slot_of[PROFILE_SLOTS];
  unsigned n=0,i,j;uint32_t record=rt->code_registry_head,walked;enum dc_goal_error prior=rt->error;
@@ -505,6 +506,7 @@ static int draw_frame(dc_goal_runtime *rt){
  {uint32_t n=dc_level_frame_timing.frames++,goal=time_last_end?(uint32_t)(time_frame_start-time_last_end):0;
   if(time_last_end){dc_level_frame_timing.sum_us[12]+=goal;if(goal>dc_level_frame_timing.max_us[12])dc_level_frame_timing.max_us[12]=goal;}
   {uint32_t from=dc_level_time_from,k=n-(from&&n>=from?from:0);static uint32_t walks;
+   profile_rt=rt;
    if(from&&n>=from&&k==TIME_FRAMES-1u&&dc_level_profile.state==1)profile_stop(rt);
    if((!from||n>=from)&&k<TIME_FRAMES){
     dc_level_frame_timing.frame_us[k]=(uint32_t)(time_at-time_frame_start);dc_level_frame_timing.goal_us[k]=goal;
@@ -556,7 +558,14 @@ volatile struct {
 } dc_level_pace_metrics;
 static volatile uint32_t pace_blanks;
 extern volatile uint32_t dc_anim_lod_on,dc_anim_frame;  /* res_native.c */
-static void pace_blank(uint32_t code,void *data){(void)code;(void)data;++pace_blanks;}
+static volatile uint32_t pace_frame_blank;
+/* A game frame that has not ended after 600 blanks (10 s) while the profile
+ * samples: the profile is closed from here, so its GOAL buckets get their
+ * functions' names and a stall shows where it spins (AI-assisted). */
+static void pace_blank(uint32_t code,void *data){
+ (void)code;(void)data;++pace_blanks;
+ if(dc_level_profile.state==1 && profile_rt && pace_frame_blank && pace_blanks-pace_frame_blank>600u)profile_stop(profile_rt);
+}
 void dc_level_pace(void){
  static int ready;static uint32_t last,target=2,over,fits;static uint64_t game_ns;
  uint32_t work,took;uint64_t t0;
@@ -589,6 +598,7 @@ void dc_level_pace(void){
  game_ns+=(uint64_t)(took<8u?took:8u)*16500000u;
  dc_goal_clock_pace(game_ns);
  time_last_end=timer_us_gettime64();  /* the next GOAL frame starts after the wait */
+ pace_frame_blank=pace_blanks;
 }
 int dc_level_draw_finish(void){
  dc_level_draw_metrics.slab_high_water=dc_arena_slab_high_water;dc_level_draw_metrics.slab_failures=dc_arena_slab_failures;

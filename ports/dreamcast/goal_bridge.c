@@ -1670,14 +1670,21 @@ static int process_status_is(dc_goal_runtime *rt,uint32_t process,const char *na
 /* Imports refused with every spawned slot taken (AI-assisted): that thread's
  * process does not run. --dump dc_goal_spawned_full 4 */
 volatile uint32_t dc_goal_spawned_full;
+static uint32_t kernel_stack_base,kernel_stack_bytes;
 static dc_goal_fiber *import_spawned(dc_goal_runtime *rt,uint32_t thread) {
-  const unsigned char *p;uint32_t process,top,length,base,symbol;dc_goal_process_span span;unsigned i;
+  const unsigned char *p;uint32_t process,top,length,base,bytes=32u*1024u,symbol;dc_goal_process_span span;unsigned i;
   enum dc_goal_error prior=rt->error;dc_goal_fiber *f=NULL;
   if(!(p=dc_goal_resolve(rt,thread+4,28)))return NULL;
   memcpy(&process,p,4);memcpy(&top,p+24,4);
   symbol=dc_goal_find(rt,"*fake-scratchpad-stack*");base=symbol?dc_goal_symbol_value(rt,symbol):0;
   rt->error=prior;
-  if(!base || (base&15u) || top!=base+32u*1024u || process<4 || !(p=dc_goal_resolve(rt,process+68,4)))return NULL;
+  /* A process spawned with :stack *kernel-dram-stack* (auto-save, AI-assisted)
+   * runs on the registered DRAM stack, which *kernel-dram-stack* may overshoot
+   * by up to 15 bytes (see reset_and_call). */
+  if(kernel_stack_bytes && top>=kernel_stack_base+kernel_stack_bytes && top-(kernel_stack_base+kernel_stack_bytes)<16u){
+    base=kernel_stack_base;bytes=kernel_stack_bytes;
+  } else if(!base || (base&15u) || top!=base+32u*1024u)return NULL;
+  if(process<4 || !(p=dc_goal_resolve(rt,process+68,4)))return NULL;
   memcpy(&length,p,4);
   if(length>UINT32_MAX-112u)return NULL;
   for(i=0;i<DC_SPAWNED_FIBERS && !f;++i)if(spawned_fibers[i].runtime!=rt || !spawned_fibers[i].thread)f=&spawned_fibers[i];
@@ -1687,7 +1694,7 @@ static dc_goal_fiber *import_spawned(dc_goal_runtime *rt,uint32_t thread) {
     if(!dc_goal_process_span_note(rt,process,length+112u,&span))return NULL;
   }
   rt->error=prior;
-  if(!dc_goal_fiber_init_main(f,rt,process,length+112u,thread,base,32u*1024u)){memset(f,0,sizeof *f);return NULL;}
+  if(!dc_goal_fiber_init_main(f,rt,process,length+112u,thread,base,bytes)){memset(f,0,sizeof *f);return NULL;}
   if(!dc_goal_register_thread_fiber(rt,f)){memset(f,0,sizeof *f);return NULL;}
   return f;
 }
@@ -1885,7 +1892,6 @@ static uint64_t enter_state_code(uint64_t code,uint64_t a0,uint64_t a1,uint64_t 
  * backup). A temporary thread's original in-stack structure stays below the
  * span used. Same explicit binding protocol as thread_resume. */
 /* The original post-hook stack: *kernel-dram-stack*, a caller-owned span. */
-static uint32_t kernel_stack_base,kernel_stack_bytes;
 int dc_goal_register_kernel_stack(dc_goal_runtime *rt,uint32_t base,uint32_t bytes) {
   if(!rt || active_runtime!=rt || dc_goal_fiber_current() || (base&15u) || (bytes&15u) || bytes<4096u ||
      bytes>UINT32_MAX-base || (bytes && !dc_goal_resolve(rt,base,bytes))) {

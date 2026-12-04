@@ -4124,3 +4124,72 @@ Every continue point, frame 560 (play ELF), against the last section.
 
 All fifteen: no mismatches, nothing missing; kernel (90 and 532), arena, jak
 and level suites pass.
+
+### VMU saves and the retail boot message (2026-12-03)
+
+AI-assisted. The memory-card calls (`mc-run`, `mc-save`, `mc-load`,
+`mc-check-result`, `mc-get-slot-info` and the format/create stubs) are now
+natives in `vmu_save.c` that save to the VMU in the first controller.
+These calls run on a worker thread, and the game polls them as it polls the PS2 card.
+
+- **File:** each slot is a VMU file `JAKDAXTER_1` to `_4`. It has a VMS
+  header, an orb icon, and the description "Jak and Daxter - save N".
+- **Payload:** magic `JKDC`, a version, a save count and a 64-byte summary
+  (for the slot list), then the 64 KB save image packed with a small LZ
+  coder. A fresh beach save packs from 65,536 to 2,094 bytes. That makes a
+  3,072-byte file of 6 blocks, so four slots fit in 24 of the VMU's 200
+  blocks.
+- **Errors:** a load checks the card checksum. A bad or missing file gives
+  the game's own read-error or no-save result, and a full card gives
+  no-space.
+
+Fixes found while testing a save and restore in Flycast (save at frame 300,
+restore at 550, run to 900):
+
+- **Saves never ran.** A process spawned from C on `*kernel-dram-stack*`
+  stayed waiting-to-run, because `import_spawned` (`goal_bridge.c`) only
+  accepted the process stacks. It now accepts the kernel stack as well.
+- **game-save allocation.** A game-save is 247 KB on PS2, more than the
+  Dreamcast's 192 KB spool heap, so `new` caps it at 64 KB (the save itself
+  is 7,024 bytes).
+- **`*kernel-boot-message*` was never set.** The PC kernel sets it to
+  `'play`, but the Dreamcast build left it unset, so the game took its
+  demo-disc branches: a pause menu with no save or load, a reset to
+  `demo-start`, and the demo crates, sage and muse. The play ELF now sets it
+  to `'play`.
+- **Restore went to the title.** Retail restores reset to "title-start"
+  before the save's continue point, and the title level is not on the disc.
+  A wrapper on `game-info initialize!` passes the save's own continue point
+  instead.
+
+The restored game respawns Jak at the saved continue point, with no stall.
+The VMU file was checked offline: it unpacks and its checksum matches.
+Counters: `dc_vmu_stats` (scans, saves, loads, last result, raw, packed,
+file bytes, ms).
+
+Every continue point, frame 560 (play ELF), against the last section. The
+frames are 0.1 to 0.7 ms slower. The checks are 7,242 of 7,242; the two new
+ones are the VMU install and the boot message. The C heap low water is
+200 bytes lower, for the VMU state.
+
+| level | frame ms | was | C heap low water |
+|---|---|---|---|
+| beach-start | 27.0 | 26.8 | 111,992 |
+| jungle-start | 78.9 | 78.8 | 102,056 |
+| misty-start | 53.5 | 53.5 | 111,320 |
+| firecanyon-start | 29.2 | 29.1 | 111,992 |
+| village2-start | 57.5 | 57.3 | 111,992 |
+| sunken-start | 72.9 | 72.5 | 111,120 |
+| swamp-start | 38.5 | 38.3 | 111,992 |
+| rolling-start | 27.6 | 27.4 | 111,992 |
+| ogre-start | 35.1 | 35.0 | 111,992 |
+| village3-start | 57.9 | 57.5 | 111,992 |
+| snow-start | 39.0 | 38.8 | 106,384 |
+| robocave-start | 83.7 | 83.0 | 111,992 |
+| lavatube-start | 34.8 | 34.6 | 111,992 |
+| citadel-start | 67.0 | 66.3 | 111,992 |
+| finalboss-start | 27.2 | 27.2 | 109,592 |
+
+All fifteen: no mismatches, nothing missing; kernel (90 and 532), arena, jak
+and level suites pass. The engine plan that follows from here is in
+`DC_ENGINE_PLAN.md`.

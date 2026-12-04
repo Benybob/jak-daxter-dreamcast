@@ -60,6 +60,7 @@ local TIMEFROM,TIMEADDR=TIME_FROM,TIME_ADDR
 local FOCUS,FOCUSADDR=FOCUS_NAME,FOCUS_ADDR
 local CALLERS,CALLERSADDR=CALLER_RANGES,CALLERS_ADDR
 local SHOTS=SHOT_FRAMES
+local POKES,poked=POKE_LIST,false
 local shot={}
 local function capture(name)
   local control=flycast.memory.read32(0xa05f8044)
@@ -96,6 +97,7 @@ local function vblank()
   local s=flycast.memory.read32(BACKEND+8)
   if s==2 or s==3 then after=after+1; if after==4 then save('done') end; return end
   if f==lastf then still=still+1 else lastf=f; still=0 end
+  if f>0 and not poked then poked=true; for _,p in ipairs(POKES) do flycast.memory.write32(p[1],p[2]) end end
   if TIMEFROM>0 and f>0 and not timeset then timeset=true; flycast.memory.write32(TIMEADDR,TIMEFROM)
     for i=1,#FOCUS do flycast.memory.write8(FOCUSADDR+i-1,FOCUS:byte(i)) end
     for i,r in ipairs(CALLERS) do flycast.memory.write32(CALLERSADDR+8*(i-1),r[1]); flycast.memory.write32(CALLERSADDR+8*(i-1)+4,r[2]) end end
@@ -269,6 +271,8 @@ def main():
                         help='write this word to trace.txt at every new game frame')
     parser.add_argument('--audio', action='store_true',
                         help="capture what Flycast plays to sdlaudio.raw (SDL's disk driver: 16-bit stereo 44.1 kHz)")
+    parser.add_argument('--poke', nargs=2, action='append', default=[], metavar=('SYMBOL[:OFFSET]', 'VALUE'),
+                        help='write a 32-bit word once the game counts frames')
     parser.add_argument('--dump', nargs=2, action='append', default=[], metavar=('SYMBOL', 'BYTES'))
     parser.add_argument('--time-from', type=int, default=0,
                         help='draw frame where dc_level_frame_timing starts; prints its report')
@@ -326,6 +330,7 @@ def main():
            .replace('TIME_FROM', str(args.time_from))
            .replace('FOCUS_NAME', json.dumps(args.focus[:19]))
            .replace('CALLER_RANGES', '{' + ','.join('{%d,%d}' % (table[f][0], table[f][0] + table[f][1]) for f in args.caller_of[:8]) + '}')
+           .replace('POKE_LIST', '{' + ','.join('{%d,%d}' % (table[p.split(':')[0]][0] + int(p.split(':')[1] if ':' in p else 0), int(v, 0)) for p, v in args.poke) + '}')
            .replace('SHOT_FRAMES', '{' + ','.join(str(n) for n in args.shot) + '}')
            .replace('CALLERS_ADDR', str(table.get('dc_level_profile_callers', (0, 0))[0]))
            .replace('FOCUS_ADDR', str(table.get('dc_goal_profile_focus', (0, 0))[0]))
