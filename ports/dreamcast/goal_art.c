@@ -200,9 +200,13 @@ done:
  * heap). object_at is the file offset of its 16-byte v4 header, object_bytes its
  * DGO size. Any root type; forward types interned. *data_bytes is the linked
  * data's size: the object occupies [dest, dest+*data_bytes). Runs no GOAL code. */
+/* Bumped on every v4 object linked (AI-assisted): data cached from level
+ * objects (collide_cache.cpp's fragment boxes) is stale after it changes. */
+volatile uint32_t dc_goal_link_generation;
 int dc_goal_link_v4_at(dc_goal_runtime *rt,FILE *f,uint32_t object_at,uint32_t object_bytes,
                        uint32_t dest,uint32_t *data_bytes){
   unsigned char v4[16],*data;art_row row;dc_goal_art_result result;uint32_t tail,end;
+  ++dc_goal_link_generation;
   if(data_bytes)*data_bytes=0;
   if(!rt || !f || !data_bytes || (dest&15u))return fail(rt,DC_GOAL_BAD_ARGUMENT);
   if(rt->error!=DC_GOAL_OK)return 0;

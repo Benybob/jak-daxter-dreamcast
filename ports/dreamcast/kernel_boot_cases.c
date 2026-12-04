@@ -639,7 +639,9 @@ uint32_t dc_kernel_boot_cases(void *memory,uint32_t capacity,dc_runtime_check ch
         CHECK(dc_spblock_native[1],1,"sp-process-block updates particles in place");}
        {extern volatile uint32_t dc_m32_native[3];  /* collide_cache.cpp, SH-4 */
         CHECK(!dc_m32_native[0]||dc_m32_native[1]>=64u,1,"the C collide-cache method 32, once called, was compared with the translation");
-        CHECK(dc_m32_native[2],0,"the C collide-cache method 32 matches the translation");}
+        CHECK(dc_m32_native[2],0,"the C collide-cache method 32 matches the translation");
+       {extern volatile uint32_t dc_m32_fused[3];  /* collide_cache.cpp: the upload and unpack in one pass */
+        CHECK(dc_m32_fused[2],0,"the fused fragment upload and unpack matches the two steps");}}
        {extern volatile uint32_t dc_sp2d_checked,dc_sp2d_mismatches;  /* sparticle.cpp, SH-4 */
         CHECK(dc_sp2d_checked>=16u,1,"the C particle block loop was compared with the translation");
         CHECK(dc_sp2d_mismatches,0,"the C particle block loop matches the translation");}

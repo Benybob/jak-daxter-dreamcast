@@ -19,11 +19,60 @@ void vlqi(Mips2C::ExecutionContext* c, int reg) {
 }
 }  // namespace
 
+#if defined(__sh__) && defined(DC_MIPS2C_LEVEL)
+/* Deferred fragment unpacks (AI-assisted). fill-from-background uploads each
+ * fragment (__pc-upload-collide-frag), unpacks it to the scratchpad (method 32)
+ * and imports it (method 26, 27 or 28), in that order. The upload waits until
+ * method 32 needs it, and method 32, for a fragment without a matrix whose
+ * vertex box it has seen, waits until the import needs it: method 26 skips a
+ * fragment whose box misses its query box without either being done. Every
+ * other entry point in this file first does whatever is waiting
+ * (m32_settle), so they see what the translation leaves. The box is of the
+ * fragment's own vertices (the first vertex-count), recorded on its first
+ * unpack and kept until a level object is linked (dc_goal_link_generation).
+ * dc_m32_defer: deferred, skipped without an unpack, unpacked after all. */
+extern "C" {
+extern volatile uint32_t dc_goal_link_generation;
+volatile u32 dc_m32_defer[3];
+}
+namespace Mips2C::jak1 {
+namespace m32_defer {
+static u32 up_src, up_qw, un_frag, un_out;
+static bool up_pending, un_pending;
+static void upload(u32 src, int qw_to_write) {
+  const u16* data_in = (const u16*)(g_ee_main_mem + src);
+  int in_idx = 0, out_idx = 0;
+  ASSERT(qw_to_write <= 128);
+  while (out_idx < qw_to_write * 4) {
+    vu0_buffer[out_idx++] = 0x4d000000 + data_in[in_idx++];
+    vu0_buffer[out_idx++] = 0x4d000000 + data_in[in_idx++];
+    vu0_buffer[out_idx++] = 0x4d000000 + data_in[in_idx++];
+    vu0_buffer[out_idx++] = 0x3f800000;
+  }
+}
+static inline void upload_now() {
+  if (up_pending) { up_pending = false; upload(up_src, (int)up_qw); }
+}
+static void unpack_now();  /* after method 32's m32_frag */
+static inline void settle() {
+  if (un_pending) unpack_now();
+  upload_now();
+}
+}  // namespace m32_defer
+}  // namespace Mips2C::jak1
+#define M32_SETTLE() ::Mips2C::jak1::m32_defer::settle()
+#else
+#define M32_SETTLE() ((void)0)
+#endif
+
 namespace Mips2C::jak1 {
 
 namespace pc_upload_collide_frag {
 u64 execute(void* ctxt) {
   auto* c = (ExecutionContext*)ctxt;
+#if defined(__sh__) && defined(DC_MIPS2C_LEVEL)
+  M32_SETTLE();
+#endif
   // vif init is
   // #x30000000 = STROW
   // #x4d000000 ROW x
@@ -61,18 +110,15 @@ u64 execute(void* ctxt) {
 
 #if defined(__sh__) && defined(DC_MIPS2C_LEVEL)
 extern "C" void dc_mips2c_direct(const char* name, bool (*direct)(const u64*, u64*));
-/* The same unpack from its arguments, for dc_run's direct path (AI-assisted). */
+/* dc_run's direct path (AI-assisted): the upload is left for method 32 to do
+ * (m32_defer above). A fragment still waiting is unpacked first. */
 static bool direct(const u64* args, u64* result) {
-  const int qw_to_write = (int)(s64)args[2];
-  const u16* data_in = (const u16*)(g_ee_main_mem + args[0]);
-  int in_idx = 0, out_idx = 0;
-  ASSERT(qw_to_write <= 128);
-  while (out_idx < qw_to_write * 4) {
-    vu0_buffer[out_idx++] = 0x4d000000 + data_in[in_idx++];
-    vu0_buffer[out_idx++] = 0x4d000000 + data_in[in_idx++];
-    vu0_buffer[out_idx++] = 0x4d000000 + data_in[in_idx++];
-    vu0_buffer[out_idx++] = 0x3f800000;
-  }
+  using namespace m32_defer;
+  if (un_pending) unpack_now();
+  up_src = (u32)args[0];
+  up_qw = (u32)(s64)args[2];
+  ASSERT((s64)args[2] <= 128);
+  up_pending = true;
   *result = 0;
   return true;
 }
@@ -132,6 +178,27 @@ u32 m32_box_at;
 s32 m32_lo[3], m32_hi[3];
 /* Writes the vertices to out; returns the bytes written and vi1's end value. */
 static u32 m32_frag(u32 frag, u32 inst, bool matrix, u8* out, u32* vi1_end);
+/* Vertex boxes of fragments without a matrix, by fragment (m32_defer). */
+struct M32Box { u32 frag, generation; s32 lo[3], hi[3]; };
+static M32Box m32_boxes[128];
+static inline M32Box& m32_box_slot(u32 frag) { return m32_boxes[(frag >> 4) & 127]; }
+/* The box of the first n vertices just written to out (their int words). */
+static void m32_box_store(u32 frag, const u8* out) {
+  const u32 n = *(const u8*)(uintptr_t)(frag + 24);
+  if (!n) return;
+  M32Box& b = m32_box_slot(frag);
+  s32 lo[3] = {0x7fffffff, 0x7fffffff, 0x7fffffff}, hi[3] = {-0x7fffffff - 1, -0x7fffffff - 1, -0x7fffffff - 1};
+  for (u32 v = 0; v < n; ++v) {
+    const s32* w = (const s32*)__builtin_assume_aligned(out + 32 * v, 16);
+    for (int k = 0; k < 3; ++k) {
+      if (w[k] < lo[k]) lo[k] = w[k];
+      if (w[k] > hi[k]) hi[k] = w[k];
+    }
+  }
+  b.frag = frag;
+  b.generation = dc_goal_link_generation;
+  for (int k = 0; k < 3; ++k) { b.lo[k] = lo[k]; b.hi[k] = hi[k]; }
+}
 static u32 m32_run(ExecutionContext* c, u8* out, u32* vi1_end) {
   return m32_frag(c->gprs[a1].du32[0], c->gprs[a2].du32[0], c->sgpr64(a2) != c->sgpr64(s7), out, vi1_end);
 }
@@ -241,6 +308,98 @@ static u32 m32_frag(u32 frag, u32 inst, bool matrix, u8* out, u32* vi1_end) {
   m32_hi[0] = hi0; m32_hi[1] = hi1; m32_hi[2] = hi2;
   return 32 * count;
 }
+/* m32_frag without a matrix, reading the fragment's packed vertices directly
+ * (AI-assisted): a vertex's words are 0x4d000000 plus each 16-bit value and
+ * 1.0, as __pc-upload-collide-frag would leave them in vu0_buffer, then the
+ * same operations as m32_frag. The vertices past vertex-count that fill out
+ * the last group of 8 come from vu0_buffer as before; vu0_buffer itself is no
+ * longer written, so those (which no triangle uses) can differ from the
+ * translation's. Records the fragment's box (m32_defer) on the way. */
+static u32 m32_fused(u32 frag, u32 src, u8* out, u32* vi1_end);
+}  // namespace method_32_collide_cache
+}  // namespace Mips2C::jak1
+/* The fused unpack: calls, checked, mismatches. Its first 256 calls also do
+ * the upload and m32_frag and compare every byte written. */
+extern "C" { volatile u32 dc_m32_fused[3]; }
+namespace Mips2C::jak1 {
+namespace method_32_collide_cache {
+static u32 m32_fused_unchecked(u32 frag, u32 src, u8* out, u32* vi1_end);
+static u32 m32_fused(u32 frag, u32 src, u8* out, u32* vi1_end) {
+  ++dc_m32_fused[0];
+  if (dc_m32_fused[1] >= 256u) return m32_fused_unchecked(frag, src, out, vi1_end);
+  ++dc_m32_fused[1];
+  u32 vi_ref;
+  m32_defer::upload(src, *(const u8*)(uintptr_t)(frag + 24));
+  const u32 bytes = m32_frag(frag, 0, false, m32_mine, &vi_ref);
+  const u32 got = m32_fused_unchecked(frag, src, out, vi1_end);
+  if (got != bytes || vi_ref != *vi1_end || __builtin_memcmp(out, m32_mine, bytes)) ++dc_m32_fused[2];
+  return got;
+}
+static u32 m32_fused_unchecked(u32 frag, u32 src, u8* out, u32* vi1_end) {
+  const u32 n = *(const u8*)(uintptr_t)(frag + 24);
+  float off[3];
+  _Pragma("GCC unroll 3")
+  for (int i = 0; i < 3; ++i) off[i] = 134217728.f - (float)m32_w(frag + 12 + 4 * i);
+  const u32 groups = n > 8 ? (n + 7) / 8 : 1, count = 8 * groups;
+  *vi1_end = count;
+  typedef float __attribute__((may_alias)) af;
+  typedef s32 __attribute__((may_alias)) aw;
+  s32 lo0 = 0x7fffffff, lo1 = 0x7fffffff, lo2 = 0x7fffffff, hi0 = -0x7fffffff - 1, hi1 = hi0, hi2 = hi0;
+  u8* o = out;
+  auto put = [&](float x, float y, float z, float w) __attribute__((always_inline)) {
+    const s32 ix = (s32)x, iy = (s32)y, iz = (s32)z, iw = (s32)w;
+    aw* const wo = (aw*)(void*)o;
+    wo[0] = ix; wo[1] = iy; wo[2] = iz; wo[3] = iw;
+    o += 32;
+    u8* fp = o;
+    __asm__ __volatile__("fmov.s %1,@-%0\n\tfmov.s %2,@-%0\n\tfmov.s %3,@-%0\n\tfmov.s %4,@-%0"
+                         : "+r"(fp)
+                         : "f"(w), "f"(z), "f"(y), "f"(x)
+                         : "memory");
+    if (ix < lo0) lo0 = ix;
+    if (ix > hi0) hi0 = ix;
+    if (iy < lo1) lo1 = iy;
+    if (iy > hi1) hi1 = iy;
+    if (iz < lo2) lo2 = iz;
+    if (iz > hi2) hi2 = iz;
+  };
+  const u16* sp = (const u16*)(g_ee_main_mem + src);
+  for (u32 v = 0; v < n; ++v) {
+    u32 b0 = 0x4d000000u + *sp++, b1 = 0x4d000000u + *sp++, b2 = 0x4d000000u + *sp++;
+    float f0, f1, f2;
+    __builtin_memcpy(&f0, &b0, 4);
+    __builtin_memcpy(&f1, &b1, 4);
+    __builtin_memcpy(&f2, &b2, 4);
+    put(f0 - off[0], f1 - off[1], f2 - off[2], 1.f);
+  }
+  if (n) {
+    M32Box& b = m32_box_slot(frag);
+    b.frag = frag;
+    b.generation = dc_goal_link_generation;
+    b.lo[0] = lo0; b.lo[1] = lo1; b.lo[2] = lo2;
+    b.hi[0] = hi0; b.hi[1] = hi1; b.hi[2] = hi2;
+  }
+  const af* ip = (const af*)vu0_buffer + 4 * n;
+  for (u32 v = n; v < count; ++v, ip += 4) put(ip[0] - off[0], ip[1] - off[1], ip[2] - off[2], ip[3]);
+  m32_box_at = (u32)(uintptr_t)out;
+  m32_lo[0] = lo0; m32_lo[1] = lo1; m32_lo[2] = lo2;
+  m32_hi[0] = hi0; m32_hi[1] = hi1; m32_hi[2] = hi2;
+  return 32 * count;
+}
+}  // namespace method_32_collide_cache
+namespace m32_defer {
+static void unpack_now() {
+  u32 vi1_end;
+  un_pending = false;
+  ++dc_m32_defer[2];
+  if (up_pending) {
+    up_pending = false;
+    method_32_collide_cache::m32_fused(un_frag, up_src, (u8*)(uintptr_t)un_out, &vi1_end);
+  } else
+    method_32_collide_cache::m32_frag(un_frag, 0, false, (u8*)(uintptr_t)un_out, &vi1_end);
+}
+}  // namespace m32_defer
+namespace method_32_collide_cache {
 #endif
 
 u64 execute(void* ctxt) {
@@ -251,6 +410,7 @@ u64 execute(void* ctxt) {
   u32 m32_bytes = 0, m32_vi1 = 0;
   bool m32_checking = false;
   ASSERT(c->sgpr64(a3) == 0);
+  M32_SETTLE();
   ++dc_m32_native[0];
   {
     u8* const spad = (u8*)(uintptr_t)*(const u32*)cache.fake_scratchpad_data;
@@ -700,10 +860,37 @@ u64 execute(void* ctxt) {
  * instance or #f, a3 zero. */
 extern "C" u32 dc_mips2c_s7(void);
 static bool direct(const u64* args, u64* result) {
+  using namespace m32_defer;
   if (dc_m32_native[1] < M32_CHECKED || args[3] != 0) return false;
+  if (un_pending) unpack_now();
   ++dc_m32_native[0];
-  m32_frag((u32)args[1], (u32)args[2], args[2] != (u64)dc_mips2c_s7(),
-           (u8*)(uintptr_t)*(const u32*)cache.fake_scratchpad_data, &vi1);
+  const u32 frag = (u32)args[1];
+  const bool matrix = args[2] != (u64)dc_mips2c_s7();
+  u8* const out = (u8*)(uintptr_t)*(const u32*)cache.fake_scratchpad_data;
+  if (!matrix && up_pending && up_src == *(const u32*)(uintptr_t)frag) {
+    const M32Box& b = m32_box_slot(frag);
+    if (b.frag == frag && b.generation == dc_goal_link_generation) {
+      /* what m32_frag leaves for method 26, without the vertices */
+      const u32 n = *(const u8*)(uintptr_t)(frag + 24);
+      vi1 = 8 * (n > 8 ? (n + 7) / 8 : 1);
+      m32_box_at = (u32)(uintptr_t)out;
+      for (int k = 0; k < 3; ++k) { m32_lo[k] = b.lo[k]; m32_hi[k] = b.hi[k]; }
+      un_frag = frag;
+      un_out = (u32)(uintptr_t)out;
+      un_pending = true;
+      ++dc_m32_defer[0];
+      *result = 0;
+      return true;
+    }
+  }
+  if (!matrix && up_pending && up_src == *(const u32*)(uintptr_t)frag) {
+    up_pending = false;
+    m32_fused(frag, up_src, out, &vi1);
+  } else {
+    upload_now();
+    m32_frag(frag, (u32)args[2], matrix, out, &vi1);
+    if (!matrix) m32_box_store(frag, out);
+  }
   *result = 0;
   return true;
 }
@@ -886,11 +1073,11 @@ struct Cache {
  * no ExecutionContext. a0 the collide-cache, a1 the fragment's mesh. A cache
  * already past the maximum takes the execute, which prints. */
 static bool direct(const u64* args, u64* result) {
-  if (dc_m26_checked < 64) return false;
+  if (dc_m26_checked < 64) { M32_SETTLE(); return false; }
   const u32 cc = (u32)args[0], mesh = (u32)args[1], max = *max_tri_count;
   u32 first, spad;
   __builtin_memcpy(&first, (const void*)(uintptr_t)cc, 4);
-  if ((s32)(max - first) < 0) return false;
+  if ((s32)(max - first) < 0) { M32_SETTLE(); return false; }
   s32 lo[4], hi[4];
   __builtin_memcpy(lo, (const void*)(uintptr_t)(cc + 60), 16);
   __builtin_memcpy(hi, (const void*)(uintptr_t)(cc + 76), 16);
@@ -902,9 +1089,19 @@ static bool direct(const u64* args, u64* result) {
   u32 n;
   using method_32_collide_cache::m32_lo;
   using method_32_collide_cache::m32_hi;
-  if (method_32_collide_cache::m32_box_at == spad &&
+  const bool misses = method_32_collide_cache::m32_box_at == spad &&
       (m32_lo[0] > hi[0] || lo[0] > m32_hi[0] || m32_lo[1] > hi[1] || lo[1] > m32_hi[1] ||
-       m32_lo[2] > hi[2] || lo[2] > m32_hi[2])) {
+       m32_lo[2] > hi[2] || lo[2] > m32_hi[2]);
+  /* A deferred fragment (m32_defer) is unpacked unless this skip is not checked. */
+  if (m32_defer::un_pending) {
+    if (misses && dc_m26_skip[1] >= 256u) {
+      m32_defer::un_pending = false;
+      m32_defer::up_pending = false;
+      ++dc_m32_defer[1];
+    } else
+      m32_defer::unpack_now();
+  }
+  if (misses) {
     n = first;
     ++dc_m26_skip[0];
     if (dc_m26_skip[1] < 256u) {
@@ -923,6 +1120,7 @@ static bool direct(const u64* args, u64* result) {
 
 
 u64 execute(void* ctxt) {
+  M32_SETTLE();  /* m32_defer: what is waiting is done first */
   auto* c = (ExecutionContext*)ctxt;
   bool bc = false;
   [[maybe_unused]] u32 call_addr = 0;
@@ -1239,6 +1437,7 @@ struct Cache {
 } cache;
 
 u64 execute(void* ctxt) {
+  M32_SETTLE();  /* m32_defer: what is waiting is done first */
   auto* c = (ExecutionContext*)ctxt;
   bool bc = false;
   [[maybe_unused]] u32 call_addr = 0;
@@ -1537,6 +1736,7 @@ struct Cache {
  * the execute's own native path, as method 26's direct entry. Anything else
  * (another method 29, a full cache) takes the execute. */
 static bool direct(const u64* args, u64* result) {
+  M32_SETTLE();  /* m32_defer: what is waiting is done first */
   static u32 m29_entry;
   if (dc_m27_checked < 64) return false;
   if (!m29_entry) m29_entry = dc_mips2c_find("(method 29 collide-cache)");
@@ -1578,6 +1778,7 @@ static bool direct(const u64* args, u64* result) {
 #endif
 
 u64 execute(void* ctxt) {
+  M32_SETTLE();  /* m32_defer: what is waiting is done first */
   auto* c = (ExecutionContext*)ctxt;
   bool bc = false;
   u32 call_addr = 0;
@@ -1914,6 +2115,7 @@ bool native(u32 mesh) {
   return true;
 }
 static bool direct(const u64* args, u64* result) {
+  M32_SETTLE();  /* m32_defer: what is waiting is done first */
   if (!native((u32)args[1])) return false;
   *result = 0;
   return true;
@@ -1921,6 +2123,7 @@ static bool direct(const u64* args, u64* result) {
 #endif
 
 u64 execute(void* ctxt) {
+  M32_SETTLE();  /* m32_defer: what is waiting is done first */
   auto* c = (ExecutionContext*)ctxt;
   bool bc = false;
   // u32 call_addr = 0;
@@ -2131,6 +2334,7 @@ struct Cache {
 } cache;
 
 u64 execute(void* ctxt) {
+  M32_SETTLE();  /* m32_defer: what is waiting is done first */
   auto* c = (ExecutionContext*)ctxt;
   bool bc = false;
   u32 call_addr = 0;
@@ -2377,6 +2581,7 @@ struct Cache {
 } cache;
 
 u64 execute(void* ctxt) {
+  M32_SETTLE();  /* m32_defer: what is waiting is done first */
   auto* c = (ExecutionContext*)ctxt;
   bool bc = false;
   u32 call_addr = 0;
@@ -2623,6 +2828,7 @@ struct Cache {
 } cache;
 
 u64 execute(void* ctxt) {
+  M32_SETTLE();  /* m32_defer: what is waiting is done first */
   auto* c = (ExecutionContext*)ctxt;
   bool bc = false;
   u32 call_addr = 0;
@@ -2864,6 +3070,7 @@ void link() {
 namespace Mips2C::jak1 {
 namespace method_30_collide_cache {
 u64 execute(void* ctxt) {
+  M32_SETTLE();  /* m32_defer: what is waiting is done first */
   auto* c = (ExecutionContext*)ctxt;
   bool bc = false;
   // u32 call_addr = 0;
@@ -3070,6 +3277,7 @@ struct Cache {
 } cache;
 
 u64 execute(void* ctxt) {
+  M32_SETTLE();  /* m32_defer: what is waiting is done first */
   auto* c = (ExecutionContext*)ctxt;
   bool bc = false;
   u32 call_addr = 0;
@@ -3258,6 +3466,7 @@ struct Cache {
 } cache;
 
 u64 execute(void* ctxt) {
+  M32_SETTLE();  /* m32_defer: what is waiting is done first */
   auto* c = (ExecutionContext*)ctxt;
   bool bc = false;
   u32 call_addr = 0;
@@ -3466,6 +3675,7 @@ void link() {
 namespace Mips2C::jak1 {
 namespace method_10_collide_puss_work {
 u64 execute(void* ctxt) {
+  M32_SETTLE();  /* m32_defer: what is waiting is done first */
   auto* c = (ExecutionContext*)ctxt;
   bool bc = false;
   // u32 call_addr = 0;
@@ -3639,6 +3849,7 @@ struct Cache {
 } cache;
 
 u64 execute(void* ctxt) {
+  M32_SETTLE();  /* m32_defer: what is waiting is done first */
   auto* c = (ExecutionContext*)ctxt;
   bool bc = false;
   u32 call_addr = 0;

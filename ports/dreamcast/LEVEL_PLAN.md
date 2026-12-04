@@ -4250,3 +4250,60 @@ Every continue point, frame 560 (play ELF), against the last section:
 
 All fifteen: no mismatches, nothing missing; kernel (90 and 532), arena, jak
 and level suites pass. The test ELFs keep every check.
+
+### Collision fragments: unpack skipped when the box misses, upload fused (2026-12-04)
+
+AI-assisted. First step of the native collision core (A2 in
+`DC_ENGINE_PLAN.md`). `fill-from-background` uploads each fragment near a
+query (`__pc-upload-collide-frag`), unpacks it to the scratchpad (method 32)
+and imports it (method 26, 27 or 28). Robot Cave does this about 178 times a
+frame, for 20 to 60 distinct fragments.
+
+- **Skipped unpacks.** A fragment without an instance matrix keeps a box of
+  its own vertices from its first unpack (128 entries by address, emptied
+  whenever a level object is linked: `dc_goal_link_generation` in
+  `goal_art.c`). On a later unpack the upload and the unpack wait; method 26
+  skips the fragment when that box misses its query box, as it already did
+  after unpacking. Any other entry point in `collide_cache.cpp` first does
+  what is waiting, so methods 27 and 28 see what the translation leaves. In
+  Robot Cave about a quarter of the unpacks (26,537 of 100,133) are now
+  never done. A run that walked every skipped fragment found no difference
+  (30,390 skips); the first 256 skips of every run are still walked and
+  compared.
+- **Upload and unpack in one pass.** A fragment without a matrix is unpacked
+  straight from its packed 16-bit vertices, without going through
+  `vu0_buffer`: the same words (0x4d000000 plus each value, and 1.0) and the
+  same operations as `m32_frag`. The vertices past vertex-count that round
+  out the last group of eight still come from `vu0_buffer`, which is no
+  longer written, so they can differ from the translation's; no triangle
+  uses them. The first 256 calls of every run also do the two steps and
+  compare every byte (`dc_m32_fused`; a new level-suite check, now 2,780).
+
+Robot Cave: 74.0 to 72.0 ms a frame; the unpack went from 5.3% of the frame
+to 3.0%. Jungle's C heap low water is 4.9 KB lower (the box table is 4 KB of
+static data); the other levels' rose by about 3 KB.
+
+Every continue point, frame 560 (play ELF), against the last section:
+
+| level | frame ms | was | C heap low water |
+|---|---|---|---|
+| beach-start | 24.6 | 24.8 | 114,408 |
+| jungle-start | 73.6 | 73.5 | 96,584 |
+| misty-start | 47.0 | 47.5 | 113,720 |
+| firecanyon-start | 27.9 | 28.1 | 114,408 |
+| village2-start | 51.4 | 51.8 | 114,408 |
+| sunken-start | 62.9 | 63.7 | 111,608 |
+| swamp-start | 34.6 | 35.1 | 114,408 |
+| rolling-start | 25.1 | 25.2 | 114,408 |
+| ogre-start | 29.0 | 29.1 | 114,408 |
+| village3-start | 50.2 | 50.7 | 114,408 |
+| snow-start | 36.0 | 36.6 | 108,776 |
+| robocave-start | 72.0 | 74.0 | 114,408 |
+| lavatube-start | 30.6 | 30.8 | 114,408 |
+| citadel-start | 56.3 | 56.3 | 114,408 |
+| finalboss-start | 26.0 | 26.1 | 111,944 |
+
+All fifteen: no mismatches, nothing missing; kernel (90 and 532), arena, jak
+and level (2,780) suites pass. Robot Cave's play checks are 7,242 of 7,242.
+The frame-500 shot differs from earlier runs only in the particle area, by
+about as much as earlier runs differ from each other.
