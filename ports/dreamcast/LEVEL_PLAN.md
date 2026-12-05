@@ -4494,3 +4494,24 @@ The typical heap low water is 2,048 bytes lower (112,360 before): the larger
 code. Still going through `dc_run`'s full context in Robot Cave, per frame:
 collide-do-primitives about 98 calls, particle-adgif 76, sp-launch-particles-var
 62, sp-process-block-2d 31, collide-cache method 28 13.
+
+### The rest of dc_run's callers: measured, dropped (2026-12-05)
+
+Two exact changes, neither measurable in Robot Cave (logic 39.5 ms with each):
+
+- **collide-do-primitives in C** (its six callees called as the jalr calls
+  them; 256 calls compared, no mismatch). Its own time went from about 0.32% to
+  0.14% of samples, and dc_run from 2.85% to 2.66%: about 0.15 ms, inside the
+  run-to-run noise.
+- **dc_run split** so that calls ending in a C version or a rejection (about
+  2,000 a frame) skip the context path's 1.4 KB frame and register saves. The
+  samples moved (dc_run 1.46%, the cspace path 1.13%, the context path 0.19%)
+  but their sum and the frame did not: dc_run's cost is its number of calls
+  (in Flycast, block entries), not its frame.
+
+The other translated functions still taking the full context in Robot Cave
+(particle-adgif 76 calls a frame, sp-launch-particles-var 62,
+sp-process-block-2d 31, method 28 13) are each fewer calls than
+collide-do-primitives, so were not tried. Fewer calls, not cheaper ones, is
+what would move dc_run: for example m9_native calling the sphere-triangle test
+without going through dc_run.
