@@ -490,9 +490,180 @@ end_of_function:
   return c->gprs[v0].du64[0];
 }
 
+#if defined(__sh__) && defined(DC_MIPS2C_LEVEL)
+/* The function in C (AI-assisted): the translation's float operations in its
+ * order, with no ExecutionContext, for the lanes that reach a result. a0 the sphere's centre, a1 the
+ * move, a2 the radius, a3 the triangle (three vertices), t0 the hit point, t1
+ * the normal. An edge or corner hit still goes through collide-do-primitives,
+ * called as the translation's jalr calls it.
+ * Its first 256 calls also run the translation and compare the result and the
+ * 32 bytes it writes (dc_msti_native: calls, checked, mismatches). */
+}  // namespace moving_sphere_triangle_intersect
+}  // namespace Mips2C::jak1
+extern "C" {
+volatile u32 dc_msti_native[3];
+void dc_mips2c_direct(const char* name, bool (*direct)(const u64*, u64*));
+int dc_mips2c_index(const char* name);
+u64 dc_mips2c_run(unsigned index, const u64* args);
+u64 dc_mips2c_run_translated(unsigned index, const u64* args);
+}
+namespace Mips2C::jak1 {
+namespace moving_sphere_triangle_intersect {
+static int msti_index = -1, msti_prims = -1;
+typedef float __attribute__((may_alias)) msti_f;
+static inline u32 msti_bits(float f) { u32 b; __builtin_memcpy(&b, &f, 4); return b; }
+static inline void msti_load(float* d, u32 addr) {
+  const msti_f* s = (const msti_f*)__builtin_assume_aligned((const void*)(uintptr_t)addr, 16);
+  d[0] = s[0]; d[1] = s[1]; d[2] = s[2]; d[3] = s[3];
+}
+static inline void msti_store(u32 addr, const float* v) {
+  msti_f* d = (msti_f*)__builtin_assume_aligned((void*)(uintptr_t)addr, 16);
+  d[0] = v[0]; d[1] = v[1]; d[2] = v[2]; d[3] = v[3];
+}
+static inline u32 msti_sign(float f) { return msti_bits(f) & 0x80000000u; }
+/* collide-do-primitives as the translation's jalr calls it: through its
+ * generic entry, five arguments, the float result's bits zero-extended. */
+static inline u64 msti_edges(const u64* args) {
+  const u64 call[8] = {args[0], args[1], args[2], args[3], args[4], 0, 0, 0};
+  return (u32)dc_mips2c_run((unsigned)msti_prims, call);
+}
+/* The three edge tests along the normal (block 8 / block 12): true when the
+ * y sum of each is non-negative. */
+static inline bool msti_inside(float x0, float x1, float x2, const float* a, const float* c,
+                               const float* n) {
+  const float v9_0 = x0 - c[0], v9_1 = x1 - c[1], v9_2 = x2 - c[2];
+  const float v10_0 = x0 - a[0], v10_1 = x1 - a[1], v10_2 = x2 - a[2];
+  const float p0 = c[1] * x2 - x1 * c[2], p1 = c[2] * x0 - x2 * c[0], p2 = c[0] * x1 - x0 * c[1];
+  const float q0 = x1 * a[2] - a[1] * x2, q1 = x2 * a[0] - a[2] * x0, q2 = x0 * a[1] - a[0] * x1;
+  const float s0 = v9_1 * v10_2 - v10_1 * v9_2, s1 = v9_2 * v10_0 - v10_2 * v9_0,
+              s2 = v9_0 * v10_1 - v10_0 * v9_1;
+  const float e5 = (p1 * n[1] + p0 * n[0]) + p2 * n[2];
+  const float e6 = (q1 * n[1] + q0 * n[0]) + q2 * n[2];
+  const float e7 = (s1 * n[1] + s0 * n[0]) + s2 * n[2];
+  return !(msti_sign(e5) | msti_sign(e6) | msti_sign(e7));
+}
+/* The hit point: N x (X x N) plus the second vertex; w is the box test's w
+ * (times the normal's w, 1) plus the vertex's. */
+static inline void msti_point(u32 out, float x0, float x1, float x2, const float* n, float w,
+                              const float* b) {
+  const float u0 = x1 * n[2] - n[1] * x2, u1 = x2 * n[0] - n[2] * x0, u2 = x0 * n[1] - n[0] * x1;
+  float o[4];
+  o[0] = (n[1] * u2 - u1 * n[2]) + b[0];
+  o[1] = (n[2] * u0 - u2 * n[0]) + b[1];
+  o[2] = (n[0] * u1 - u0 * n[1]) + b[2];
+  o[3] = w + b[3];
+  msti_store(out, o);
+}
+static u64 msti_native(const u64* args) {
+  float P[4], M[4], A[4], B[4], C[4];
+  msti_load(P, (u32)args[0]);
+  msti_load(M, (u32)args[1]);
+  msti_load(A, (u32)args[3]);
+  msti_load(B, (u32)args[3] + 16);
+  msti_load(C, (u32)args[3] + 32);
+  float r;
+  {
+    const u32 rb = (u32)args[2];
+    __builtin_memcpy(&r, &rb, 4);
+  }
+  float a[4], c[4], p[4], e[4];
+  for (int i = 0; i < 4; ++i) {
+    e[i] = (P[i] + M[i]) - B[i];
+    a[i] = A[i] - B[i];
+    c[i] = C[i] - B[i];
+    p[i] = P[i] - B[i];
+  }
+  float v3[3], v5[3];
+  for (int i = 0; i < 3; ++i) {
+    const float lo = std::min(std::min(a[i], 0.f), c[i]);
+    const float hi = std::max(std::max(a[i], 0.f), c[i]);
+    v3[i] = hi - (std::min(p[i], e[i]) - r);
+    v5[i] = (std::max(p[i], e[i]) + r) - lo;
+  }
+  if ((msti_bits(v3[0]) | msti_bits(v5[0]) | msti_bits(v3[1]) | msti_bits(v5[1]) |
+       msti_bits(v5[2])) & 0x80000000u)
+    return 0xffffffffccbebc20ull;
+  float n[4];
+  n[0] = c[1] * a[2] - a[1] * c[2];
+  n[1] = c[2] * a[0] - a[2] * c[0];
+  n[2] = c[0] * a[1] - a[0] * c[1];
+  const float len2 = (n[0] * n[0] + n[1] * n[1]) + n[2] * n[2];
+  float Q;
+  {
+    const float s = std::sqrt(std::abs(len2));
+    Q = s == 0 ? 0.f : 1.f / s;
+  }
+  float m = (n[0] * M[0] + n[1] * M[1]) + n[2] * M[2];
+  float y3 = ((0.f - n[1] * p[1]) - n[0] * p[0]) - n[2] * p[2];
+  float x3 = 0.f * Q, x4 = 0.f * Q;
+  n[0] = n[0] * Q;
+  n[1] = n[1] * Q;
+  n[2] = n[2] * Q;
+  n[3] = 1.f;
+  m = m * Q;
+  float y4 = y3 * Q;
+  y3 = y3 * Q;
+  msti_store((u32)args[5], n);
+  Q = 1.f / m;
+  y3 = y3 + r;
+  y4 = y4 - r;
+  x3 = x3 * Q;
+  y3 = y3 * Q;
+  x4 = x4 * Q;
+  y4 = y4 * Q;
+  const u64 b3 = (u64)msti_bits(x3) | ((u64)msti_bits(y3) << 32);
+  const u64 b4 = (u64)msti_bits(x4) | ((u64)msti_bits(y4) << 32);
+  /* the box test's w, for a hit point's w */
+  const float lw = std::min(std::min(a[3], 1.f), c[3]);
+  const float w = (std::max(p[3], e[3]) + r) - lw;
+  if ((s64)b3 < 0 || (s64)b4 < 0) {
+    if ((s64)b3 < 0 && (s64)b4 < 0) return 0xffffffffccbebc20ull;
+    if (!msti_inside(p[0], p[1], p[2], a, c, n)) return msti_edges(args);
+    msti_point((u32)args[4], p[0], p[1], p[2], n, w, B);
+    return 0;
+  }
+  const float t = (s64)(b3 - b4) < 0 ? y3 : y4;
+  if (!msti_sign(t - 1.f)) return 0xffffffffccbebc20ull;
+  const float x0 = p[0] + M[0] * t, x1 = p[1] + M[1] * t, x2 = p[2] + M[2] * t;
+  if (!msti_inside(x0, x1, x2, a, c, n)) return msti_edges(args);
+  msti_point((u32)args[4], x0, x1, x2, n, w, B);
+  return (u64)(s64)(s32)msti_bits(t);
+}
+static bool direct(const u64* args, u64* result) {
+  if (msti_prims < 0) {
+    msti_prims = dc_mips2c_index("collide-do-primitives");
+    msti_index = dc_mips2c_index("moving-sphere-triangle-intersect");
+    if (msti_prims < 0 || msti_index < 0) { msti_prims = -1; return false; }
+  }
+  ++dc_msti_native[0];
+  if (dc_msti_native[1] >= 256u) {
+    *result = msti_native(args);
+    return true;
+  }
+  ++dc_msti_native[1];
+  u8* const point = (u8*)(uintptr_t)(u32)args[4];
+  u8* const normal = (u8*)(uintptr_t)(u32)args[5];
+  u8 before[32], mine[32];
+  __builtin_memcpy(before, point, 16);
+  __builtin_memcpy(before + 16, normal, 16);
+  const u64 r = msti_native(args);
+  __builtin_memcpy(mine, point, 16);
+  __builtin_memcpy(mine + 16, normal, 16);
+  __builtin_memcpy(point, before, 16);
+  __builtin_memcpy(normal, before + 16, 16);
+  *result = dc_mips2c_run_translated((unsigned)msti_index, args);
+  if (r != *result || __builtin_memcmp(mine, point, 16) || __builtin_memcmp(mine + 16, normal, 16))
+    ++dc_msti_native[2];
+  return true;
+}
+#endif
+
 void link() {
   cache.collide_do_primitives = intern_from_c("collide-do-primitives").c();
   gLinkedFunctionTable.reg("moving-sphere-triangle-intersect", execute, 512);
+#if defined(__sh__) && defined(DC_MIPS2C_LEVEL)
+  dc_mips2c_direct("moving-sphere-triangle-intersect", direct);
+#endif
 }
 
 } // namespace moving_sphere_triangle_intersect

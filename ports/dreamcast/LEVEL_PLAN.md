@@ -4453,3 +4453,44 @@ Tried and dropped:
 
 Robot Cave's frame is now about 40 ms of logic and 27 of draw, so the logic
 side (A1 and A2) is the larger lever.
+
+### Sphere-against-triangle test in C (2026-12-05)
+
+`moving-sphere-triangle-intersect` (collide_func.cpp) now has a C entry
+(`direct`), so the triangles that pass `dc_run`'s box test (about 320 a frame
+in Robot Cave) no longer each clear a 1.2 KB ExecutionContext. The C version
+is the translation's float operations in its order for the lanes that reach a
+result: the box test's x, y and z (and its w, which becomes the hit point's w),
+and y of the three edge sums, which is all the 64-bit sign tests read. An edge
+or corner hit still calls `collide-do-primitives` through its generic entry,
+as the translation's jalr does (the float result's bits zero-extended). The
+first 256 calls also run the translation and compare the result and the
+32 bytes written (`dc_msti_native`; a new level-suite check, now 2,783).
+
+A first version kept every lane in 4-wide loops; at this file's `-Os` it was
+slower than the translation (1.14% of samples against 0.78%). Scalars for the
+needed lanes only: 0.35%. Robot Cave logic 40.1 to 39.5 ms. Frame-500 shot:
+1,496 pixels differ, all in the particle area (normal noise).
+
+| level | frame ms | was | C heap low water |
+|---|---|---|---|
+| beach | 24.4 | 24.4 | 110,312 |
+| jungle | 67.6 | 68.4 | 100,344 |
+| misty | 45.0 | 45.0 | 109,624 |
+| firecanyon | 25.1 | 25.2 | 110,312 |
+| village2 | 46.0 | 46.2 | 110,312 |
+| sunken | 59.0 | 60.1 | 107,832 |
+| swamp | 31.6 | 31.6 | 110,312 |
+| rolling | 23.8 | 23.9 | 110,312 |
+| ogre | 27.4 | 27.7 | 110,312 |
+| village3 | 46.5 | 46.7 | 110,312 |
+| snow | 38.7 | 38.9 | 104,680 |
+| robocave | 67.2 | 67.6 | 110,312 |
+| lavatube | 28.7 | 28.7 | 110,312 |
+| citadel | 53.4 | 53.3 | 110,312 |
+| finalboss | 25.6 | 25.7 | 107,848 |
+
+The typical heap low water is 2,048 bytes lower (112,360 before): the larger
+code. Still going through `dc_run`'s full context in Robot Cave, per frame:
+collide-do-primitives about 98 calls, particle-adgif 76, sp-launch-particles-var
+62, sp-process-block-2d 31, collide-cache method 28 13.
