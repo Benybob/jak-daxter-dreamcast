@@ -643,7 +643,9 @@ uint32_t dc_kernel_boot_cases(void *memory,uint32_t capacity,dc_runtime_check ch
        {extern volatile uint32_t dc_m32_fused[3];  /* collide_cache.cpp: the upload and unpack in one pass */
         CHECK(dc_m32_fused[2],0,"the fused fragment upload and unpack matches the two steps");}
        {extern volatile uint32_t dc_m9_native[3];  /* collide_cache.cpp: collide-cache-prim method 9 */
-        CHECK(dc_m9_native[2],0,"the C collide-cache-prim method 9 matches the translation");}}
+        CHECK(dc_m9_native[2],0,"the C collide-cache-prim method 9 matches the translation");}
+       {extern volatile uint32_t dc_instance_whole[3];  /* instance_pass.c: geometries wholly inside the guard band */
+        CHECK(dc_instance_whole[2],0,"every vertex of a wholly-inside instance geometry passes the guard-band test");}}
        {extern volatile uint32_t dc_sp2d_checked,dc_sp2d_mismatches;  /* sparticle.cpp, SH-4 */
         CHECK(dc_sp2d_checked>=16u,1,"the C particle block loop was compared with the translation");
         CHECK(dc_sp2d_mismatches,0,"the C particle block loop matches the translation");}

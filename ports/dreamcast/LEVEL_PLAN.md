@@ -4362,3 +4362,62 @@ Every continue point, frame 560 (play ELF), against the last section:
 All fifteen: no mismatches, nothing missing. The kernel (90 and 532), arena,
 jak and level (2,781) suites pass. Robot Cave's play checks are 7,242 of
 7,242.
+
+### Scenery wholly inside the guard band skips its tests (2026-12-04)
+
+AI-assisted. First step of the draw work (B1 in `DC_ENGINE_PLAN.md`).
+
+Robot Cave's instance pass checks 21,641 scenery triangles a frame and sends
+12,988 of them, nearly all punch-through. It took 12.2 ms. The profile split
+that about evenly between the vertex loop and the triangle loop. The vertex
+loop projects each vertex, tests the near plane and the guard band, and
+stores a flag. The triangle loop ANDs three flags before sending each
+triangle.
+
+- **Whole geometries.** A geometry whose bounding sphere is past the near
+  plane and inside the guard band's four planes has every vertex inside.
+  Each plane is tested with its normalised distance. The radius uses the
+  instance matrix's Frobenius norm, which bounds any stretch including shear,
+  plus 1% and 0.01 for rounding. Such a geometry fills its vertex-cache
+  entries without the tests and sends every triangle as the all-inside case.
+  It keeps the same arithmetic and the back-face test for single-sided
+  materials. Any other geometry takes the old path.
+- **Check.** The first 256 such geometries of every run are also run through
+  the original per-vertex test (`dc_instance_whole`: geometries, checked,
+  failures; a new level-suite check, now 2,782). Robot Cave: 134,385
+  geometries took the path, 256 were checked, none failed. The frame-500 shot
+  differs from the last build only in the particle area, by as much as
+  earlier builds differ from each other.
+
+Robot Cave: the instance pass went from 12.2 to 9.1 ms with the same 12,988
+triangles sent; the draw from 30.7 to 27.6 ms; the frame from 70.9 to
+67.6 ms. Every level kept the same check count as the last section, so none
+took a different path.
+
+Skinned models are now the largest part of the draw, about 12 ms in Robot
+Cave with the sprites. That time is spread over the skinning, the joints and
+the emission, with no single hot block.
+
+Every continue point, frame 560 (play ELF), against the last section:
+
+| level | frame ms | was | C heap low water |
+|---|---|---|---|
+| beach-start | 24.4 | 24.4 | 112,360 |
+| jungle-start | 68.4 | 70.3 | 102,392 |
+| misty-start | 45.0 | 46.5 | 111,672 |
+| firecanyon-start | 25.2 | 27.4 | 112,360 |
+| village2-start | 46.2 | 49.0 | 112,360 |
+| sunken-start | 60.1 | 61.6 | 109,912 |
+| swamp-start | 31.6 | 34.2 | 112,360 |
+| rolling-start | 23.9 | 24.7 | 112,360 |
+| ogre-start | 27.7 | 28.5 | 112,360 |
+| village3-start | 46.7 | 48.8 | 112,360 |
+| snow-start | 38.9 | 39.2 | 106,728 |
+| robocave-start | 67.6 | 70.9 | 112,360 |
+| lavatube-start | 28.7 | 30.1 | 112,360 |
+| citadel-start | 53.3 | 54.6 | 112,360 |
+| finalboss-start | 25.7 | 25.6 | 109,896 |
+
+All fifteen: no mismatches, nothing missing. The kernel (90 and 532), arena,
+jak and level (2,782) suites pass. Robot Cave's play checks are 7,242 of
+7,242.

@@ -292,6 +292,9 @@ static inline __attribute__((always_inline)) uint32_t clearly_outside(float x,fl
  }
  return mask;
 }
+/* Geometries drawn by the wholly-inside path, checked, and checked ones with a
+ * vertex the original test puts outside the guard band (AI-assisted). */
+volatile uint32_t dc_instance_whole[3];
 static int draw(const dc_instance_package *pkg,const dc_instance_camera *cam,float (*view)[3],dc_instance_stats *st,
                 int list,const dc_instance_material *materials,uint32_t material_count) {
  float b[10];uint32_t i;const void *current=NULL;pvr_poly_cxt_t cxt;int counting=list==PVR_LIST_OP_POLY;
@@ -313,7 +316,7 @@ static int draw(const dc_instance_package *pkg,const dc_instance_camera *cam,flo
   if(counting){++st->drawn_instances;++st->lod_instances[lod];}
   static matrix_t mv __attribute__((aligned(32)));
   for(g=first;g<first+count;++g){
-   const dc_instance_proto *p=&pkg->protos[g];const void *header=NULL;uint32_t k,all_out;int textured=0,single=0,cached;
+   const dc_instance_proto *p=&pkg->protos[g];const void *header=NULL;uint32_t k,all_out;int textured=0,single=0,cached,whole=0;
    if(materials&&p->material<material_count&&materials[p->material].header){
     if(materials[p->material].list!=(uint32_t)list)continue;
     header=materials[p->material].header;textured=1;single=materials[p->material].single_sided!=0;
@@ -327,6 +330,15 @@ static int draw(const dc_instance_package *pkg,const dc_instance_camera *cam,flo
     {const float x=w[0]-cam->tx,y=w[1]-cam->ty,z=w[2]-cam->tz;
      c[0]=b[0]*x+b[1]*y+b[2]*z;c[1]=b[3]*x+b[4]*y+b[5]*z;c[2]=b[6]*x+b[7]*y+b[8]*z+b[9];}
     r0=m[0]*m[0]+m[1]*m[1]+m[2]*m[2];r1=m[3]*m[3]+m[4]*m[4]+m[5]*m[5];r2=m[6]*m[6]+m[7]*m[7]+m[8]*m[8];
+    /* Wholly inside (AI-assisted): a sphere past the near plane and inside
+     * the guard band's four planes, each by its normalised distance, has
+     * every vertex inside, so the per-vertex and per-triangle tests are
+     * skipped (whole_fast below). The radius takes the matrix's Frobenius
+     * norm, which bounds any stretch including shear, with 1% and 0.01 to
+     * spare for rounding. Guard band: px in [-1024,1664], py in [-1024,1504]. */
+    {const float R=s[3]*__builtin_sqrtf(r0+r1+r2)*0.25f*1.01f+0.01f;
+     whole=c[2]-R>=DC_SCENE_NEAR+0.01f&&c[2]+R<1e6f&&390.f*c[0]+1344.f*c[2]>=1399.5f*R&&-390.f*c[0]+1344.f*c[2]>=1399.5f*R
+           &&1284.f*c[2]-390.f*c[1]>=1342.f*R&&390.f*c[1]+1244.f*c[2]>=1304.f*R;}
     if(r1>r0){r0=r1;}
     if(r2>r0){r0=r2;}
     if(dc_instance_sphere_outside(c,s[3]*__builtin_sqrtf(r0)*0.25f/* DC_RENDER_WORLD_SCALE */)){st->triangles+=p->indices/3u;++st->sphere_culled;continue;}}
@@ -339,6 +351,42 @@ static int draw(const dc_instance_package *pkg,const dc_instance_camera *cam,flo
     for(c=0;c<3;++c)for(r=0;r<4;++r)mq[c][r]=mv[c][r]*q[3];
     for(r=0;r<4;++r)mq[3][r]=mv[0][r]*q[0]+mv[1][r]*q[1]+mv[2][r]*q[2]+mv[3][r];
     mat_load(&mq);
+    if(whole&&p->verts<=VERTEX_CACHE){
+     /* every vertex inside: the cached path's entries without its tests, and
+      * every triangle as its all-inside case (AI-assisted) */
+     const dc_instance_cvertex *const cs=pkg->cverts+p->first_vert;const uint32_t nv=p->verts;
+     const uint16_t *const tri=pkg->indices+p->first_index;const uint32_t ni=p->indices;
+     uint32_t culled=0,submitted=0,back_faces=0;
+     if(dc_instance_whole[1]<256u){uint32_t bad=0;  /* the first 256 checked with the original test */
+      ++dc_instance_whole[1];
+      for(k=0;k<nv;++k){float x=cs[k].x,y=cs[k].y,z=cs[k].z;int inside=0;
+       mat_trans_single3_nodiv(x,y,z);
+       if(!(z<DC_SCENE_NEAR)&&z<4e6f){const float inv=1.f/z,px=320.f+390.f*x*inv,py=260.f-390.f*y*inv;
+        inside=!(px< -1024.f)&&!(px>1664.f)&&!(py< -1024.f)&&!(py>1504.f);}
+       bad|=!inside;}
+      dc_instance_whole[2]+=bad;}
+     ++dc_instance_whole[0];
+     for(k=0;k<nv;++k){struct vertex_cache *c=&vertex_cache[k];const dc_instance_cvertex *s=&cs[k];
+      float x=s->x,y=s->y,z=s->z,inv,px,py;
+      mat_trans_single3_nodiv(x,y,z);
+      inv=1.f/z;px=320.f+390.f*x*inv;py=260.f-390.f*y*inv;
+      {const uint32_t argb=lighting?dc_instance_palette_colour(pkg,lighting,table,g,k):s->argb;
+       float u=0,v=0;
+       if(textured){u=s->u*(1.f/2048.f);v=s->v*(1.f/2048.f);}
+       c->out=0;c->argb=argb;c->v=v;c->u=u;c->inv=inv;c->py=py;c->px=px;c->inside=PVR_CMD_VERTEX;}
+     }
+     for(k=0;k<ni;k+=3){const uint16_t *ix=tri+k;
+      const struct vertex_cache *c0=&vertex_cache[ix[0]],*c1=&vertex_cache[ix[1]],*c2=&vertex_cache[ix[2]];
+      if(single){
+       const float area=(c1->px-c0->px)*(c2->py-c0->py)-(c1->py-c0->py)*(c2->px-c0->px);
+       if(area==0){++culled;continue;}
+       if(area<0){++culled;++back_faces;continue;}
+      }
+      emit_triangle(&dr,c0,c1,c2);++submitted;
+     }
+     st->triangles+=ni/3u;st->culled+=culled;st->submitted+=submitted;st->back_faces+=back_faces;
+     continue;
+    }
     if(p->verts<=VERTEX_CACHE){
      /* the transform and the cache entry in one pass (AI-assisted): the view
       * position stays in registers instead of a store and a reload per vertex
