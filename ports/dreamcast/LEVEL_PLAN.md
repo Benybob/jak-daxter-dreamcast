@@ -4421,3 +4421,35 @@ Every continue point, frame 560 (play ELF), against the last section:
 All fifteen: no mismatches, nothing missing. The kernel (90 and 532), arena,
 jak and level (2,782) suites pass. Robot Cave's play checks are 7,242 of
 7,242.
+
+### Skinned models: measured, two ideas dropped (2026-12-05)
+
+AI-assisted. Robot Cave, frames 400 to 560, after the scenery change above.
+Per frame, about 5 models are drawn in 7.3 model-list draws, 6,400 vertices
+are skinned for 6,658 triangles, and the model pass takes 9.35 ms (timed from
+after the joints). Five of the eight models loaded have their geometry in
+VRAM (no KOS heap room), but they cost the same per vertex as the rest (0.88
+against 1.05 us). Only 0.8% of the model vertices are lod0 standing in for a
+lower LOD the game asked for, so bundling lod1 and lod2 would not help Robot
+Cave. By source line the pass is about a quarter vertex emission, a third
+skinning, a seventh the guard-band tests and a seventh the triangle loop.
+
+Tried and dropped:
+
+- **A whole model inside the guard band, skinned in one pass.** A skinned
+  vertex is a weighted mean of its joints' transforms, so if every joint's
+  ball (V's constant, and the raw vertex reach through |A^T n| for each
+  plane) is inside the near plane and the guard band, every vertex is too.
+  Such a model was skinned in one straight loop and its strips sent without
+  flags. It was exact (256 checked, none outside), but only 1,232 of 4,092
+  draws qualified (a list must use every vertex), and the frame did not get
+  faster.
+- **Rigid models through XMTRX.** 47% of the draws are models whose every
+  vertex follows one joint (the cave pool, crates, platforms). With that
+  joint loaded into XMTRX, each vertex is one `ftrv` (256 checked against
+  `skin`, none off). The model pass went from 9.35 to 9.24 ms: the skinning
+  arithmetic is cheap in Flycast; the per-vertex and per-triangle overhead
+  around it is the cost.
+
+Robot Cave's frame is now about 40 ms of logic and 27 of draw, so the logic
+side (A1 and A2) is the larger lever.
