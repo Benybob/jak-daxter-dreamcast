@@ -383,6 +383,71 @@ class Emitter:
         self.last_label=moved(self.last_label) if self.last_label>=0 else -1
         return len(dead)
 
+    def drop_overwritten_slot_stores(self):
+        """Drop a frame-slot store (MOV.L Rm,@(d,Rb)) that a later store to the
+        same slot replaces on the straight path with no read of the slot between
+        (AI-assisted). Reads are MOV.L @(d,Rb) of a tracked slot; any other read
+        through a frame base or R8, a path join, a control transfer or an
+        instruction _operands does not know keeps every earlier store, as do
+        delay slots."""
+        if self.pending: raise ValueError('deferred code outstanding')
+        bases=getattr(self,'frame_bases',None); limit=getattr(self,'slot_limit',None)
+        if not bases or limit is None: return 0
+        words=[struct.unpack_from('<H',self.code,offset)[0] for offset in range(0,len(self.code),2)]
+        frame=set(bases)|{8}
+        def slot(w,b):
+            if b not in bases: return None
+            offset=bases[b]+4*(w&15)
+            return offset if 0<=offset and offset+4<=limit else None
+        # Frame addresses in other registers reach only pinned slots and stack
+        # objects above slot_limit (as forward_slot_loads assumes); far slots are
+        # read through R8, and any such read keeps every pending store.
+        branch_at={offset//2 for offset,_,_ in self.branches}
+        joins={self.labels[name]//2 for _,_,name in self.branches if name in self.labels}
+        literal_at={offset//2 for offset,_ in self.literals}
+        for i,w in enumerate(words):
+            if i not in branch_at and (w>>12 in (0xa,0xb) or w&0xff00 in (0x8900,0x8b00,0x8d00,0x8f00)): return 0
+        def frame_read(w):
+            """True when w may read memory through a frame base or R8."""
+            top,n,m,low=w>>12,w>>8&15,w>>4&15,w&15
+            if top==0x5: return m in frame
+            if top==0x6 and low in (0,1,2,4,5,6): return m in frame
+            if top==0x0 and low in (0xc,0xd,0xe): return m in frame or 0 in frame
+            if top==0x8 and n in (4,5): return m in frame
+            if top==0xf and low in (6,8,9): return m in frame or (low==6 and 0 in frame)
+            if top==0x4 and (w&0xf) in (6,7): return n in frame
+            return False
+        pending={}  # slot -> word index of its unread store
+        dead=set()
+        for i,w in enumerate(words):
+            if i in joins: pending.clear()
+            if i in literal_at: continue
+            delayed=bool(i) and self._delayed(words[i-1])
+            top,n,m=w>>12,w>>8&15,w>>4&15
+            if top==0x5 and m in bases:
+                at=slot(w,m)
+                if at is not None: pending.pop(at,None); continue
+            if top==0x1 and n in bases and not delayed:
+                at=slot(w,n)
+                if at is not None:
+                    if at in pending: dead.add(pending[at])
+                    pending[at]=i; continue
+            ops=self._operands(w)
+            if ops=='stop' or ops is None or delayed or frame_read(w): pending.clear(); continue
+            fields,implicit=ops
+            written={w>>shift&15 for shift,f,mode in fields if f=='r' and 'w' in mode}|{r for f,r,mode in implicit if f=='r' and 'w' in mode}
+            if written&set(bases): pending.clear()
+        if not dead: return 0
+        ordered=sorted(2*j for j in dead)
+        def moved(offset): return offset-2*bisect_left(ordered,offset)
+        gone=set(ordered)
+        self.code=bytearray(b''.join(self.code[o:o+2] for o in range(0,len(self.code),2) if o not in gone))
+        self.labels={name:moved(offset) for name,offset in self.labels.items()}
+        self.branches=[(moved(offset),kind,target) for offset,kind,target in self.branches]
+        self.literals=[(moved(offset),key) for offset,key in self.literals]
+        self.last_label=moved(self.last_label) if self.last_label>=0 else -1
+        return len(dead)
+
     @staticmethod
     def _operands(word):
         """Exact register operands of an instruction: ([(shift, file, mode)],

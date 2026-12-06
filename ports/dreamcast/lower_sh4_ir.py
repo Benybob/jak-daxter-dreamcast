@@ -194,12 +194,13 @@ def validate_definitions(function,registers,entry_defined=()):
         missing=set(ops[node]['reads'])-inputs[node]
         if missing: raise UninitializedRead(node,missing)
 
-def allocate_slots(function,quads=None,separate=None):
+def allocate_slots(function,quads=None,separate=None,small=None):
     """Reuse eight-byte slots using CFG liveness, including loop/call edges.
 
     With quads (a set of 128-bit values), those are colored apart from the
     eight-byte values and a second {value: index*16} map is returned too.
-    Values in separate (floats, say) never share an eight-byte slot with others."""
+    Values in separate (floats, say) never share an eight-byte slot with others.
+    A slot whose values are all in small (32-bit values) takes four bytes."""
     ops=function['instructions']; count=len(ops)
     successors=[]
     for i,op in enumerate(ops):
@@ -232,11 +233,17 @@ def allocate_slots(function,quads=None,separate=None):
             for b in values[i+1:]: edge(a,b)
     # Entry stores happen before IR, including copies of otherwise unused args.
     clique(p['register'] for p in function['parameters'])
+    # A move's destination does not conflict with its source there: both hold
+    # one value, so they may share a slot until either is written again (that
+    # write adds its own edges). Chaitin's move rule (AI-assisted).
+    move_rule=not os.environ.get('DC_SH4_NO_MOVE_COALESCE')
     for i in reachable:
         op=ops[i]; writes=op['writes'] if op['kind']!='nop' else []
         clique(op['reads']); clique(writes)
+        same=op['reads'][0] if move_rule and op['kind']=='move' and len(op['reads'])==1 and len(writes)==1             and kinds.get(op['reads'][0])==kinds.get(writes[0]) else None
         for value in writes:
-            for live in after[i]: edge(value,live)
+            for live in after[i]:
+                if live!=same: edge(value,live)
     # Moves between values that never interfere prefer one color: the lowering
     # then skips the move (same slot, same class).
     partners={}
@@ -277,9 +284,18 @@ def allocate_slots(function,quads=None,separate=None):
             out.update({value:c+top for value,c in colored.items()})
             top=max(out.values(),default=-1)+1
         return out
+    def layout(colors):
+        ranked=hot_first(colors)
+        if not small: return {value:c*8 for value,c in ranked.items()}
+        # Four-byte slots pack twice as many hot values into displacement range (AI-assisted).
+        size={}
+        for value,c in ranked.items(): size[c]=4 if size.get(c,4)==4 and value in small else 8
+        at={}; top=0
+        for c in sorted(size): at[c]=top; top+=size[c]
+        return {value:at[c] for value,c in ranked.items()}
     if quads is None:
-        return {value:c*8 for value,c in hot_first(eight_byte(set(graph))).items()}
-    return ({value:c*8 for value,c in hot_first(eight_byte(set(graph)-quads)).items()},
+        return layout(eight_byte(set(graph)))
+    return (layout(eight_byte(set(graph)-quads)),
             {value:c*16 for value,c in color(set(graph)&quads).items()})
 
 def stack_object_reservation(function,registers,fixed,runtime):
@@ -1241,11 +1257,26 @@ def lower_function(function,module,runtime,optimize,statics,excluded,wide_values
     # zero (MOV #0 since the last label, call or other write of that register)
     # keeps only its low word in the slot and loads its high word as MOV #0.
     # Optimistic: a store that misses relowers without the value.
+    # Pointer values: a gpr64 value whose type is a structure, basic, symbol,
+    # pointer, array or function holds a native 32-bit address, so its high
+    # word is zero (PS2 GOAL zero-extends them too). They are narrow without
+    # the store check: a store keeps the low word, and an add or logic op
+    # computes it alone (AI-assisted).
+    pointers=set()
+    if optimize and os.environ.get('DC_SH4_POINTER_NARROW'):  # opt-in: breaks boot (2026-12-06)
+        for value,r in registers.items():
+            t,a=semantic_types.get(value),r.get('type')
+            if r['class']!='gpr64' or t in ('object','binteger','none','number',None): continue
+            if a in ('object','pointer','function') or str(a).startswith(('(pointer','(inline-array','(function','(state','(array')):
+                pointers.add(value)
+        pointers-=addressed|zero_entry|false_entry|{function.get('lexical_saved')}
+        pointers-={op['source'] for op in function['instructions'] if op['kind']=='register_address'}
     narrow=set()
     if optimize and not os.environ.get('DC_SH4_NO_NARROW'):
         narrow={value for value,r in registers.items() if r['class']=='gpr64'}
         narrow-=addressed|zero_entry|false_entry|set(wide_values)|{p['register'] for p in function['parameters']}
         narrow-={function.get('lexical_saved')}|{op['source'] for op in function['instructions'] if op['kind']=='register_address'}
+    narrow|=pointers
     # Low-word values: every read uses only the low 32 bits (addresses, narrow
     # stores, 32-bit conversions, call targets, and the low result of add, sub,
     # logic and left shifts). The slot keeps one word, the high register is
@@ -1265,7 +1296,7 @@ def lower_function(function,module,runtime,optimize,statics,excluded,wide_values
             if kind in ('shlv64','shrv64','sarv64') and helpers: return {1}  # the count's low six bits
             if kind=='move' and registers[reads[0]]['class']=='gpr64' and \
                (registers[writes[0]]['class']=='float' or writes[0] in low_word): return {0}
-            if kind in ('add64','sub64','and64','or64','xor64','not64','shl64') and writes[0] in low_word:
+            if kind in ('add64','sub64','and64','or64','xor64','not64','shl64') and writes[0] in low_word or                kind in ('add64','sub64','and64','or64','xor64','not64') and writes[0] in pointers:
                 return set(range(len(reads)))
             return set()
         while True:
@@ -1285,10 +1316,12 @@ def lower_function(function,module,runtime,optimize,statics,excluded,wide_values
     home_of={}  # value -> GPR number, or 16+n for FRn
     residents=optimize and not os.environ.get('DC_SH4_NO_RESIDENTS') and \
         not any(op.get('symbol')=='catch-frame' for op in function['instructions'])
+    small=None
     if optimize:
         floats={value for value,r in registers.items() if r['class']=='float'} if residents else None
         thin=(low_word|narrow) if residents and not os.environ.get('DC_SH4_NO_THIN_APART') else None
-        slots,quad_slots=allocate_slots(function,quads,separate=(floats,thin) if thin else floats)
+        small=(floats|thin) if thin and not os.environ.get('DC_SH4_NO_SMALL_SLOTS') else None
+        slots,quad_slots=allocate_slots(function,quads,separate=(floats,thin) if thin else floats,small=small)
         for index in pinned_quads: quad_slots.pop(index,None)
     else:
         slots={index:i*8 for i,index in enumerate(sorted(set(registers)-quads))}; quad_slots={}
@@ -1326,9 +1359,14 @@ def lower_function(function,module,runtime,optimize,statics,excluded,wide_values
         # Resident values keep a per-register mark (equal marks: one home); the
         # frame's remaining slots close up in their hot-first order.
         for value,register in home_of.items(): slots[value]=-1-register
-        order={offset:8*n for n,offset in enumerate(sorted({o for o in slots.values() if o>=0}))}
+        width={}
+        for value,offset in slots.items():
+            if offset>=0: width[offset]=4 if width.get(offset,4)==4 and small and value in small else 8
+        order={}; top=0
+        for offset in sorted(width): order[offset]=top; top+=width[offset]
         slots={value:order.get(offset,offset) for value,offset in slots.items()}
-    frame=max((o for o in slots.values() if o>=0),default=-8)+8
+    frame=max((o+(4 if small and v in small else 8) for v,o in slots.items() if o>=0),default=0)
+    frame=(frame+7)&~7
     slot_limit=frame  # the 8-byte value slots end here; pinned and object slots follow
     for index,offset in quad_slots.items(): slots[index]=frame+offset
     frame+=max(quad_slots.values(),default=-16)+16
@@ -1509,7 +1547,7 @@ def lower_function(function,module,runtime,optimize,statics,excluded,wide_values
     def store64(index,low=0,high=1):
         nonlocal stored,deferred
         if registers[index]['class']!='gpr64': raise ValueError('expected integer virtual value')
-        if index in narrow and index not in low_word and not high_zero(high): wide_misses.add(index)
+        if index in narrow and index not in low_word and index not in pointers and not high_zero(high): wide_misses.add(index)
         if index in forward:
             e.flush()
             def emit():
@@ -1530,7 +1568,7 @@ def lower_function(function,module,runtime,optimize,statics,excluded,wide_values
         place_constant(index,emit,not symbol and bool(value>>32))
     def place_constant(index,emit,wide_high):
         if index in forward:
-            if index in narrow and wide_high: wide_misses.add(index)
+            if index in narrow and wide_high and index not in pointers: wide_misses.add(index)
             remat[index]=(emit,wide_high); return
         emit(0,None if index in low_word else 1); store64(index)
     def emit_store64(index,low,high):
@@ -2242,7 +2280,7 @@ def lower_function(function,module,runtime,optimize,statics,excluded,wide_values
                 if src in remat and registers[dst]['class']=='gpr64':
                     # The destination takes the constant: emitted at its read, or stored.
                     place_constant(dst,*remat.pop(src)); consumed.add(src); continue
-                if dst in narrow and src not in narrow and registers[src]['class']=='gpr64': wide_misses.add(dst)
+                if dst in narrow and src not in narrow and dst not in pointers and registers[src]['class']=='gpr64': wide_misses.add(dst)
                 if optimize and slots[src]==slots[dst] and registers[src]['class']==registers[dst]['class'] and \
                    ((src in narrow)==(dst in narrow) and (src in low_word)==(dst in low_word) or dst in low_word):
                     coalesced_moves+=1; continue
@@ -2295,7 +2333,7 @@ def lower_function(function,module,runtime,optimize,statics,excluded,wide_values
                     store64(writes[0]); continue
                 emit_div32(e,kind in ('idiv32','imod32'),kind in ('imod32','umod32'),label_name())
                 store64(writes[0])
-            elif kind=='imul32' or kind in ('add64','sub64','and64','or64','xor64','not64') and writes[0] in low_word:
+            elif kind=='imul32' or kind in ('add64','sub64','and64','or64','xor64','not64') and (writes[0] in low_word or writes[0] in pointers):
                 # The low word alone: one SH-4 op on the low words.
                 load_address(reads[0],0)
                 m=gpr_operand(reads[1],2) if kind!='not64' else 0  # a resident operand is read in place
@@ -2401,6 +2439,7 @@ def lower_function(function,module,runtime,optimize,statics,excluded,wide_values
     e.frame_bases={14:0,**{b:start for b,start in bases}}; e.slot_limit=slot_limit
     if optimize and not os.environ.get('DC_SH4_NO_SLOT_FORWARD'): e.forward_slot_loads()
     if optimize and not os.environ.get('DC_SH4_NO_SLOT_FORWARD'): e.drop_unread_slot_stores()
+    if optimize and not os.environ.get('DC_SH4_NO_SLOT_DSE'): e.drop_overwritten_slot_stores()
     if optimize and not os.environ.get('DC_SH4_NO_DEAD_WRITES'): e.remove_dead_writes()
     if optimize and not os.environ.get('DC_SH4_NO_RENAME'): e.rename_copies()
     # Saves nothing uses go. Incoming stack arguments are read at frame+saved,
