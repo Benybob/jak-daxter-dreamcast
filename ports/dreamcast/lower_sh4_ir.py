@@ -51,6 +51,23 @@ def native_identifiers(names):
         raise ValueError('ambiguous native identifiers')
     return result
 
+def declared_parameter_types(function_type):
+    """The parameter type names of "(function T1 ... Tn R)", or None (AI-assisted)."""
+    if not isinstance(function_type,str): return None
+    tokens=re.findall(r'\(|\)|[^\s()]+',function_type)
+    def parse(i):
+        if tokens[i]!='(': return tokens[i],i+1
+        items=[]; i+=1
+        while i<len(tokens) and tokens[i]!=')':
+            item,i=parse(i); items.append(item)
+        return items,i+1
+    try: tree,end=parse(0)
+    except IndexError: return None
+    if end!=len(tokens) or not isinstance(tree,list) or len(tree)<2 or tree[0]!='function': return None
+    def text(t): return t if isinstance(t,str) else '('+' '.join(text(x) for x in t)+')'
+    return [text(t) for t in tree[1:-1]]
+
+
 def scalar_kind(name,runtime):
     # Function signatures describe tagged native addresses, not a wider value.
     if runtime and name and name.startswith('(function ') and name.endswith(')'):
@@ -251,8 +268,15 @@ def allocate_slots(function,quads=None,separate=None):
         return {value:rank[c] for value,c in colors.items()}
     def eight_byte(values):
         if not separate: return color(values)
-        apart=color(values-separate); top=max(apart.values(),default=-1)+1
-        return {**apart,**{value:c+top for value,c in color(values&separate).items()}}
+        groups=separate if isinstance(separate,(list,tuple)) else (separate,)
+        rest=set(values); out={}; top=0
+        for group in groups+(None,):
+            part=rest if group is None else rest&group
+            rest=rest-part
+            colored=color(part)
+            out.update({value:c+top for value,c in colored.items()})
+            top=max(out.values(),default=-1)+1
+        return out
     if quads is None:
         return {value:c*8 for value,c in hot_first(eight_byte(set(graph))).items()}
     return ({value:c*8 for value,c in hot_first(eight_byte(set(graph)-quads)).items()},
@@ -1263,7 +1287,8 @@ def lower_function(function,module,runtime,optimize,statics,excluded,wide_values
         not any(op.get('symbol')=='catch-frame' for op in function['instructions'])
     if optimize:
         floats={value for value,r in registers.items() if r['class']=='float'} if residents else None
-        slots,quad_slots=allocate_slots(function,quads,separate=floats)
+        thin=(low_word|narrow) if residents and not os.environ.get('DC_SH4_NO_THIN_APART') else None
+        slots,quad_slots=allocate_slots(function,quads,separate=(floats,thin) if thin else floats)
         for index in pinned_quads: quad_slots.pop(index,None)
     else:
         slots={index:i*8 for i,index in enumerate(sorted(set(registers)-quads))}; quad_slots={}
@@ -2009,6 +2034,13 @@ def lower_function(function,module,runtime,optimize,statics,excluded,wide_values
                         raise ValueError('dynamic call requires original function-typed IR')
                     target={'parameters':[{'type':kind} for kind in op['abi'].get('parameter_abi_types',op['abi']['parameters'])],
                             'return_type':op['abi'].get('return_abi_type',op['abi']['return_type'])}
+                    # The callee reads its declared parameters: a float argument to an
+                    # object parameter (add-setting! value) is passed as its bits in an
+                    # integer position, as on PS2, not in an FR (AI-assisted).
+                    declared=declared_parameter_types(op.get('function_type'))
+                    if declared and len(declared)==len(target['parameters']):
+                        target['parameters']=[{'type':'variadic'} if p['type']=='float' and d=='object' else p
+                                              for p,d in zip(target['parameters'],declared)]
                 else: target=module[function_origin(reads[0])]
                 parameters=target['parameters']; args=reads[1:]
                 void_call=runtime and target['return_type']=='none'

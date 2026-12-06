@@ -4565,3 +4565,49 @@ Every level a little faster (0.1 to 0.5 ms), as expected from a change to all
 compiled code. A peephole pass like this one tops out at a few percent: what
 would move compiled GOAL (18% of Robot Cave samples) is a register allocator
 that keeps values in registers across operations instead of in frame slots.
+
+### Compiler: 32-bit values kept apart, float-to-object calls fixed (2026-12-06)
+
+Second allocator step. Frame-slot colouring now builds three groups of slots,
+floats, values that only ever hold 32 bits (`low_word`/`narrow`), then the
+rest, so a 32-bit value no longer shares a slot with a full 64-bit one. Those
+slots can then become residents in R10 to R13, and most 32-bit values now do.
+`DC_SH4_NO_THIN_APART=1` turns it off.
+
+The first run with it froze snow and citadel in a state that looked faster
+(38 to 16 and 53 to 22 ms) because only `display` and `subtitle` still ran: a
+cutscene's process-mask setting never cleared. Bisecting by function and a
+symbolic compare of both builds traced it to an older bug the change only
+exposed. A call through a function value used the argument types of the call
+site, so `(add-setting! 'process-mask 'set 0.0 mask)` passed 0.0 in an FR,
+while the compiled `add-setting!` (declared `object` parameters) read its
+fourth argument from an integer position, which was whatever the caller's
+frame held. The call now follows the callee's declared type: a float argument
+to an `object` parameter goes as its bits in an integer position, as on PS2.
+58 call sites change, nearly all `add-setting!`/`set-setting!` with a float.
+
+All checks pass (kernel 90 and 532, arena, jak, level, Robot Cave 7242/7242,
+15 levels). Snow runs 213 process names and citadel 159, as before. Frame-500
+shot against the last commit: 1,644 pixels differ, all in the particle area.
+
+| level | frame ms | was | C heap low water |
+|---|---|---|---|
+| beach | 24.0 | 24.2 | 110,312 |
+| jungle | 67.0 | 67.1 | 100,360 |
+| misty | 44.3 | 44.7 | 109,624 |
+| firecanyon | 24.9 | 25.0 | 110,312 |
+| village2 | 45.4 | 45.9 | 110,312 |
+| sunken | 58.2 | 58.5 | 107,840 |
+| swamp | 31.1 | 31.4 | 110,312 |
+| rolling | 23.5 | 23.7 | 110,312 |
+| ogre | 27.1 | 27.3 | 110,312 |
+| village3 | 46.1 | 46.3 | 110,312 |
+| snow | 38.3 | 38.5 | 104,680 |
+| robocave | 66.5 | 67.0 | 110,312 |
+| lavatube | 28.3 | 28.5 | 110,312 |
+| citadel | 52.6 | 53.0 | 110,312 |
+| finalboss | 25.3 | 25.4 | 107,848 |
+
+Robot Cave logic 39.4 to 39.0 ms. Most remaining frame traffic is full 64-bit
+values (moves, call arguments, branches); the four resident registers are not
+the limit (only 845 of 10,395 estimated gain was refused for lack of one).
