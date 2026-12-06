@@ -4515,3 +4515,53 @@ sp-process-block-2d 31, method 28 13) are each fewer calls than
 collide-do-primitives, so were not tried. Fewer calls, not cheaper ones, is
 what would move dc_run: for example m9_native calling the sphere-triangle test
 without going through dc_run.
+
+### Compiler: frame-slot loads forwarded (2026-12-05)
+
+First step on the compiler (A1). The backend keeps every value in an 8-byte
+frame slot, so a value stored and read again a few instructions later costs a
+load each time (frame loads are 15% of the compiled drawable code, stores 17%).
+Two passes in `sh4_backend.py`, run on the finished word list before the
+existing dead-write and copy passes:
+
+- `forward_slot_loads`: along straight-line code, remember which register holds
+  which frame slot (from the last load or store of it). A later load of that
+  slot into the same register is deleted; into another register it becomes a
+  register move. The record is cleared at every branch target, after every
+  call or jump (once its delay slot is done), at any instruction the pass does
+  not know, at any write to a frame base, and at any store through a frame
+  base, r8 (far-slot addresses) or GBR other than a frame-slot `MOV.L`. A
+  function with a relative branch the emitter did not record is left alone.
+- `drop_unread_slot_stores`: a frame-slot store to a slot no instruction ever
+  reads is deleted. It skips any function that reads a frame base another way,
+  copies a base (other than the prologue's) or adds to one.
+
+`DC_SH4_NO_SLOT_FORWARD=1` turns both off. Drawable module: code 25,216 to
+24,620 bytes, frame loads 1,927 to 1,572, stores 2,181 to 2,168 (the second
+pass finds little). Robot Cave logic 39.5 to 39.4 ms, frame 67.2 to 67.0.
+Frame-500 shot against a build with the passes off: 1,513 pixels differ, all
+in the torch flame and drip particles (normal noise; two runs of the same
+build give identical shots).
+
+| level | frame ms | was | C heap low water |
+|---|---|---|---|
+| beach | 24.2 | 24.4 | 110,312 |
+| jungle | 67.1 | 67.6 | 100,360 |
+| misty | 44.7 | 45.0 | 109,624 |
+| firecanyon | 25.0 | 25.1 | 110,312 |
+| village2 | 45.9 | 46.0 | 110,312 |
+| sunken | 58.5 | 59.0 | 107,528 |
+| swamp | 31.4 | 31.6 | 110,312 |
+| rolling | 23.7 | 23.8 | 110,312 |
+| ogre | 27.3 | 27.4 | 110,312 |
+| village3 | 46.3 | 46.5 | 110,312 |
+| snow | 38.5 | 38.7 | 104,680 |
+| robocave | 67.0 | 67.2 | 110,312 |
+| lavatube | 28.5 | 28.7 | 110,312 |
+| citadel | 53.0 | 53.4 | 110,312 |
+| finalboss | 25.4 | 25.6 | 107,848 |
+
+Every level a little faster (0.1 to 0.5 ms), as expected from a change to all
+compiled code. A peephole pass like this one tops out at a few percent: what
+would move compiled GOAL (18% of Robot Cave samples) is a register allocator
+that keeps values in registers across operations instead of in frame slots.

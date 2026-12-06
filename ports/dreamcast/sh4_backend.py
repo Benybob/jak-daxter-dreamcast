@@ -259,6 +259,130 @@ class Emitter:
         self.last_label=moved(self.last_label) if self.last_label>=0 else -1
         return len(dead)
 
+    def forward_slot_loads(self):
+        """Drop a frame-slot load (MOV.L @(d,Rb),Rn) whose register already holds
+        that slot's word on the straight path, or turn it into MOV Rk,Rn when
+        another register does (AI-assisted). A register holds a slot after
+        loading or storing it with MOV.L @(d,Rb); the knowledge goes when the
+        register is written, at a path join, a control transfer, an instruction
+        _operands does not know, a store through a frame base or R8 other than a
+        frame-slot MOV.L (a float, byte or far-slot store into the frame) and
+        any write to a frame base. Only slots below slot_limit (the 8-byte value slots, which
+        no pointer reaches) are tracked. Delay slots are left alone."""
+        if self.pending: raise ValueError('deferred code outstanding')
+        bases=getattr(self,'frame_bases',None); limit=getattr(self,'slot_limit',None)
+        if not bases or limit is None: return 0
+        words=[struct.unpack_from('<H',self.code,offset)[0] for offset in range(0,len(self.code),2)]
+        branch_at={offset//2:kind for offset,kind,_ in self.branches}
+        joins={self.labels[name]//2 for _,_,name in self.branches if name in self.labels}
+        literal_at={offset//2 for offset,_ in self.literals}
+        for i,w in enumerate(words):  # a relative branch the layout does not know: leave the code
+            if i not in branch_at and (w>>12 in (0xa,0xb) or w&0xff00 in (0x8900,0x8b00,0x8d00,0x8f00)): return 0
+        def slot(w,b):
+            if b not in bases: return None
+            offset=bases[b]+4*(w&15)
+            return offset if 0<=offset and offset+4<=limit else None
+        def store_base(w):
+            """A store's base register, -1 for a GBR store, or None for no store."""
+            top,low,n=w>>12,w&15,w>>8&15
+            if top==1 or top==2 and low in (0,1,2,4,5,6) or top==0 and low in (4,5,6) or                top==0xf and low in (7,0xa,0xb) or top==4 and low in (2,3): return n
+            if top==8 and n in (0,1): return w>>4&15
+            if top==0xc and n in (0,1,2,3): return -1
+            return None
+        # Frame addresses are formed only in R8 (far slots, the scope flag, stack
+        # objects), from R15 below the frame, or as pinned slot addresses: a
+        # store through any other register reaches no tracked slot.
+        aliasing=set(bases)|{8,-1}
+        holds={}  # register -> slot offset
+        dead=set(); changed=0; clear_after=False
+        for i,w in enumerate(words):
+            if i in joins: holds.clear()
+            delayed=bool(i) and self._delayed(words[i-1])
+            top,n=w>>12,w>>8&15
+            if top==0x5 and not delayed and i not in literal_at and n!=15 and n not in bases:
+                at=slot(w,w>>4&15)
+                if at is not None:
+                    if holds.get(n)==at: dead.add(i); continue
+                    source=next((r for r,v in sorted(holds.items()) if v==at and r!=n),None)
+                    if source is not None:
+                        words[i]=0x6003|n<<8|source<<4; struct.pack_into('<H',self.code,2*i,words[i])
+                        holds[n]=at; changed+=1; continue
+                    holds.pop(n,None); holds[n]=at; continue
+            ops=self._operands(w)
+            if ops=='stop':
+                if branch_at.get(i) not in ('bt','bf'): clear_after=True
+                continue
+            if ops is None: holds.clear()
+            else:
+                fields,implicit=ops
+                written={w>>shift&15 for shift,f,mode in fields if f=='r' and 'w' in mode}|                        {r for f,r,mode in implicit if f=='r' and 'w' in mode}
+                if written&set(bases): holds.clear()
+                for r in written: holds.pop(r,None)
+                base=store_base(w)
+                if base in aliasing:
+                    at=slot(w,n) if top==0x1 and n in bases else None  # MOV.L Rm,@(d,Rn)
+                    if at is None: holds.clear()
+                    else:
+                        m=w>>4&15
+                        for r in [r for r,v in holds.items() if v==at]: del holds[r]
+                        if m!=15: holds[m]=at
+            if clear_after and i and self._delayed(words[i-1]): holds.clear(); clear_after=False
+        if not dead and not changed: return 0
+        ordered=sorted(2*j for j in dead)
+        def moved(offset): return offset-2*bisect_left(ordered,offset)
+        gone=set(ordered)
+        self.code=bytearray(b''.join(self.code[o:o+2] for o in range(0,len(self.code),2) if o not in gone))
+        self.labels={name:moved(offset) for name,offset in self.labels.items()}
+        self.branches=[(moved(offset),kind,target) for offset,kind,target in self.branches]
+        self.literals=[(moved(offset),key) for offset,key in self.literals]
+        self.last_label=moved(self.last_label) if self.last_label>=0 else -1
+        return len(dead)+changed
+
+    def drop_unread_slot_stores(self):
+        """Drop frame-slot stores (MOV.L Rm,@(d,Rb)) to a tracked slot that no
+        instruction of the function loads (AI-assisted). Only when every frame
+        read is a MOV.L @(d,Rb) a slot can be named from: a function that reads
+        through R8 or a frame base any other way, or copies a base or R8, keeps
+        every store. Delay-slot stores stay."""
+        if self.pending: raise ValueError('deferred code outstanding')
+        bases=getattr(self,'frame_bases',None); limit=getattr(self,'slot_limit',None)
+        if not bases or limit is None: return 0
+        words=[struct.unpack_from('<H',self.code,offset)[0] for offset in range(0,len(self.code),2)]
+        frame=set(bases)|{8}
+        def slot(w,b):
+            if b not in bases: return None
+            offset=bases[b]+4*(w&15)
+            return offset if 0<=offset and offset+4<=limit else None
+        read=set()
+        for w in words:
+            top,n,m,low=w>>12,w>>8&15,w>>4&15,w&15
+            if top==0x5 and m in bases:
+                at=slot(w,m)
+                if at is None and bases[m]+4*low<limit: return 0
+                if at is not None: read.add(at)
+                continue
+            # any other read through R8 or a base, or a copy of one, names unknown slots
+            if top==0x6 and m in frame and (low!=3 or n not in frame|{15}): return 0  # base setup copies stay
+            if top==0x5 and m==8: return 0
+            if top==0x0 and low in (0xc,0xd,0xe) and m in frame: return 0
+            if top==0xf and low in (6,8,9) and m in frame: return 0
+            if top==0x8 and n in (4,5) and m in frame: return 0
+            if top==0x3 and low==0xc and m in frame: return 0  # ADD Rbase,Rn
+        dead=set()
+        for i,w in enumerate(words):
+            if w>>12!=0x1 or i and self._delayed(words[i-1]): continue
+            at=slot(w,w>>8&15)
+            if at is not None and at not in read: dead.add(2*i)
+        if not dead: return 0
+        ordered=sorted(dead)
+        def moved(offset): return offset-2*bisect_left(ordered,offset)
+        self.code=bytearray(b''.join(self.code[o:o+2] for o in range(0,len(self.code),2) if o not in dead))
+        self.labels={name:moved(offset) for name,offset in self.labels.items()}
+        self.branches=[(moved(offset),kind,target) for offset,kind,target in self.branches]
+        self.literals=[(moved(offset),key) for offset,key in self.literals]
+        self.last_label=moved(self.last_label) if self.last_label>=0 else -1
+        return len(dead)
+
     @staticmethod
     def _operands(word):
         """Exact register operands of an instruction: ([(shift, file, mode)],

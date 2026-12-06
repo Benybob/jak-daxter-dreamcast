@@ -1304,6 +1304,7 @@ def lower_function(function,module,runtime,optimize,statics,excluded,wide_values
         order={offset:8*n for n,offset in enumerate(sorted({o for o in slots.values() if o>=0}))}
         slots={value:order.get(offset,offset) for value,offset in slots.items()}
     frame=max((o for o in slots.values() if o>=0),default=-8)+8
+    slot_limit=frame  # the 8-byte value slots end here; pinned and object slots follow
     for index,offset in quad_slots.items(): slots[index]=frame+offset
     frame+=max(quad_slots.values(),default=-16)+16
     for index in sorted(quads-set(quad_slots)):
@@ -2365,6 +2366,9 @@ def lower_function(function,module,runtime,optimize,statics,excluded,wide_values
     e.word(0x4f26); e.ret()
     if wide_misses: raise NarrowMiss(wide_misses)
     e.frame_registers={14}|{b for b,_ in bases}  # R10..R13 may hold resident pointers instead
+    e.frame_bases={14:0,**{b:start for b,start in bases}}; e.slot_limit=slot_limit
+    if optimize and not os.environ.get('DC_SH4_NO_SLOT_FORWARD'): e.forward_slot_loads()
+    if optimize and not os.environ.get('DC_SH4_NO_SLOT_FORWARD'): e.drop_unread_slot_stores()
     if optimize and not os.environ.get('DC_SH4_NO_DEAD_WRITES'): e.remove_dead_writes()
     if optimize and not os.environ.get('DC_SH4_NO_RENAME'): e.rename_copies()
     # Saves nothing uses go. Incoming stack arguments are read at frame+saved,
