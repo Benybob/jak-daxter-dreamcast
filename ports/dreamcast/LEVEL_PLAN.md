@@ -4611,3 +4611,51 @@ shot against the last commit: 1,644 pixels differ, all in the particle area.
 Robot Cave logic 39.4 to 39.0 ms. Most remaining frame traffic is full 64-bit
 values (moves, call arguments, branches); the four resident registers are not
 the limit (only 845 of 10,395 estimated gain was refused for lack of one).
+
+### Compiler: 4-byte slots, dead slot stores, copies share slots (2026-12-07)
+
+Third allocator step, three changes:
+
+- A frame slot whose values all hold 32 bits (floats, `low_word`/`narrow`)
+  takes 4 bytes instead of 8, so twice as many hot values fit within
+  MOV.L @(disp,R14)'s 60-byte reach. `DC_SH4_NO_SMALL_SLOTS=1` turns it off.
+- `drop_overwritten_slot_stores` (sh4_backend.py) deletes a slot store that a
+  later store to the same slot replaces on a straight path before any read.
+  `DC_SH4_NO_SLOT_DSE=1` turns it off.
+- A move's destination no longer interferes with its source, so a value and
+  its copy may share a slot. `DC_SH4_NO_MOVE_COALESCE=1` turns it off.
+
+The drawable module's code went from 24,980 to 23,516 bytes, and
+`dma-add-process-drawable` from 6,520 to 6,012. A symbolic compare of every
+module with the first two changes on and off found only stack offsets and
+leftover r0 values differing.
+
+A fourth change, treating pointer-typed values (structures, pointers,
+functions) as 32-bit, is in the code but opt-in (`DC_SH4_POINTER_NARROW=1`).
+With it on, no level booted. The likely cause: a value handed straight to the
+next op in registers keeps whatever its high register held, and pointer
+values never make that zero. It is being fixed separately.
+
+All checks pass (kernel 90 and 532, arena, jak, level, Robot Cave 7242/7242,
+15 levels). Snow runs 213 process names and citadel 159, as before. Frame-500
+shot against the last commit: 1,602 pixels differ, all in the particle area.
+
+| level | frame ms | was | C heap low water |
+|---|---|---|---|
+| beach | 23.8 | 24.0 | 110,576 |
+| jungle | 66.8 | 67.0 | 100,648 |
+| misty | 44.2 | 44.3 | 109,920 |
+| firecanyon | 24.8 | 24.9 | 110,576 |
+| village2 | 45.3 | 45.4 | 110,576 |
+| sunken | 57.9 | 58.2 | 108,160 |
+| swamp | 31.0 | 31.1 | 110,576 |
+| rolling | 23.4 | 23.5 | 110,576 |
+| ogre | 27.0 | 27.1 | 110,576 |
+| village3 | 45.9 | 46.1 | 110,576 |
+| snow | 38.1 | 38.3 | 104,960 |
+| robocave | 66.1 | 66.5 | 110,576 |
+| lavatube | 28.2 | 28.3 | 110,576 |
+| citadel | 52.0 | 52.6 | 110,576 |
+| finalboss | 25.2 | 25.3 | 108,144 |
+
+Robot Cave logic 39.0 to 38.5 ms.
