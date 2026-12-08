@@ -1055,6 +1055,77 @@ static u32 m29_hash(u32 spad, u32 count) {
     for (int b = 0; b < 16; ++b) h = (h ^ q[32 * i + b]) * 16777619u;
   return h;
 }
+/* Method 27 with its fragment's unpack still deferred (m32_defer): the unpack
+ * and method 29's transform in one pass (AI-assisted). Each vertex's floats
+ * are worked out as m32_fused does (the packed words, or vu0_buffer past the
+ * vertex count) and stored at +16 for the triangle copies, then go through
+ * *collide-work*'s matrix as m29_transform does, to +4096. The integer words
+ * at +0, which only method 26's walk reads, are not written. The upload
+ * into vu0_buffer is still done: later fragments' padding vertices read it,
+ * and skipping it changed lavatube's collision. Calls, checked
+ * (the two steps run first and the bytes the walk reads are compared),
+ * mismatches. */
+extern "C" { volatile u32 dc_m27_fuse[3]; }
+static void m27_unpack_transform(u32 frag, u32 src, u32 work, u32 spad) {
+  typedef float __attribute__((may_alias)) af;
+  typedef s32 __attribute__((may_alias)) aw;
+  const u32 n = *(const u8*)(uintptr_t)(frag + 24);
+  float off[3];
+  _Pragma("GCC unroll 3")
+  for (int i = 0; i < 3; ++i) off[i] = 134217728.f - (float)method_32_collide_cache::m32_w(frag + 12 + 4 * i);
+  float m[4][4];
+  __builtin_memcpy(m, M27_AT(work + 48, 16), sizeof m);
+  const u32 cnt = n <= 4 ? 4 : (n + 3u) & ~3u;
+  s32 lo0 = 0x7fffffff, lo1 = 0x7fffffff, lo2 = 0x7fffffff, hi0 = -0x7fffffff - 1, hi1 = hi0, hi2 = hi0;
+  const u16* sp = (const u16*)(g_ee_main_mem + src);
+  const af* ip = (const af*)vu0_buffer + 4 * n;
+  for (u32 i = 0; i < cnt; ++i) {
+    float v[4];
+    if (i < n) {
+      u32 b0 = 0x4d000000u + sp[0], b1 = 0x4d000000u + sp[1], b2 = 0x4d000000u + sp[2];
+      sp += 3;
+      float f0, f1, f2;
+      __builtin_memcpy(&f0, &b0, 4);
+      __builtin_memcpy(&f1, &b1, 4);
+      __builtin_memcpy(&f2, &b2, 4);
+      v[0] = f0 - off[0]; v[1] = f1 - off[1]; v[2] = f2 - off[2]; v[3] = 1.f;
+    } else {
+      v[0] = ip[0] - off[0]; v[1] = ip[1] - off[1]; v[2] = ip[2] - off[2]; v[3] = ip[3];
+      ip += 4;
+    }
+    af* const fo = (af*)M27_AT(spad + 16 + 32 * i, 16);
+    fo[0] = v[0]; fo[1] = v[1]; fo[2] = v[2]; fo[3] = v[3];
+    s32 o[4];
+    _Pragma("GCC unroll 4")
+    for (int k = 0; k < 4; ++k) {
+      float acc = m[3][k] * 1.f;
+      acc += m[0][k] * v[0];
+      acc += m[1][k] * v[1];
+      o[k] = (s32)(acc + m[2][k] * v[2]);
+    }
+    aw* const wo = (aw*)M27_AT(spad + 4096 + 32 * i, 16);
+    wo[0] = o[0]; wo[1] = o[1]; wo[2] = o[2]; wo[3] = o[3];
+    if (o[0] < lo0) lo0 = o[0];
+    if (o[0] > hi0) hi0 = o[0];
+    if (o[1] < lo1) lo1 = o[1];
+    if (o[1] > hi1) hi1 = o[1];
+    if (o[2] < lo2) lo2 = o[2];
+    if (o[2] > hi2) hi2 = o[2];
+  }
+  m29_lo[0] = lo0; m29_lo[1] = lo1; m29_lo[2] = lo2;
+  m29_hi[0] = hi0; m29_hi[1] = hi1; m29_hi[2] = hi2;
+}
+/* What the walk reads of a fragment: the floats of its vertices, the
+ * transformed words and the box. */
+static u32 m27_fuse_hash(u32 spad, u32 frag) {
+  const u32 n = *(const u8*)(uintptr_t)(frag + 24), cnt = n <= 4 ? 4 : (n + 3u) & ~3u;
+  u32 h = 2166136261u;
+  const u8* q = (const u8*)(uintptr_t)spad;
+  for (u32 i = 0; i < cnt; ++i)
+    for (int b = 0; b < 16; ++b) h = (h ^ q[32 * i + 4096 + b] ^ (i < n ? q[32 * i + 16 + b] << 8 : 0)) * 16777619u;
+  for (int k = 0; k < 3; ++k) h = (h ^ (u32)m29_lo[k] ^ (u32)m29_hi[k] << 1) * 16777619u;
+  return h;
+}
 #endif
 
 namespace method_26_collide_cache {
@@ -1736,24 +1807,45 @@ struct Cache {
  * the execute's own native path, as method 26's direct entry. Anything else
  * (another method 29, a full cache) takes the execute. */
 static bool direct(const u64* args, u64* result) {
-  M32_SETTLE();  /* m32_defer: what is waiting is done first */
+  using namespace m32_defer;
   static u32 m29_entry;
-  if (dc_m27_checked < 64) return false;
-  if (!m29_entry) m29_entry = dc_mips2c_find("(method 29 collide-cache)");
   const u32 cc = (u32)args[0], mesh = (u32)args[1], max = *max_tri_count;
+  u32 first, spad, work;
+  __builtin_memcpy(&spad, cache.fake_scratchpad_data, 4);
+  /* The fragment's unpack still waiting (m32_defer): done with the transform. */
+  const bool fuse = un_pending && up_pending && un_frag == mesh && un_out == spad &&
+                    dc_m29_checked >= 64;
+  if (!fuse) M32_SETTLE();  /* m32_defer: what is waiting is done first */
+  if (dc_m27_checked < 64) { M32_SETTLE(); return false; }
+  if (!m29_entry) m29_entry = dc_mips2c_find("(method 29 collide-cache)");
   const u32 type = *(const u32*)(uintptr_t)(cc - 4), fn = *(const u32*)(uintptr_t)(type + 132);
   if (!m29_entry || !fn || (fn & 3) || ((const u32*)(uintptr_t)fn)[0] != 0x402bd001u ||
-      ((const u32*)(uintptr_t)fn)[1] != 0x00090009u || ((const u32*)(uintptr_t)fn)[2] != m29_entry)
+      ((const u32*)(uintptr_t)fn)[1] != 0x00090009u || ((const u32*)(uintptr_t)fn)[2] != m29_entry) {
+    M32_SETTLE();
     return false;
-  u32 first, spad, work;
+  }
   __builtin_memcpy(&first, (const void*)(uintptr_t)cc, 4);
-  if ((s32)(max - first) < 0) return false;
-  if (!method_29_collide_cache::native(mesh)) return false;
+  if ((s32)(max - first) < 0) { M32_SETTLE(); return false; }
   __builtin_memcpy(&work, cache.collide_work, 4);
+  if (fuse) {
+    const u32 frag = un_frag, src = up_src;
+    ++dc_m27_fuse[0];
+    if (dc_m27_fuse[1] < 256u) {
+      ++dc_m27_fuse[1];
+      M32_SETTLE();
+      method_29_collide_cache::native(mesh);
+      const u32 want = m27_fuse_hash(spad, frag);
+      m27_unpack_transform(frag, src, work, spad);
+      if (m27_fuse_hash(spad, frag) != want) ++dc_m27_fuse[2];
+    } else {
+      un_pending = false;
+      upload_now();
+      m27_unpack_transform(frag, src, work, spad);
+    }
+  } else if (!method_29_collide_cache::native(mesh)) return false;
   s32 lo[4], hi[4];
   __builtin_memcpy(lo, (const void*)(uintptr_t)(work + 16), 16);
   __builtin_memcpy(hi, (const void*)(uintptr_t)(work + 32), 16);
-  __builtin_memcpy(&spad, cache.fake_scratchpad_data, 4);
   const u32 base = *(const u32*)(uintptr_t)mesh;
   const u32 strips = base + 16u * *(const u8*)(uintptr_t)(mesh + 25);
   const u32 pats = *(const u32*)(uintptr_t)(mesh + 4);

@@ -642,6 +642,8 @@ uint32_t dc_kernel_boot_cases(void *memory,uint32_t capacity,dc_runtime_check ch
         CHECK(dc_m32_native[2],0,"the C collide-cache method 32 matches the translation");
        {extern volatile uint32_t dc_m32_fused[3];  /* collide_cache.cpp: the upload and unpack in one pass */
         CHECK(dc_m32_fused[2],0,"the fused fragment upload and unpack matches the two steps");}
+       {extern volatile uint32_t dc_m27_fuse[3];  /* collide_cache.cpp: method 27's unpack and transform in one pass */
+        CHECK(dc_m27_fuse[2],0,"method 27's fused unpack and transform matches the two steps");}
        {extern volatile uint32_t dc_m9_native[3];  /* collide_cache.cpp: collide-cache-prim method 9 */
         CHECK(dc_m9_native[2],0,"the C collide-cache-prim method 9 matches the translation");}
        {extern volatile uint32_t dc_msti_native[3];  /* collide_func.cpp: moving-sphere-triangle-intersect */

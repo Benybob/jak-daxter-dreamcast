@@ -4746,3 +4746,44 @@ as run-to-run variation until it repeats.
 | finalboss | 25.0 | 25.0 | 108,744 |
 
 The C heap low water rose by 576 bytes on every level (smaller code).
+
+### Collision: method 27 unpacks and transforms in one pass (2026-12-08)
+
+When method 27 (the triangle import that walks the transformed vertices)
+finds its fragment's unpack still deferred (`m32_defer`), it now does the
+unpack and method 29's transform together: each vertex's floats go to +16
+for the triangle copies and, through *collide-work*'s matrix, to the words
+at +4096, in one pass. The integer words at +0 (only method 26 reads them)
+are not written. The first 256 such calls run the two steps too and compare
+what the walk reads; `dc_m27_fuse` counts calls, checked calls and
+mismatches, and a new check in the level suite (now 2784) wants none.
+
+The first try also skipped the deferred upload into vu0_buffer. Every check
+passed, but lavatube's frame went from 27.9 to 49.1 ms (camera-slave 1.8 to
+11.6 ms, draw up too): later fragments' padding vertices read vu0_buffer,
+so the collision changed. The upload is kept now.
+
+All checks pass (kernel 90 and 532, arena, jak, level 2784, Robot Cave
+7242/7242, 15 levels). Snow runs 211 process names and citadel 159.
+Frame-500 shot against the last commit: no pixel differs. Robot Cave:
+23,637 fused calls, 256 checked, no mismatch; logic 37.5 to 37.3 ms.
+
+| level | frame ms | was | C heap low water |
+|---|---|---|---|
+| beach | 23.4 | 23.4 | 110,120 |
+| jungle | 65.8 | 66.0 | 100,144 |
+| misty | 43.6 | 43.7 | 109,432 |
+| firecanyon | 24.5 | 24.6 | 110,120 |
+| village2 | 44.7 | 44.8 | 110,120 |
+| sunken | 57.2 | 57.2 | 109,528 |
+| swamp | 30.6 | 30.5 | 110,120 |
+| rolling | 23.0 | 23.0 | 110,120 |
+| ogre | 26.7 | 26.7 | 110,120 |
+| village3 | 45.2 | 45.4 | 110,120 |
+| snow | 32.0 | 31.8 | 104,488 |
+| robocave | 64.8 | 65.0 | 110,120 |
+| lavatube | 27.6 | 27.9 | 110,120 |
+| citadel | 51.3 | 51.2 | 110,120 |
+| finalboss | 24.9 | 25.0 | 107,656 |
+
+The C heap low water is about 1 KB lower on every level (the new code).
