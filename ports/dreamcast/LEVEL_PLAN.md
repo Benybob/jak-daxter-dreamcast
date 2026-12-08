@@ -4702,3 +4702,47 @@ shot against the last commit: 1,617 pixels differ, all in the particle area.
 | finalboss | 25.0 | 25.2 | 108,168 |
 
 Robot Cave logic 38.5 to 37.4 ms.
+
+### Compiler: calls end R1 to R3, quadword access by displacement (2026-12-08)
+
+Two small changes to the SH4 output:
+
+- Dead-write removal now treats `JSR @R0` (a GOAL call) as the end of R1 to
+  R3: the callee reads only R4 to R7 and the stack, so a write to R1 to R3
+  that only a call follows is dropped. Helper calls (`JSR @R1` to `@R3`) take
+  operands in R0 to R2 and are not counted. `DC_SH4_NO_CALL_KILLS=1` turns it
+  off.
+- 128-bit loads and stores at offsets 0 to 48 (a multiple of 4) now use
+  `MOV.L @(disp,Rn)` straight off the base register, instead of building
+  the address in R2 and stepping it. `DC_SH4_NO_QUAD_DISP=1` turns it off.
+
+Across 13 GAME.CGO modules the static instruction count is 2.7% lower
+(`mov #0` 16,929 to 15,626, `add` 34,374 to 29,182). Flycast barely charges
+for straight-line instructions, so the timing hardly moves (Robot Cave logic
+37.4 to 37.5 ms, noise). It is kept for real hardware.
+
+All checks pass (kernel 90 and 532, arena, jak, level, Robot Cave 7242/7242,
+15 levels). Snow runs 211 process names and citadel 159. Frame-500 shot
+against the last commit: 1,710 pixels differ, all in the particle area.
+Snow's drop from 37.4 to 31.8 ms is not explained by this change; treat it
+as run-to-run variation until it repeats.
+
+| level | frame ms | was | C heap low water |
+|---|---|---|---|
+| beach | 23.4 | 23.4 | 111,208 |
+| jungle | 66.0 | 66.1 | 101,232 |
+| misty | 43.7 | 43.4 | 110,520 |
+| firecanyon | 24.6 | 24.6 | 111,208 |
+| village2 | 44.8 | 44.8 | 111,208 |
+| sunken | 57.2 | 56.9 | 110,272 |
+| swamp | 30.5 | 30.6 | 111,208 |
+| rolling | 23.0 | 23.0 | 111,208 |
+| ogre | 26.7 | 26.7 | 111,208 |
+| village3 | 45.4 | 45.4 | 111,208 |
+| snow | 31.8 | 37.4 | 105,576 |
+| robocave | 65.0 | 65.0 | 111,208 |
+| lavatube | 27.9 | 27.9 | 111,208 |
+| citadel | 51.2 | 51.5 | 111,208 |
+| finalboss | 25.0 | 25.0 | 108,744 |
+
+The C heap low water rose by 576 bytes on every level (smaller code).

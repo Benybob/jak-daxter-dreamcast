@@ -188,6 +188,7 @@ class Emitter:
         words=[struct.unpack_from('<H',self.code,offset)[0] for offset in range(0,len(self.code),2)]
         target={offset//2:(kind,self.labels[name]//2) if name in self.labels else ('stop',None)
                 for offset,kind,name in self.branches}
+        call_kills=not os.environ.get('DC_SH4_NO_CALL_KILLS')
         def overwritten(start,n):
             seen=set(); paths=[start]; steps=0
             while paths:
@@ -203,6 +204,13 @@ class Emitter:
                         if use=='write': break
                         if use: return False
                         j=to; continue
+                    # JSR @R0, a call: the callee reads its arguments (R4 to R7, the stack), and
+                    # no value lives in R1 to R3 across a call, so after the delay
+                    # slot they are dead.
+                    if words[j]==0x400b and n in (1,2,3) and call_kills:  # JSR @R0 only: helpers (JSR @R1..R3) take R0 to R2
+                        use=self._uses(words[j+1],n) if j+1<len(words) else 'read'
+                        if use and use!='write': return False
+                        break
                     use=self._uses(words[j],n)
                     if use=='write': break
                     if use: return False

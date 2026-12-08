@@ -2032,6 +2032,32 @@ def lower_function(function,module,runtime,optimize,statics,excluded,wide_values
                     if loading and op.get('memory_class')!=registers[value]['class']:
                         raise ValueError('memory/register class mismatch')
                     if not loading: load128(value)
+                    if optimize and not os.environ.get('DC_SH4_NO_QUAD_DISP'):
+                        # MOV.L @(disp,Rm) for each word when the offset reaches
+                        # (0..48), from a resident base where it lives; otherwise
+                        # post-increment loads or pre-decrement stores, no ADD
+                        # between words (AI-assisted).
+                        b=2
+                        if offset%4==0 and 0<=offset<=48:
+                            if base not in remat and not (deferred and deferred[0]==base):
+                                register=home(base)
+                                if register is not None and register<16: b=register
+                            if b==2: load_address(base)
+                            for n,reg in enumerate((4,5,6,7)):
+                                if loading: e.word(0x5000|reg<<8|b<<4|(offset//4+n))
+                                else: e.word(0x1000|b<<8|reg<<4|(offset//4+n))
+                        else:
+                            load_address(base)
+                            if loading:
+                                offset_base(offset)
+                                for n,reg in enumerate((4,5,6,7)):
+                                    if n<3: e.rr(0x6006,reg,2)  # MOV.L @R2+,Rn
+                                    else: e.load(reg,2)
+                            else:
+                                offset_base(offset+16)
+                                for reg in (7,6,5,4): e.rr(0x2006,2,reg)  # MOV.L Rm,@-R2
+                        if loading: store128(value)
+                        continue
                     load_address(base); offset_base(offset)
                     for n,reg in enumerate((4,5,6,7)):
                         if n: e.add_immediate(2,4)
@@ -2471,7 +2497,7 @@ def lower_function(function,module,runtime,optimize,statics,excluded,wide_values
     if optimize and not os.environ.get('DC_SH4_NO_SLOT_FORWARD'): e.forward_slot_loads()
     if optimize and not os.environ.get('DC_SH4_NO_SLOT_FORWARD'): e.drop_unread_slot_stores()
     if optimize and not os.environ.get('DC_SH4_NO_SLOT_DSE'): e.drop_overwritten_slot_stores()
-    if optimize and not os.environ.get('DC_SH4_NO_DEAD_WRITES'): e.remove_dead_writes()
+    if optimize and not os.environ.get('DC_SH4_NO_DEAD_WRITES'): e.remove_dead_writes(int(os.environ.get('DC_SH4_DEAD_BUDGET',96)))
     if optimize and not os.environ.get('DC_SH4_NO_RENAME'): e.rename_copies()
     # Saves nothing uses go. Incoming stack arguments are read at frame+saved,
     # which every save is part of, so a function with any keeps them all.
