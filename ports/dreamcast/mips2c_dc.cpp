@@ -34,6 +34,7 @@ uint32_t dc_goal_mips2c_current_process(void);  /* goal_bridge.c */
 u8* g_ee_main_mem = nullptr;
 u8* g_ee_main_mem_exec = nullptr;
 
+extern "C" { volatile uint32_t dc_mips2c_unless_skips; }
 namespace {
 dc_goal_runtime* g_rt = nullptr;
 uint32_t g_spad_symbol = 0;  /* *fake-scratchpad-data* */
@@ -45,6 +46,7 @@ struct Slot {
   u64 (*exec)(void*);
   u32 stack;
   bool skip;  /* dc_mips2c_skip: return 0 without running */
+  u32 unless; /* dc_mips2c_skip_unless: a symbol; return 0 while its value is #f */
   /* A function whose work is C reads only its arguments: it runs from them,
    * without the 1.2 KB context cleared for it (AI-assisted). It returns false
    * to run the translation instead (method 32's comparisons). */
@@ -153,6 +155,10 @@ u64 dc_run(unsigned index, const u64* args) {
     return 0;
   }
   if (slot.skip) return 0;
+  if (slot.unless && *(const volatile u32*)(uintptr_t)slot.unless == (u32)g_rt->s7) {
+    ++dc_mips2c_unless_skips;
+    return 0;
+  }
   ++g_calls;
   if ((int)index == g_msti && msti_rejects(args)) {
     ++g_msti_rejects;
@@ -367,6 +373,19 @@ extern "C" int dc_mips2c_skip(const char* name, int skip) {
     if (!strcmp(name, dc_entries[i].name)) {
       g_slots[i].skip = skip != 0;
       return 1;
+    }
+  }
+  return 0;
+}
+/* The same, while a symbol's value is #f (AI-assisted): ocean-interp-wave
+ * fills *ocean-heights*, which ocean-get-height reads only when *ocean-map* is
+ * set, and update-ocean sets *ocean-map* just before draw-ocean calls it. The
+ * port's ocean draw (level_ocean.c) does not read the heights. */
+extern "C" int dc_mips2c_skip_unless(const char* name, uint32_t symbol) {
+  for (unsigned i = 0; i < kEntries; ++i) {
+    if (!strcmp(name, dc_entries[i].name)) {
+      g_slots[i].unless = symbol;
+      return symbol != 0;
     }
   }
   return 0;

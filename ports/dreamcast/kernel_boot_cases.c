@@ -511,7 +511,9 @@ uint32_t dc_kernel_boot_cases(void *memory,uint32_t capacity,dc_runtime_check ch
         CHECK(vu1 && tex,1,"original renderer enables found");
         if(vu1 && tex){dc_goal_set_symbol(&rt,vu1,0);dc_goal_set_symbol(&rt,tex,0);}
         /* draw-ocean builds the ocean's vertices before it tests the enable. */
-        CHECK(dc_mips2c_skip("ocean-generate-verts",1),1,"ocean vertex generation found and turned off");}
+        CHECK(dc_mips2c_skip("ocean-generate-verts",1),1,"ocean vertex generation found and turned off");
+        /* its wave heights only while a level has an ocean map */
+        CHECK(dc_mips2c_skip_unless("ocean-interp-wave",dc_goal_find(&rt,"*ocean-map*")),1,"ocean wave heights only with an ocean map");}
        /* res-lump lookup-tag-idx in C (res_native.c); its first calls are
         * compared with the original method's. */
        CHECK(dc_res_native_install(&rt,sync_code),1,"res-lump lookup-tag-idx runs natively");

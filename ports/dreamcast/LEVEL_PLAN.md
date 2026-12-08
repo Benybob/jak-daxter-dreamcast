@@ -4788,7 +4788,7 @@ Frame-500 shot against the last commit: no pixel differs. Robot Cave:
 
 The C heap low water is about 1 KB lower on every level (the new code).
 
-## Display: draw-bones skipped when nothing reads it (2026-12-08)
+### Display: draw-bones skipped when nothing reads it (2026-12-08)
 
 `draw-bones` now goes through a native stub. It calls the original GOAL
 function only for models whose ripple control is live or whose death timer is
@@ -4820,7 +4820,7 @@ last commit: 1,646 pixels differ, all in the particle area.
 Snow is back in the 37 ms band it showed before the last commit (37.4); the
 32.0 reading was the outlier. The C heap is 640 bytes lower (the new stubs).
 
-## Display: dma-add-process-drawable in C (2026-12-08)
+### Display: dma-add-process-drawable in C (2026-12-08)
 
 `dma-add-process-drawable` (drawable.gc) now runs in C (res_native.c): the
 was-drawn and needs-clip bits, the view test, the camera-distance LOD, the
@@ -4862,3 +4862,34 @@ particle area.
 | lavatube | 27.5 | 27.5 | 110,464 |
 | citadel | 48.9 | 51.1 | 110,464 |
 | finalboss | 24.7 | 24.8 | 108,072 |
+
+### Display: ocean wave heights only with an ocean map (2026-12-08)
+
+AI-assisted. draw-ocean still ran the mips2c `ocean-interp-wave` every frame
+in levels with no ocean. Its output, *ocean-heights*, is read by
+ocean-get-height only while *ocean-map* is set, and update-ocean sets
+*ocean-map* just before draw-ocean in the same frame. The port's ocean draw
+(level_ocean.c) does not read the heights. mips2c slots can now be skipped
+while a symbol is #f (`dc_mips2c_skip_unless`), and ocean-interp-wave is
+skipped while *ocean-map* is #f: 409 calls in the robocave run. The display
+process dropped from 7.7 to 7.55 ms. The frame times below are within run to
+run noise of the last commit's. Level suite 2789/2789, robocave 7245/7245, snow
+213 names, citadel 159. The frame-500 shot is identical to the last commit's.
+
+| level | frame ms | was | C heap low water |
+|---|---|---|---|
+| beach | 23.0 | 22.9 | 109,904 |
+| jungle | 65.2 | 65.0 | 100,032 |
+| misty | 42.9 | 42.7 | 109,280 |
+| firecanyon | 24.2 | 24.4 | 109,904 |
+| village2 | 44.1 | 44.0 | 109,904 |
+| sunken | 56.8 | 56.4 | 107,528 |
+| swamp | 29.8 | 29.7 | 109,904 |
+| rolling | 22.3 | 22.5 | 109,904 |
+| ogre | 26.3 | 26.5 | 109,904 |
+| village3 | 44.5 | 44.9 | 109,904 |
+| snow | 36.9 | 37.0 | 104,336 |
+| robocave | 62.9 | 62.8 | 109,904 |
+| lavatube | 27.3 | 27.5 | 109,904 |
+| citadel | 48.9 | 48.9 | 109,904 |
+| finalboss | 24.5 | 24.7 | 107,488 |
