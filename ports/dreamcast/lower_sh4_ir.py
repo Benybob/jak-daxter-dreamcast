@@ -1263,7 +1263,7 @@ def lower_function(function,module,runtime,optimize,statics,excluded,wide_values
     # the store check: a store keeps the low word, and an add or logic op
     # computes it alone (AI-assisted).
     pointers=set()
-    if optimize and os.environ.get('DC_SH4_POINTER_NARROW'):  # opt-in: breaks boot (2026-12-06)
+    if optimize and not os.environ.get('DC_SH4_NO_POINTER_NARROW'):
         for value,r in registers.items():
             t,a=semantic_types.get(value),r.get('type')
             if r['class']!='gpr64' or t in ('object','binteger','none','number',None): continue
@@ -1271,6 +1271,30 @@ def lower_function(function,module,runtime,optimize,statics,excluded,wide_values
                 pointers.add(value)
         pointers-=addressed|zero_entry|false_entry|{function.get('lexical_saved')}
         pointers-={op['source'] for op in function['instructions'] if op['kind']=='register_address'}
+        pointers-=set(wide_values)
+        # Not an address all its life: a bitfield taken out by shifts (a type in
+        # a 128-bit res-tag: SHL 32 then SHR 32 needs the high word), or bits
+        # moved in from a 128-bit or float register.
+        for op in function['instructions']:
+            if op['kind'] in ('shl64','shr64','sar64','shlv64','shrv64','sarv64','unsupported') or                op['kind']=='move' and op['reads'] and registers[op['reads'][0]]['class']!='gpr64':
+                pointers-=set(op['reads'])|set(op['writes'])
+        # Nor a value that may be negative: a signed load writes it or a signed
+        # ordered compare reads it (bsp-camera-asm keeps leaf indices as negative
+        # bsp-node values and tests >= 0), with every value moved to or from it.
+        signed={v for op in function['instructions'] for v in
+                (op['writes'] if op['kind'] in ('load_memory','symbol_value') and op.get('signed') else
+                 op['reads'] if op['kind']=='branch' and op.get('signed') and op.get('condition') not in ('eq','ne') else ())}
+        links={}
+        for op in function['instructions']:
+            if op['kind']=='move' and op['reads'] and op['writes']:
+                a,b=op['reads'][0],op['writes'][0]
+                links.setdefault(a,set()).add(b); links.setdefault(b,set()).add(a)
+        todo=list(signed)
+        while todo:
+            v=todo.pop()
+            for w in links.get(v,()):
+                if w not in signed: signed.add(w); todo.append(w)
+        pointers-=signed
     narrow=set()
     if optimize and not os.environ.get('DC_SH4_NO_NARROW'):
         narrow={value for value,r in registers.items() if r['class']=='gpr64'}
@@ -1490,6 +1514,10 @@ def lower_function(function,module,runtime,optimize,statics,excluded,wide_values
         if registers[index]['class']!='gpr64': raise ValueError('expected integer virtual value')
         if index in low_word: raise ValueError('low-word value read as 64 bits')
         if index in remat: remat.pop(index)[0](low,high); consumed.add(index); return
+        if deferred and deferred[0]==index and index in pointers:  # its high word is zero, not source_high
+            source_low,_=held(index)
+            if low!=source_low: e.mov(low,source_low)
+            e.immediate(high,0); return
         if deferred and deferred[0]==index and (low,high)!=deferred[:0:-1]:  # a swap stores instead
             source_low,source_high=held(index)
             # Parallel move: write low first unless it is the source high.
@@ -1500,7 +1528,9 @@ def lower_function(function,module,runtime,optimize,statics,excluded,wide_values
             return
         # Reloading what was just stored, into the same registers, with no label
         # between (no other path in), is a no-op.
-        if stored==(len(e.code),index,low,high) and e.last_label!=len(e.code): return
+        if stored==(len(e.code),index,low,high) and e.last_label!=len(e.code):
+            if index in pointers: e.immediate(high,0)
+            return
         register=home(index)
         if register is not None:  # a resident slot holds a narrow value
             if low!=register: e.mov(low,register)
@@ -1567,8 +1597,9 @@ def lower_function(function,module,runtime,optimize,statics,excluded,wide_values
                 else: constant(high,value>>32)
         place_constant(index,emit,not symbol and bool(value>>32))
     def place_constant(index,emit,wide_high):
+        if index in pointers and wide_high: wide_misses.add(index)  # not a 32-bit address
         if index in forward:
-            if index in narrow and wide_high and index not in pointers: wide_misses.add(index)
+            if index in narrow and wide_high: wide_misses.add(index)
             remat[index]=(emit,wide_high); return
         emit(0,None if index in low_word else 1); store64(index)
     def emit_store64(index,low,high):

@@ -4659,3 +4659,46 @@ shot against the last commit: 1,602 pixels differ, all in the particle area.
 | finalboss | 25.2 | 25.3 | 108,144 |
 
 Robot Cave logic 39.0 to 38.5 ms.
+
+### Compiler: pointer-typed values kept 32-bit (2026-12-07)
+
+The fourth change from the last section is now on by default
+(`DC_SH4_NO_POINTER_NARROW=1` turns it off). A value typed as a structure,
+pointer, function or array keeps only its low word in its slot, and its high
+word is a constant zero. Three bugs had stopped every level from booting:
+
+- A pointer handed to the next op in registers, or reused straight after its
+  store, kept whatever its high register held. Now that register is set to 0.
+- res-lump's `get-property-value` takes a `type` out of a 128-bit tag with
+  SHL 32 then SHR 32, which needs the high word. Values touched by shifts, or
+  moved in from a 128-bit or float register, are no longer narrowed.
+- `bsp-camera-asm` reads bsp-node leaf indices that are negative and compares
+  them signed against 0. Values from signed loads or signed ordered compares,
+  and anything joined to them by moves, are no longer narrowed.
+
+Found by a hash bisect over function names, done in a throwaway copy of the
+compiler.
+
+All checks pass (kernel 90 and 532, arena, jak, level, Robot Cave 7242/7242,
+15 levels). Snow runs 213 process names and citadel 159, as before. Frame-500
+shot against the last commit: 1,617 pixels differ, all in the particle area.
+
+| level | frame ms | was | C heap low water |
+|---|---|---|---|
+| beach | 23.4 | 23.8 | 110,632 |
+| jungle | 66.1 | 66.8 | 100,672 |
+| misty | 43.4 | 44.2 | 109,944 |
+| firecanyon | 24.6 | 24.8 | 110,632 |
+| village2 | 44.8 | 45.3 | 110,632 |
+| sunken | 56.9 | 57.9 | 107,816 |
+| swamp | 30.6 | 31.0 | 110,632 |
+| rolling | 23.0 | 23.4 | 110,632 |
+| ogre | 26.7 | 27.0 | 110,632 |
+| village3 | 45.4 | 45.9 | 110,632 |
+| snow | 37.4 | 38.1 | 105,000 |
+| robocave | 65.0 | 66.1 | 110,632 |
+| lavatube | 27.9 | 28.2 | 110,632 |
+| citadel | 51.5 | 52.0 | 110,632 |
+| finalboss | 25.0 | 25.2 | 108,168 |
+
+Robot Cave logic 38.5 to 37.4 ms.
