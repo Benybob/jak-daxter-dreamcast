@@ -4787,3 +4787,35 @@ Frame-500 shot against the last commit: no pixel differs. Robot Cave:
 | finalboss | 24.9 | 25.0 | 107,656 |
 
 The C heap low water is about 1 KB lower on every level (the new code).
+
+## Display: draw-bones skipped when nothing reads it (2026-12-08)
+
+`draw-bones` now goes through a native stub. It calls the original GOAL
+function only for models whose ripple control is live or whose death timer is
+running (39,732 calls in the robocave run, 400 sent to GOAL). For everything
+else the merc, generic and shadow DMA it built was never read by the Dreamcast
+renderer, so the call returns at once. Display process 9.7 -> 9.3 ms in
+robocave; logic 37.3 -> 36.9 ms. Level suite 2786/2786 (two new checks),
+robocave 7243/7243, snow 213 names, citadel 159. Frame-500 shot against the
+last commit: 1,646 pixels differ, all in the particle area.
+
+| level | frame ms | was | C heap low water |
+|---|---|---|---|
+| beach | 23.2 | 23.4 | 109,480 |
+| jungle | 65.8 | 65.8 | 99,512 |
+| misty | 43.4 | 43.6 | 108,792 |
+| firecanyon | 24.4 | 24.5 | 109,480 |
+| village2 | 44.4 | 44.7 | 109,480 |
+| sunken | 56.8 | 57.2 | 106,672 |
+| swamp | 30.2 | 30.6 | 109,480 |
+| rolling | 22.9 | 23.0 | 109,480 |
+| ogre | 26.6 | 26.7 | 109,480 |
+| village3 | 45.1 | 45.2 | 109,480 |
+| snow | 37.2 | 32.0 | 103,848 |
+| robocave | 64.4 | 64.8 | 109,480 |
+| lavatube | 27.5 | 27.6 | 109,480 |
+| citadel | 51.1 | 51.3 | 109,480 |
+| finalboss | 24.8 | 24.9 | 107,016 |
+
+Snow is back in the 37 ms band it showed before the last commit (37.4); the
+32.0 reading was the outlier. The C heap is 640 bytes lower (the new stubs).

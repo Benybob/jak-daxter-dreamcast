@@ -517,6 +517,7 @@ uint32_t dc_kernel_boot_cases(void *memory,uint32_t capacity,dc_runtime_check ch
        CHECK(dc_res_native_install(&rt,sync_code),1,"res-lump lookup-tag-idx runs natively");
        CHECK(dc_res_native_install_by_name(&rt,sync_code),1,"entity-by-name answers are remembered");
        CHECK(dc_res_native_install_bones(&rt,sync_code),1,"the PS2 renderers' bone matrices are not computed");
+       CHECK(dc_res_native_install_draw_bones(&rt,sync_code),1,"draw-bones runs only for ripples and death timers");
        CHECK(dc_res_native_install_tie_draw(&rt,sync_code),1,"tie trees are kept for collision and not drawn");
        CHECK(dc_res_native_install_quaternion(&rt,sync_code),1,"the joints' quaternion math runs in C");
        CHECK(dc_res_native_install_box_test(&rt,sync_code),1,"collision's bounding-sphere box test runs in C");
@@ -605,6 +606,7 @@ uint32_t dc_kernel_boot_cases(void *memory,uint32_t capacity,dc_runtime_check ch
        CHECK(dc_res_native.by_name_checked>=32u,1,"remembered entity-by-name answers were compared with GOAL");
        CHECK(dc_res_native.by_name_mismatches,0,"remembered entity-by-name answers match GOAL");
        CHECK(dc_res_native.bones_skipped>=DISPLAY_FRAMES/2u,1,"the bone-matrix pass was skipped in the display frames");
+       CHECK(dc_draw_bones_native[0]>dc_draw_bones_native[1],1,"draw-bones was skipped for merc models in the display frames");
        {extern volatile uint32_t dc_m27_checked,dc_m27_mismatches;  /* collide_cache.cpp, SH-4 */
         CHECK(dc_m27_checked>=32u,1,"collide-cache method 27's C strip walk was compared with the translation");
         CHECK(dc_m27_mismatches,0,"collide-cache method 27's C strip walk matches the translation");}

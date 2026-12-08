@@ -221,6 +221,43 @@ int dc_res_native_install_bones(dc_goal_runtime *rt,dc_goal_cache_sync sync){
  return native && dc_goal_set_symbol(rt,symbol,native);
 }
 
+/* draw-bones (bones.gc) only where it matters here (AI-assisted). For a merc
+ * draw-control it queues the bone matrices (skipped above), sets the merc,
+ * generic and shadow renderers' DMA and *merc-bucket-info*, and asks for
+ * texture scrolls; none of that is read with the PS2 renderers off
+ * (level_models.c draws from the cspace bones). Two things are game state and
+ * still run the original: a ripple-control (ripple-find-height, the water
+ * height actors stand on, reads its faded-scale and the waveform the request
+ * converts) and a running death-timer (it counts down and sends 'death-end).
+ * draw-control (C offsets, the retail ones less the type word): data-format
+ * +2, ripple +60, death-timer +72. dc_draw_bones_native: calls, calls that
+ * ran the original. */
+volatile uint32_t dc_draw_bones_native[2];
+typedef uint64_t (*draw_bones_fn)(uint64_t,uint64_t,float);
+static draw_bones_fn draw_bones_goal;
+static uint32_t draw_bones_s7;
+static uint64_t draw_bones_native(uint64_t dc,uint64_t buf,float dist){
+ const uint8_t *d=(const uint8_t *)(uintptr_t)(uint32_t)dc;
+ ++dc_draw_bones_native[0];
+ if(d[2]==1u && (*(const uint32_t *)(const void *)(d+60)!=draw_bones_s7 || d[72]!=0u)){
+  ++dc_draw_bones_native[1];return draw_bones_goal(dc,buf,dist);}
+ return 0;
+}
+int dc_res_native_install_draw_bones(dc_goal_runtime *rt,dc_goal_cache_sync sync){
+ static unsigned char code[12]={1,0xd0,0x2b,0x40,9,0,9,0,0,0,0,0};
+ dc_goal_code_export function={"dc-native-draw-bones",code,12,NULL,0};
+ dc_goal_module_result result;dc_goal_code_entry_info info;
+ uint32_t target=(uint32_t)(uintptr_t)draw_bones_native,symbol,old,native;
+ enum dc_goal_error prior=rt->error;
+ symbol=dc_goal_find(rt,"draw-bones");old=symbol?dc_goal_symbol_value(rt,symbol):0;
+ if(rt->error!=DC_GOAL_OK || !old || !dc_goal_code_entry(rt,old,&info) || info.symbol!=symbol){rt->error=prior;return 0;}
+ draw_bones_goal=(draw_bones_fn)(uintptr_t)old;draw_bones_s7=rt->s7;
+ memcpy(code+8,&target,4);
+ if(!dc_goal_load_module(rt,&function,1,sync,NULL,&result))return 0;
+ native=dc_goal_symbol_value(rt,dc_goal_find(rt,"dc-native-draw-bones"));
+ return native && dc_goal_set_symbol(rt,symbol,native);
+}
+
 /* Quaternion math in C (AI-assisted). The joint animation of every actor runs
  * quaternion->matrix, quaternion*! and quaternion-normalize! (math/quaternion.gc)
  * many times a frame: about a fifth of the display process in Sandover. Each
@@ -318,11 +355,11 @@ static uint64_t qnorm_native(uint64_t quat){
  * replacement above); the function it held is returned in *original. */
 static int rebind(dc_goal_runtime *rt,dc_goal_cache_sync sync,const char *name,const char *native_name,
                   uint32_t target,uint32_t *original){
- static unsigned char code[16][12];static unsigned used;
+ static unsigned char code[24][12];static unsigned used;
  static const unsigned char stub[12]={1,0xd0,0x2b,0x40,9,0,9,0,0,0,0,0};
  dc_goal_code_export function;dc_goal_module_result result;dc_goal_code_entry_info info;
  uint32_t symbol,old,native;enum dc_goal_error prior=rt->error;
- if(used>=16)return 0;
+ if(used>=24)return 0;
  symbol=dc_goal_find(rt,name);old=symbol?dc_goal_symbol_value(rt,symbol):0;
  if(rt->error!=DC_GOAL_OK || !old || !dc_goal_code_entry(rt,old,&info) || info.symbol!=symbol){rt->error=prior;return 0;}
  memcpy(code[used],stub,12);memcpy(code[used]+8,&target,4);
