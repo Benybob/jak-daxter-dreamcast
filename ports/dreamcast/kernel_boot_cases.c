@@ -521,6 +521,7 @@ uint32_t dc_kernel_boot_cases(void *memory,uint32_t capacity,dc_runtime_check ch
        CHECK(dc_res_native_install_bones(&rt,sync_code),1,"the PS2 renderers' bone matrices are not computed");
        CHECK(dc_res_native_install_draw_bones(&rt,sync_code),1,"draw-bones runs only for ripples and death timers");
        CHECK(dc_res_native_install_dapd(&rt,sync_code),1,"dma-add-process-drawable runs in C");
+       CHECK(dc_res_native_install_rcyl(&rt,sync_code),1,"ray-cylinder-intersect runs in C");
        CHECK(dc_res_native_install_tie_draw(&rt,sync_code),1,"tie trees are kept for collision and not drawn");
        CHECK(dc_res_native_install_quaternion(&rt,sync_code),1,"the joints' quaternion math runs in C");
        CHECK(dc_res_native_install_box_test(&rt,sync_code),1,"collision's bounding-sphere box test runs in C");

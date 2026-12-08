@@ -4893,3 +4893,28 @@ run noise of the last commit's. Level suite 2789/2789, robocave 7245/7245, snow
 | lavatube | 27.3 | 27.5 | 109,904 |
 | citadel | 48.9 | 48.9 | 109,904 |
 | finalboss | 24.5 | 24.7 | 107,488 |
+
+### Collision: ray-cylinder-intersect in C; typed callees accept C stubs (2026-12-08)
+
+ray-cylinder-intersect now runs in C (res_native.c, rebound with a float-return stub).
+The first 256 calls are checked against the GOAL version: robocave had 47,517 calls, 256 checked, 0 mismatches.
+mips2c typed callees now accept a rebound native's stub, so the mips2c code calling it skips the slow path.
+Level suite 2790/2790, robocave 7246/7246. The frame-500 shot diff is 1,642 pixels in the particle area.
+
+| level | frame ms | was | C heap low water |
+|---|---|---|---|
+| beach | 22.9 | 23.0 | 108,688 |
+| jungle | 64.5 | 65.2 | 98,816 |
+| misty | 42.9 | 42.9 | 108,080 |
+| firecanyon | 24.1 | 24.2 | 108,688 |
+| village2 | 44.0 | 44.1 | 108,688 |
+| sunken | 56.4 | 56.8 | 107,840 |
+| swamp | 29.8 | 29.8 | 108,688 |
+| rolling | 22.2 | 22.3 | 108,688 |
+| ogre | 26.2 | 26.3 | 108,688 |
+| village3 | 44.1 | 44.5 | 108,688 |
+| snow | 30.9 | 36.9 | 103,120 |
+| robocave | 62.6 | 62.9 | 108,688 |
+| lavatube | 27.2 | 27.3 | 108,688 |
+| citadel | 48.5 | 48.9 | 108,688 |
+| finalboss | 24.3 | 24.5 | 106,272 |

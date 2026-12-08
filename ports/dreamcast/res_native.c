@@ -831,11 +831,11 @@ static uint64_t getp_native(uint64_t system,uint64_t group,uint64_t state){
  *   sts fpul,r0; mov r0,r1; shll r1; subc r1,r1; lds.l @r15+,pr; rts; nop */
 static int rebind_float(dc_goal_runtime *rt,dc_goal_cache_sync sync,const char *name,const char *native_name,
                         uint32_t target,uint32_t *original){
- static unsigned char code[4][28] __attribute__((aligned(4)));static unsigned used;
+ static unsigned char code[6][28] __attribute__((aligned(4)));static unsigned used;
  static const uint16_t words[12]={0x4f22,0xd005,0x400b,0x0009,0xf01d,0x005a,0x6103,0x4100,0x311a,0x4f26,0x000b,0x0009};
  dc_goal_code_export function;dc_goal_module_result result;dc_goal_code_entry_info info;
  uint32_t symbol,old,native;enum dc_goal_error prior=rt->error;
- if(used>=4)return 0;
+ if(used>=6)return 0;
  symbol=dc_goal_find(rt,name);old=symbol?dc_goal_symbol_value(rt,symbol):0;
  if(rt->error!=DC_GOAL_OK || !old || !dc_goal_code_entry(rt,old,&info) || info.symbol!=symbol){rt->error=prior;return 0;}
  memcpy(code[used],words,24);memcpy(code[used]+24,&target,4);
@@ -1654,3 +1654,71 @@ static int install_dapd(dc_goal_runtime *rt,dc_goal_cache_sync sync){
  return 1;
 }
 int dc_res_native_install_dapd(dc_goal_runtime *rt,dc_goal_cache_sync sync){return install_dapd(rt,sync);}
+
+/* ray-cylinder-intersect (collide-func.gc) in C (AI-assisted). Cylinder probes
+ * (cylinder.gc) call it for each cylinder they try. The VU code, lane by lane
+ * as the backend lowers it, each step one binary32 operation: p = ro - co;
+ * t0 = (py ay + px ax) + pz az; dd = (dy ay + dx ax) + dz az. A register moved
+ * out of a vector is its low 64 bits, so each sign test is the y lane's: t0
+ * and t0 + dd both negative, or t0 - len and (t0 + dd) - len both not
+ * negative, is a miss (-1e8). Otherwise the ray-sphere function on p - a t0
+ * and d - a dd; a negative result is a miss; else t = t0 + dd u, and the
+ * point co + a t (w kept) is stored to pt-out unless t < 0 (the MIPS delay
+ * slot stores it before the last test, t - len not negative, is a miss).
+ * The first RCYL_CHECKED calls also run the GOAL function and compare the
+ * result's bits and pt-out. */
+enum {RCYL_CHECKED=256};
+volatile uint32_t dc_rcyl_native[3];  /* calls, checked, mismatches */
+typedef float (*rcyl_fn)(uint64_t,uint64_t,uint64_t,uint64_t,float,float,uint64_t);
+static rcyl_fn rcyl_goal;
+static uint32_t rcyl_sphere;  /* pc-port-raw-ray-sphere-implementation's symbol */
+static inline uint32_t rcyl_sign(float f){uint32_t b;memcpy(&b,&f,4);return b>>31;}
+__attribute__((optimize("fp-contract=off")))
+static float rcyl_core(const float *ro,const float *rd,const float *co,const float *ax,float rad,float len,float *out,int *wrote){
+ float p[4],v1[4] __attribute__((aligned(16))),v2[4] __attribute__((aligned(16)));
+ float t0,dd,u,t;unsigned k;
+ *wrote=0;
+ for(k=0;k<4;++k)p[k]=ro[k]-co[k];
+ {const float a=p[1]*ax[1],b=p[0]*ax[0],c=p[2]*ax[2];t0=a+b;t0=t0+c;}
+ {const float a=rd[1]*ax[1],b=rd[0]*ax[0],c=rd[2]*ax[2];dd=a+b;dd=dd+c;}
+ {const float s=dd+t0;
+  if(rcyl_sign(t0)&rcyl_sign(s))return -100000000.0f;
+  {const float e=t0-len,f=s-len;if(!(rcyl_sign(e)|rcyl_sign(f)))return -100000000.0f;}}
+ for(k=0;k<4;++k){const float m=ax[k]*t0;v1[k]=p[k]-m;}
+ for(k=0;k<4;++k){const float m=ax[k]*dd;v2[k]=rd[k]-m;}
+ u=((ray_fn)(uintptr_t)*(const volatile uint32_t *)(uintptr_t)rcyl_sphere)(rad,(uint64_t)(uintptr_t)v1,(uint64_t)(uintptr_t)v2);
+ if(rcyl_sign(u))return -100000000.0f;
+ {const float m=dd*u;t=t0+m;}
+ if(rcyl_sign(t))return -100000000.0f;
+ for(k=0;k<3;++k){const float m=ax[k]*t;out[k]=co[k]+m;}
+ out[3]=co[3];*wrote=1;
+ {const float e=t-len;if(!rcyl_sign(e))return -100000000.0f;}
+ return u;
+}
+static float rcyl_native(uint64_t ro,uint64_t rd,uint64_t co,uint64_t ax,float rad,float len,uint64_t pt){
+ float *out=(float *)(uintptr_t)(uint32_t)pt;float mine[4],r;int wrote;
+ ++dc_rcyl_native[0];
+#define RCYL_P(x) ((const float *)(uintptr_t)(uint32_t)(x))
+ if(dc_rcyl_native[1]<RCYL_CHECKED){
+  float before[4],g;uint32_t a,b;int bad=0;
+  memcpy(before,out,16);
+  r=rcyl_core(RCYL_P(ro),RCYL_P(rd),RCYL_P(co),RCYL_P(ax),rad,len,mine,&wrote);
+  g=rcyl_goal(ro,rd,co,ax,rad,len,pt);++dc_rcyl_native[1];
+  memcpy(&a,&r,4);memcpy(&b,&g,4);
+  if(a!=b || memcmp(out,wrote?mine:before,16))bad=1;
+  if(bad)++dc_rcyl_native[2];
+  return g;
+ }
+ r=rcyl_core(RCYL_P(ro),RCYL_P(rd),RCYL_P(co),RCYL_P(ax),rad,len,mine,&wrote);
+ if(wrote)memcpy(out,mine,16);
+#undef RCYL_P
+ return r;
+}
+int dc_res_native_install_rcyl(dc_goal_runtime *rt,dc_goal_cache_sync sync){
+ uint32_t old=0;enum dc_goal_error prior=rt->error;
+ rcyl_sphere=dc_goal_find(rt,"pc-port-raw-ray-sphere-implementation");
+ if(rt->error!=DC_GOAL_OK || !rcyl_sphere){rt->error=prior;return 0;}
+ if(!rebind_float(rt,sync,"ray-cylinder-intersect","dc-native-ray-cylinder-intersect",(uint32_t)(uintptr_t)rcyl_native,&old))return 0;
+ rcyl_goal=(rcyl_fn)(uintptr_t)old;
+ return 1;
+}

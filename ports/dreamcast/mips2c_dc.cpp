@@ -352,7 +352,11 @@ static bool typed_callee(u32 addr, const u64* args, u64* result) {
       }
       uint32_t value = symbol ? dc_goal_symbol_value(g_rt, symbol) : 0;
       if (symbol && g_rt->error != DC_GOAL_OK) { g_callee_symbol[i] = 0; g_callee_cell[i] = nullptr; }  /* no longer a symbol */
-      if (value && value == addr && dc_goal_code_entry(g_rt, value, &info) && info.symbol == symbol)
+      /* The symbol's current value is what GOAL would call, whoever owns the
+       * code: a C replacement's stub (res_native.c rebind) is owned by its own
+       * dc-native- symbol, and requiring the callee's name here sent each of
+       * its calls back through this lookup (AI-assisted). */
+      if (value && value == addr && dc_goal_code_entry(g_rt, value, &info))
         g_callee_addr[i] = value;
       g_rt->error = prior;
     }
