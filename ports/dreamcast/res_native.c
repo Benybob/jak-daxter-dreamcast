@@ -1472,3 +1472,185 @@ int dc_res_native_install_decomp(dc_goal_runtime *rt,dc_goal_cache_sync sync){
   if(rebind(rt,sync,"mem-copy!","dc-native-mem-copy!",(uint32_t)(uintptr_t)mcopy_native,&c)){mcopy_goal=(mcopy_fn)(uintptr_t)c;dc_mcopy_native.installed=1;}}
  return 1;
 }
+
+/* dma-add-process-drawable (drawable.gc) in C (AI-assisted). Every drawn
+ * process-drawable runs it each frame: the was-drawn and needs-clip bits, the
+ * view test, the LOD by camera distance, the level's closest object and
+ * texture mask, draw-bones and lod-set!. Its lighting (the time-of-day light
+ * group, faded by the secondary interpolation, into the scratchpad's
+ * vu-lights) is read only by draw-bones' merc setup, which the PS2 renderers
+ * being off leaves unread (dc-native-draw-bones), so only the interpolation's
+ * own state (current-secondary-interp) is kept. The title effect, the debug
+ * lights and the PC's LOD settings (ps2-lod-dist? #f) run the GOAL function.
+ * The VU steps are one binary32 operation each, in the macros' order; the
+ * camera distance's last square is times one (.max.w.vf vf29 vf0 vf0
+ * broadcasts w into every lane). Offsets are the C ones (retail less
+ * the type word): draw-control status +0, global-effect +3, mgeo +12, lod-set
+ * +24 (8 a LOD: geo, dist), max-lod +56, force-lod +57, cur-lod +58,
+ * desired-lod +59, light-index +68, sink-group +80, origin +108, bounds +124,
+ * secondary-interp +172, current-secondary-interp +176,
+ * shadow-mask +180, level-index +181; *math-camera* d +0, camera-rot +364,
+ * plane +860, guard-plane +924; *time-of-day-context* light-masks-0 +2092,
+ * -1 +2094, light-interp +2096; sink-group merc-sink +0, level +12; the
+ * sink's foreground-texture-page +4; level closest-object +288, texture-mask
+ * +2508; merc-ctrl masks +96; *matrix-engine* length +0, allocated-length +4,
+ * data +12; process ppointer +20, pid +36; *pc-settings* ps2-lod-dist? +296.
+ * The first DAPD_CHECKED calls work on a copy (no draw-bones, nothing else
+ * written), run the GOAL function, and compare status, mgeo, cur-lod,
+ * desired-lod, current-secondary-interp, the matrix-engine entry and the
+ * level's closest object and texture mask.
+ * --dump dc_dapd_native 16: calls, run in GOAL (title, debug, PC LODs),
+ * checked, mismatches. */
+enum {DAPD_CHECKED=512};
+volatile uint32_t dc_dapd_native[4];
+volatile uint32_t dc_dapd_bad[9];
+typedef uint64_t (*dapd_fn)(uint64_t,uint64_t,uint64_t,uint64_t);
+typedef uint64_t (*paused_fn)(void);
+static dapd_fn dapd_goal;
+static uint32_t dapd_s7,dapd_camera,dapd_tod,dapd_teleport,dapd_lights,dapd_paused,dapd_engine,dapd_settings,dapd_bones;
+#define DAPD_W(p,o) (*(uint32_t *)(void *)((uint8_t *)(p)+(o)))
+#define DAPD_F(p,o) (*(float *)(void *)((uint8_t *)(p)+(o)))
+#define DAPD_SYM(s) (*(const volatile uint32_t *)(uintptr_t)(s))
+typedef struct {int pushed;uint64_t handle;int level_set;uint32_t level,page;float closest;uint32_t mask;} dapd_effects;
+/* The function's work on draw-control d (the real one, or a copy when dry).
+ * Returns 0 done, 1 the GOAL function must run instead. */
+__attribute__((optimize("fp-contract=off")))
+static int dapd_core(uint8_t *d,uint32_t pd,uint64_t buf,int dry,dapd_effects *fx){
+ uint8_t status=(uint8_t)(d[0]&~8u);
+ const float *cam=(const float *)(uintptr_t)DAPD_SYM(dapd_camera);
+ float s[4] __attribute__((aligned(16)));float dist,vx,vy,vz;int lod=0;
+ const int max_lod=(int8_t)d[56],force=(int8_t)d[57];
+ memset(fx,0,sizeof *fx);
+ /* the cases the GOAL function keeps, before anything is written: the title
+  * effect, the debug lights, the PC's LOD settings (ps2-lod-dist? #f) */
+ if(d[3]==3u || DAPD_SYM(dapd_lights)!=dapd_s7)return 1;
+ {const uint32_t settings=DAPD_SYM(dapd_settings);
+  if(!settings || settings==dapd_s7 || DAPD_W((uintptr_t)settings,296)==dapd_s7)return 1;}
+ d[0]=status;
+ if(status&(2u|4u|16u))return 0;
+ s[0]=DAPD_F(d,108)+DAPD_F(d,124);s[1]=DAPD_F(d,112)+DAPD_F(d,128);s[2]=DAPD_F(d,116)+DAPD_F(d,132);
+ {const float w0=DAPD_F(d,120)*0.f;s[3]=w0+DAPD_F(d,136);}
+ {const float *p=cam+860/4;uint32_t sign=0;unsigned i;
+  _Pragma("GCC unroll 4")for(i=0;i<4;++i){
+   float acc=p[i]*s[0];
+   {const float t=p[4+i]*s[1];acc=acc+t;}
+   {const float t=p[8+i]*s[2];acc=acc+t;}
+   {const float v=(acc-p[12+i])+s[3];uint32_t bits;__builtin_memcpy(&bits,&v,4);sign|=bits;}}
+  if(sign&0x80000000u)return 0;}
+ {/* the secondary interpolation (the light group itself is not needed) */
+  float interp=DAPD_F(d,172),cur=DAPD_F(d,176);const uint32_t lev=d[181],msk=d[180];
+  if(!(lev==2u || !msk)){
+   const uint8_t *tod=(const uint8_t *)(uintptr_t)DAPD_SYM(dapd_tod);
+   const uint32_t a=tod[2092+lev]&msk,b=tod[2094+lev]&msk;const float li=DAPD_F(tod,2096+4*lev);
+   if(a || b)interp=(a && b)?1.f:!a?li:1.f-li;
+  }
+  if(DAPD_SYM(dapd_teleport)!=dapd_s7)cur=interp;
+  if(!(interp==cur)){
+   const paused_fn paused=(paused_fn)(uintptr_t)DAPD_SYM(dapd_paused);
+   if((uint32_t)paused()==dapd_s7){
+    const float f=cur-interp;
+    cur=__builtin_fabsf(f)<0.2f?interp:f<0.f?0.2f+cur:-0.2f+cur;
+    DAPD_F(d,176)=cur;}
+  }
+ }
+ {const float *r=cam+364/4;
+  float acc[3],q[3],w;unsigned k;
+  _Pragma("GCC unroll 3")for(k=0;k<3;++k){
+   float a=r[12+k]*1.f;
+   {const float t=r[k]*s[0];a=a+t;}
+   {const float t=r[4+k]*s[1];a=a+t;}
+   {const float t=r[8+k]*s[2];acc[k]=a+t;}}
+  vx=acc[0];vy=acc[1];vz=acc[2];
+  q[0]=vx*vx;q[1]=vy*vy;q[2]=vz*vz;
+  {const float sum=q[0]+q[1];const float t=1.f*q[2];w=sum+t;}
+  dist=(1.f-s[3])+__builtin_sqrtf(w);
+  (void)vy;
+ }
+ if(!(0.f<vz+DAPD_F(d,136)))return 0;
+ if(max_lod){
+  if(force>=0){lod=force;if(DAPD_F(d,28+8*max_lod)<dist)return 0;}
+  else while(lod<max_lod && DAPD_F(d,28+8*lod)<dist)++lod;
+ }
+ if(DAPD_F(d,28+8*lod)<dist && force<0)return 0;
+ {const uint8_t *sink=(const uint8_t *)(uintptr_t)DAPD_W(d,80);
+  const uint32_t level=DAPD_W(sink,12),page=(uint32_t)((int8_t)((const uint8_t *)(uintptr_t)DAPD_W(sink,0))[4]+6);
+  if(!(status&64u)){
+   float closest=DAPD_F((uintptr_t)level,288+4*page);uint32_t mask=0;int masked=0;
+   if(dist<closest)closest=dist;
+   if(page!=6u && d[181]!=2u){
+    const uint8_t *mgeo=(const uint8_t *)(uintptr_t)DAPD_W(d,12);
+    mask=DAPD_W(mgeo,102400.f<dist?96:81920.f<dist?100:104);masked=1;}
+   fx->level_set=1;fx->level=level;fx->page=page;fx->closest=closest;
+   fx->mask=DAPD_W((uintptr_t)level,2508+4*page)|(masked?mask:0u);
+   if(!dry){DAPD_F((uintptr_t)level,288+4*page)=closest;DAPD_W((uintptr_t)level,2508+4*page)=fx->mask;}
+  }
+ }
+ {int clip=0;const float *p=cam+924/4;uint32_t sign=0;unsigned i;
+  _Pragma("GCC unroll 4")for(i=0;i<4;++i){
+   float acc=p[i]*s[0];
+   {const float t=p[4+i]*s[1];acc=acc+t;}
+   {const float t=p[8+i]*s[2];acc=acc+t;}
+   {const float v=(acc-p[12+i])-s[3];uint32_t bits;__builtin_memcpy(&bits,&v,4);sign|=bits;}}
+  clip=(sign&0x80000000u)!=0 || dist<1.2f*cam[0];
+  status=clip?(uint8_t)(status|1u):(uint8_t)(status&~1u);
+ }
+ status|=8u;d[0]=status;
+ if(status&32u)return 0;  /* skip-bones: no lod-set! either */
+ if(!dry){
+  typedef uint64_t (*bones_fn)(uint64_t,uint64_t,float);
+  ((bones_fn)(uintptr_t)DAPD_SYM(dapd_bones))((uint64_t)(uint32_t)(uintptr_t)d,buf,dist);
+ }
+ if(lod<(int8_t)d[58] && (d[0]&128u)){
+  uint8_t *engine=(uint8_t *)(uintptr_t)DAPD_SYM(dapd_engine);
+  const int32_t length=(int32_t)DAPD_W(engine,0);
+  if(length<(int32_t)DAPD_W(engine,4)){
+   const uint32_t pp=DAPD_W((uintptr_t)pd,20);
+   const uint32_t pid=DAPD_W((uintptr_t)*(const uint32_t *)(uintptr_t)pp,36);
+   fx->pushed=1;fx->handle=(uint64_t)pp|(uint64_t)pid<<32;
+   if(!dry){memcpy(engine+12+8*length,&fx->handle,8);DAPD_W(engine,0)=(uint32_t)(length+1);}
+  }
+ }
+ {int v=lod<max_lod?lod:max_lod;if(v<0)v=0;
+  d[59]=(uint8_t)v;
+  if((int8_t)d[58]!=v){DAPD_W(d,12)=DAPD_W(d,24+8*v);d[58]=(uint8_t)v;}}
+ return 0;
+}
+static uint64_t dapd_native(uint64_t pd,uint64_t dc,uint64_t sym,uint64_t buf){
+ uint8_t *d=(uint8_t *)(uintptr_t)(uint32_t)dc;dapd_effects fx;
+ ++dc_dapd_native[0];
+ if(dc_dapd_native[2]<DAPD_CHECKED){
+  uint8_t copy[192] __attribute__((aligned(16)));
+  memcpy(copy,d,188);
+  if(dapd_core(copy,(uint32_t)pd,buf,1,&fx)){++dc_dapd_native[1];return dapd_goal(pd,dc,sym,buf);}
+  {uint8_t *engine=(uint8_t *)(uintptr_t)DAPD_SYM(dapd_engine);const int32_t before=(int32_t)DAPD_W(engine,0);
+   int bad=0;dapd_goal(pd,dc,sym,buf);++dc_dapd_native[2];
+   if(copy[0]!=d[0]){bad=1;++dc_dapd_bad[0];if(!dc_dapd_bad[8])dc_dapd_bad[8]=copy[0]|d[0]<<8|0x10000u;}
+   if(DAPD_W(copy,12)!=DAPD_W(d,12)){bad=1;++dc_dapd_bad[1];}
+   if(copy[58]!=d[58]){bad=1;++dc_dapd_bad[2];}
+   if(copy[59]!=d[59]){bad=1;++dc_dapd_bad[3];}
+   if(DAPD_W(copy,176)!=DAPD_W(d,176)){bad=1;++dc_dapd_bad[4];}
+   if(((int32_t)DAPD_W(engine,0)!=before+fx.pushed) ||
+      (fx.pushed && memcmp(engine+12+8*before,&fx.handle,8))){bad=1;++dc_dapd_bad[5];}
+   if(fx.level_set){uint32_t c;memcpy(&c,&fx.closest,4);
+    if(DAPD_W((uintptr_t)fx.level,288+4*fx.page)!=c){bad=1;++dc_dapd_bad[6];}
+    if(DAPD_W((uintptr_t)fx.level,2508+4*fx.page)!=fx.mask){bad=1;++dc_dapd_bad[7];}}
+   if(bad)++dc_dapd_native[3];}
+  return 0;
+ }
+ if(dapd_core(d,(uint32_t)pd,buf,0,&fx)){++dc_dapd_native[1];return dapd_goal(pd,dc,sym,buf);}
+ return 0;
+}
+static int install_dapd(dc_goal_runtime *rt,dc_goal_cache_sync sync){
+ uint32_t old=0;enum dc_goal_error prior=rt->error;
+ dapd_camera=dc_goal_find(rt,"*math-camera*");dapd_tod=dc_goal_find(rt,"*time-of-day-context*");
+ dapd_teleport=dc_goal_find(rt,"*teleport*");dapd_lights=dc_goal_find(rt,"*display-lights*");
+ dapd_paused=dc_goal_find(rt,"paused?");dapd_engine=dc_goal_find(rt,"*matrix-engine*");
+ dapd_settings=dc_goal_find(rt,"*pc-settings*");dapd_bones=dc_goal_find(rt,"draw-bones");
+ if(rt->error!=DC_GOAL_OK || !dapd_camera || !dapd_tod || !dapd_teleport || !dapd_lights || !dapd_paused ||
+    !dapd_engine || !dapd_settings || !dapd_bones){rt->error=prior;return 0;}
+ dapd_s7=rt->s7;
+ if(!rebind(rt,sync,"dma-add-process-drawable","dc-native-dma-add-process-drawable",(uint32_t)(uintptr_t)dapd_native,&old))return 0;
+ dapd_goal=(dapd_fn)(uintptr_t)old;
+ return 1;
+}
+int dc_res_native_install_dapd(dc_goal_runtime *rt,dc_goal_cache_sync sync){return install_dapd(rt,sync);}

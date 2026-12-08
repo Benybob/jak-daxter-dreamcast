@@ -4819,3 +4819,46 @@ last commit: 1,646 pixels differ, all in the particle area.
 
 Snow is back in the 37 ms band it showed before the last commit (37.4); the
 32.0 reading was the outlier. The C heap is 640 bytes lower (the new stubs).
+
+## Display: dma-add-process-drawable in C (2026-12-08)
+
+`dma-add-process-drawable` (drawable.gc) now runs in C (res_native.c): the
+was-drawn and needs-clip bits, the view test, the camera-distance LOD, the
+level's closest object and texture mask, the secondary-interpolation step,
+draw-bones, the matrix-engine push and lod-set!. The time-of-day light group it
+built into the scratchpad's vu-lights is skipped, because only the PS2
+renderers' merc setup reads it. The title effect, the debug lights and the PC
+LOD settings (ps2-lod-dist? #f) still run the GOAL function.
+
+The first 512 calls run dry on a copy of the draw-control, then run the GOAL
+function, and the two are compared field by field. The first version failed
+358 of the 512 because it read `.max.w.vf vf29 vf0 vf0` as a write mask. It is
+a broadcast, so the camera distance's z square is times one. After the fix: 0
+mismatches, 108,132 calls in the robocave run, none sent to GOAL.
+
+The level ELF grew by about 2 KB, which left no free 8 KiB block in the KOS
+heap at check 437. The module loader's rollback snapshot now takes 4 KiB pieces
+(goal_module.c).
+
+Robocave: display process 9.3 -> 7.7 ms, logic 36.9 -> 35.2 ms, frame 64.4 ->
+62.8 ms. Level suite 2788/2788, robocave 7244/7244, snow 213 names, citadel
+159. Frame-500 shot against the last commit: 1,655 pixels differ, all in the
+particle area.
+
+| level | frame ms | was | C heap low water |
+|---|---|---|---|
+| beach | 22.9 | 23.2 | 110,464 |
+| jungle | 65.0 | 65.8 | 100,560 |
+| misty | 42.7 | 43.4 | 109,840 |
+| firecanyon | 24.4 | 24.4 | 110,464 |
+| village2 | 44.0 | 44.4 | 110,464 |
+| sunken | 56.4 | 56.8 | 108,064 |
+| swamp | 29.7 | 30.2 | 110,464 |
+| rolling | 22.5 | 22.9 | 110,464 |
+| ogre | 26.5 | 26.6 | 110,464 |
+| village3 | 44.9 | 45.1 | 110,464 |
+| snow | 37.0 | 37.2 | 104,800 |
+| robocave | 62.8 | 64.4 | 110,464 |
+| lavatube | 27.5 | 27.5 | 110,464 |
+| citadel | 48.9 | 51.1 | 110,464 |
+| finalboss | 24.7 | 24.8 | 108,072 |

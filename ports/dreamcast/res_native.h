@@ -24,6 +24,8 @@ int dc_res_native_install_bones(dc_goal_runtime *rt,dc_goal_cache_sync sync);
  * dc_draw_bones_native 8: calls, calls that ran the original. */
 extern volatile uint32_t dc_draw_bones_native[2];
 int dc_res_native_install_draw_bones(dc_goal_runtime *rt,dc_goal_cache_sync sync);
+extern volatile uint32_t dc_dapd_native[4];
+int dc_res_native_install_dapd(dc_goal_runtime *rt,dc_goal_cache_sync sync);
 /* drawable-tree-instance-tie's draw a no-op: the logic BSP keeps the tie trees
  * for their collision only (build_logic_bsp.py). Counts calls. */
 extern volatile uint32_t dc_res_native_tie_draws;
