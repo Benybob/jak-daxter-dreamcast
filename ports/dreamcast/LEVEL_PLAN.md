@@ -5110,3 +5110,23 @@ It was 7.1% of the citb-arm processes' samples in Citadel; the frame gains are s
 | rolling | 21.3 | 21.3 | | | |
 
 Robocave's frame-500 shot against md1: 1532 px, bbox 160,102-482,238 (particles).
+
+### Background faces: one compare a guard-band bound (AI-assisted)
+
+render_base.c's fast face loop tested each projected vertex with `px>=-1024&&px<=1664...`; on the
+SH-4, GCC makes each `>=`/`<=` two compares and two branches. It now tests `!(px< -1024)` etc., one
+compare each, as the instance and model passes do. These differ only for a NaN px or py, and any NaN
+there makes the face's area NaN, so `area==area` sends such a face to the clipper path, as before.
+
+| level | was | now | level | was | now |
+|---|---|---|---|---|---|
+| beach | 22.0 | 22.1 | ogre | 25.5 | 25.2 |
+| jungle | 61.8 | 61.9 | village3 | 42.8 | 43.1 |
+| misty | 41.8 | 41.7 | snow | 24.8 | 37.9 (chaos path) |
+| firecanyon | 23.3 | 23.3 | robocave | 61.1 | 60.8 (draw 27.1 to 26.8) |
+| village2 | 42.9 | 42.8 | lavatube | 26.4 | 26.4 |
+| sunken | 54.3 | 53.9 | citadel | 46.9 | 47.0 |
+| swamp | 29.1 | 28.9 | finalboss | 23.7 | 23.7 |
+| rolling | 21.3 | 21.3 | | | |
+
+Robocave's frame-500 shot against md1: 1530 px, bbox 160,102-476,238 (particles).

@@ -242,9 +242,12 @@ int dc_render_base_draw_fast(const dc_render_base_bank *bank,const dc_render_bas
     * from it only at 4e6 itself, which then takes the clipper path */
    _Pragma("GCC unroll 3")for(j=0;j<3;++j){const dc_view_vertex *v=&view[shared[j]];
     if(!(v->z<DC_SCENE_NEAR)&&v->z<4e6f){float inv=1.f/v->z;px[j]=320.f+390.f*v->x*inv;py[j]=260.f-390.f*v->y*inv;pz[j]=inv;
-     inside+=px[j]>=-1024.f&&px[j]<=1664.f&&py[j]>=-1024.f&&py[j]<=1504.f;}}
-   if(inside==3){
-    const float area=(px[1]-px[0])*(py[2]-py[0])-(py[1]-py[0])*(px[2]-px[0]);
+     inside+=!(px[j]< -1024.f)&&!(px[j]>1664.f)&&!(py[j]< -1024.f)&&!(py[j]>1504.f);}}
+   /* one compare a bound (AI-assisted): !(px<-1024) is px>=-1024 but for a
+    * NaN, and a NaN px or py makes the area NaN, so area==area sends such a
+    * face to the clipper path below, as the >= tests did */
+   {const float area=(px[1]-px[0])*(py[2]-py[0])-(py[1]-py[0])*(px[2]-px[0]);
+   if(inside==3&&area==area){
     if(area==0||(single&&area<0)){++stats->culled;continue;}
     /* u, v and the colour as words (AI-assisted): the window's vertices are
      * word aligned (checked above, 24-byte records) and little-endian as
@@ -256,7 +259,7 @@ int dc_render_base_draw_fast(const dc_render_base_bank *bank,const dc_render_bas
      d[4]=p[3];d[5]=p[4];d[6]=p[5];d[7]=0;pvr_dr_commit(d);}
     ++stats->triangles;++dc_render_base_fast[0];
     continue;
-   }
+   }}
    {const dc_view_vertex *a=&view[shared[0]],*b=&view[shared[1]],*c=&view[shared[2]];
     if(base_outside(a->x,a->y,a->z)&base_outside(b->x,b->y,b->z)&base_outside(c->x,c->y,c->z)&31u){++stats->culled;++dc_render_base_fast[1];continue;}}
    ++dc_render_base_fast[2];
