@@ -1963,3 +1963,49 @@ int dc_res_native_install_qzxy(dc_goal_runtime *rt,dc_goal_cache_sync sync){
  qzxy_goal=(goal_fn2)(uintptr_t)old;
  return 1;
 }
+
+/* vector-orient-by-quat! (geometry.gc) in C (AI-assisted): the rotation
+ * matrix's rows as cspace<-parented-transformq-joint!'s (the same VU steps:
+ * 0 +- q lanes, w 1 - 1, the outer products with q + q, 1 added on the
+ * diagonal), then the vector through them: acc = <0, 0, 0, 1> * v.w, + row0 * v.x,
+ * acc + row1 * v.y, + row2 * v.z, every lane, each a binary32 product then a
+ * sum. The first VORIENT_CHECKED calls also run GOAL's function and compare
+ * the 16 bytes. Platforms and Citadel's arms call it every frame. */
+enum {VORIENT_CHECKED=256};
+volatile uint32_t dc_vorient_native[3];
+static goal_fn3 vorient_goal;
+static uint64_t vorient_native(uint64_t dst,uint64_t src,uint64_t quat){
+ const float *v0=QUAT_AT(src),*q0=QUAT_AT(quat);float *d=QUAT_AT(dst);
+ float q[4],v[4],six[4],r[3][4],o[4];unsigned i,k;
+ for(i=0;i<4;++i){q[i]=q0[i];v[i]=v0[i];six[i]=q[i]+q[i];}
+ r[0][0]=0.f+q[3];r[0][1]=0.f+q[2];r[0][2]=0.f-q[1];r[0][3]=1.f-1.f;
+ r[1][0]=0.f-q[2];r[1][1]=0.f+q[3];r[1][2]=0.f+q[0];r[1][3]=1.f-1.f;
+ r[2][0]=0.f+q[1];r[2][1]=0.f-q[0];r[2][2]=0.f+q[3];r[2][3]=1.f-1.f;
+ for(k=0;k<3;++k){
+  const float x=r[k][0],y=r[k][1],z=r[k][2];
+  const float a0=six[1]*z,a1=six[2]*x,a2=six[0]*y;
+  const float t0=y*six[2],t1=z*six[0],t2=x*six[1];
+  r[k][0]=a0-t0;r[k][1]=a1-t1;r[k][2]=a2-t2;
+ }
+ r[0][0]=r[0][0]+1.f;r[1][1]=r[1][1]+1.f;r[2][2]=r[2][2]+1.f;
+ for(i=0;i<4;++i){
+  float acc=(i<3u?0.f:1.f)*v[3];  /* .mul.w.vf acc vf0 vf6: vf0 times v's w */
+  {const float p=r[0][i]*v[0];acc=acc+p;}
+  {const float p=r[1][i]*v[1];acc=acc+p;}
+  {const float p=r[2][i]*v[2];o[i]=acc+p;}
+ }
+ ++dc_vorient_native[0];
+ if(dc_vorient_native[1]<VORIENT_CHECKED){
+  vorient_goal(dst,src,quat);
+  ++dc_vorient_native[1];if(memcmp(o,d,16))++dc_vorient_native[2];
+  return dst;
+ }
+ d[0]=o[0];d[1]=o[1];d[2]=o[2];d[3]=o[3];
+ return dst;
+}
+int dc_res_native_install_vorient(dc_goal_runtime *rt,dc_goal_cache_sync sync){
+ uint32_t a=0;
+ if(!rebind(rt,sync,"vector-orient-by-quat!","dc-native-vector-orient-by-quat!",(uint32_t)(uintptr_t)vorient_native,&a))return 0;
+ vorient_goal=(goal_fn3)(uintptr_t)a;
+ return 1;
+}

@@ -90,6 +90,9 @@ typedef struct {uint32_t calls,checked,mismatches;} dc_cspace_native_counts;
 extern volatile dc_cspace_native_counts dc_cspace_native;
 void dc_native_cspace_ptq(uint32_t cspace,uint32_t transformq,float out[20]);
 int dc_res_native_install_cspace(dc_goal_runtime *rt,dc_goal_cache_sync sync);
+/* vector-orient-by-quat! in C. --dump dc_vorient_native 12: calls, checked, mismatches. */
+int dc_res_native_install_vorient(dc_goal_runtime *rt,dc_goal_cache_sync sync);
+extern volatile uint32_t dc_vorient_native[3];
 /* sp-orbiter in C (sparticle.cpp's particle loop calls it for a particle with
  * flag 128): the cpuinfo's omega, radius and rotvel3d and the sprite's x, y
  * and z, as the GOAL function stores them. frame_y is *sp-frame-time*'s y.

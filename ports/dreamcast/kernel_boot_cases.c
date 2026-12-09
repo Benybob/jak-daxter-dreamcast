@@ -526,6 +526,7 @@ uint32_t dc_kernel_boot_cases(void *memory,uint32_t capacity,dc_runtime_check ch
        CHECK(dc_res_native_install_maxis(&rt,sync_code),1,"matrix-axis-sin-cos! runs in C");
        CHECK(dc_res_native_install_qzxy(&rt,sync_code),1,"quaternion-zxy! runs in C");
        CHECK(dc_res_native_install_cspace(&rt,sync_code),1,"cspace<-parented-transformq-joint! is bound to C");
+       CHECK(dc_res_native_install_vorient(&rt,sync_code),1,"vector-orient-by-quat! runs in C");
        CHECK(dc_res_native_install_tie_draw(&rt,sync_code),1,"tie trees are kept for collision and not drawn");
        CHECK(dc_res_native_install_quaternion(&rt,sync_code),1,"the joints' quaternion math runs in C");
        CHECK(dc_res_native_install_box_test(&rt,sync_code),1,"collision's bounding-sphere box test runs in C");
@@ -632,6 +633,7 @@ uint32_t dc_kernel_boot_cases(void *memory,uint32_t capacity,dc_runtime_check ch
        CHECK(dc_box_native.mismatches,0,"the C box test matches GOAL's");
        CHECK(dc_cspace_native.checked>=64u,1,"the C joint transform was compared with the translation");
        CHECK(dc_cspace_native.mismatches,0,"the C joint transform matches the translation");
+       CHECK(dc_vorient_native[2],0,"the C vector-orient-by-quat! matches GOAL's");
        CHECK(!dc_orbiter_native.calls||dc_orbiter_native.checked>=64u,1,"the C sp-orbiter, once called, was compared with GOAL's (the suite's scene may have no orbiters)");
        CHECK(dc_orbiter_native.mismatches,0,"the C sp-orbiter matches GOAL's");
        CHECK(!dc_decomp_native.calls[0]||dc_decomp_native.checked[0]>=64u,1,"the C decomp-fixed, once called, was compared with GOAL's");

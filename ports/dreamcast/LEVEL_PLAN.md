@@ -5086,3 +5086,27 @@ frames. This is the timing chaos described in the section before.
 | lavatube | 26.4 | 26.6 | 110,440 |
 | citadel | 47.0 | 47.8 | 110,440 |
 | finalboss | 23.7 | 23.9 | 107,976 |
+
+### vector-orient-by-quat! runs in C (AI-assisted)
+
+geometry.gc's vector-orient-by-quat! is now C (res_native.c, vorient_native), bound by name with the same
+12-byte rebind as the other natives. It builds the rotation rows the way the VU code does (the same
+outer products as cspace<-parented-transformq-joint!), then the accumulator starts as <0,0,0,1> times
+the vector's w (`.mul.w.vf acc vf0 vf6` broadcasts w) and adds each row times x, y, z. The first 256
+calls also run GOAL's function and compare all 16 bytes: Citadel had 12800 calls, 256 checked,
+0 mismatches. Kernel CHECKs: installed, and no mismatch (level suite 2799).
+
+It was 7.1% of the citb-arm processes' samples in Citadel; the frame gains are small:
+
+| level | was | now | level | was | now |
+|---|---|---|---|---|---|
+| beach | 22.1 | 22.0 | ogre | 25.3 | 25.5 |
+| jungle | 62.2 | 61.8 | village3 | 42.9 | 42.8 |
+| misty | 41.7 | 41.8 | snow | 37.8 | 24.8 (chaos path back to the short one) |
+| firecanyon | 23.3 | 23.3 | robocave | 60.8 | 61.1 |
+| village2 | 42.9 | 42.9 | lavatube | 26.4 | 26.4 |
+| sunken | 54.0 | 54.3 | citadel | 47.0 | 46.9 |
+| swamp | 29.0 | 29.1 | finalboss | 23.7 | 23.7 |
+| rolling | 21.3 | 21.3 | | | |
+
+Robocave's frame-500 shot against md1: 1532 px, bbox 160,102-482,238 (particles).
