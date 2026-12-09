@@ -525,6 +525,7 @@ uint32_t dc_kernel_boot_cases(void *memory,uint32_t capacity,dc_runtime_check ch
        CHECK(dc_res_native_install_curve(&rt,sync_code),1,"curve-evaluate! runs in C");
        CHECK(dc_res_native_install_maxis(&rt,sync_code),1,"matrix-axis-sin-cos! runs in C");
        CHECK(dc_res_native_install_qzxy(&rt,sync_code),1,"quaternion-zxy! runs in C");
+       CHECK(dc_res_native_install_cspace(&rt,sync_code),1,"cspace<-parented-transformq-joint! is bound to C");
        CHECK(dc_res_native_install_tie_draw(&rt,sync_code),1,"tie trees are kept for collision and not drawn");
        CHECK(dc_res_native_install_quaternion(&rt,sync_code),1,"the joints' quaternion math runs in C");
        CHECK(dc_res_native_install_box_test(&rt,sync_code),1,"collision's bounding-sphere box test runs in C");
@@ -656,6 +657,8 @@ uint32_t dc_kernel_boot_cases(void *memory,uint32_t capacity,dc_runtime_check ch
         CHECK(dc_m27_fuse[2],0,"method 27's fused unpack and transform matches the two steps");}
        {extern volatile uint32_t dc_m9_native[3];  /* collide_cache.cpp: collide-cache-prim method 9 */
         CHECK(dc_m9_native[2],0,"the C collide-cache-prim method 9 matches the translation");}
+       {extern volatile uint32_t dc_m9_reject[3];  /* collide_cache.cpp: method 9's triangle box test */
+        CHECK(dc_m9_reject[2],0,"method 9 rejects only triangles moving-sphere-triangle-intersect misses");}
        {extern volatile uint32_t dc_msti_native[3];  /* collide_func.cpp: moving-sphere-triangle-intersect */
         CHECK(dc_msti_native[2],0,"the C moving-sphere-triangle-intersect matches the translation");}
        {extern volatile uint32_t dc_m12_native[3];  /* collide_cache.cpp: collide-shape-prim-mesh method 12 */

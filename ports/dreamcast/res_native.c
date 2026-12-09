@@ -353,15 +353,23 @@ static uint64_t qnorm_native(uint64_t quat){
 }
 /* Binds the GOAL symbol `name` to a trampoline into target (as the bones
  * replacement above); the function it held is returned in *original. */
+static int rebind_any(dc_goal_runtime *rt,dc_goal_cache_sync sync,const char *name,const char *native_name,
+                      uint32_t target,uint32_t *original,int goal_only);
 static int rebind(dc_goal_runtime *rt,dc_goal_cache_sync sync,const char *name,const char *native_name,
                   uint32_t target,uint32_t *original){
+ return rebind_any(rt,sync,name,native_name,target,original,1);
+}
+/* goal_only 0: the symbol may hold a mips2c entry (goal_bridge.c's stub), not
+ * GOAL code (AI-assisted). */
+static int rebind_any(dc_goal_runtime *rt,dc_goal_cache_sync sync,const char *name,const char *native_name,
+                      uint32_t target,uint32_t *original,int goal_only){
  static unsigned char code[24][12];static unsigned used;
  static const unsigned char stub[12]={1,0xd0,0x2b,0x40,9,0,9,0,0,0,0,0};
  dc_goal_code_export function;dc_goal_module_result result;dc_goal_code_entry_info info;
  uint32_t symbol,old,native;enum dc_goal_error prior=rt->error;
  if(used>=24)return 0;
  symbol=dc_goal_find(rt,name);old=symbol?dc_goal_symbol_value(rt,symbol):0;
- if(rt->error!=DC_GOAL_OK || !old || !dc_goal_code_entry(rt,old,&info) || info.symbol!=symbol){rt->error=prior;return 0;}
+ if(rt->error!=DC_GOAL_OK || !old || (goal_only && (!dc_goal_code_entry(rt,old,&info) || info.symbol!=symbol))){rt->error=prior;return 0;}
  memcpy(code[used],stub,12);memcpy(code[used]+8,&target,4);
  function=(dc_goal_code_export){native_name,code[used],12,NULL,0};++used;
  if(!dc_goal_load_module(rt,&function,1,sync,NULL,&result))return 0;
@@ -588,8 +596,6 @@ void dc_native_cspace_ptq(uint32_t cspace,uint32_t transformq,float out[20]){
  for(i=0;i<16;++i)m[i]=pm[i];
  __builtin_memcpy(&flag,pm+19,4);
  _Pragma("GCC unroll 16")
- _Pragma("GCC unroll 16")for(i=0;i<3;++i)inv[i]=divs_accurate(1.f,pm[16+i]);
- _Pragma("GCC unroll 16")
  _Pragma("GCC unroll 16")for(i=0;i<4;++i)six[i]=q[i]+q[i];
  r[0][0]=0.f+q[3];r[0][1]=0.f+q[2];r[0][2]=0.f-q[1];r[0][3]=1.f-1.f;
  r[1][0]=0.f-q[2];r[1][1]=0.f+q[3];r[1][2]=0.f+q[0];r[1][3]=1.f-1.f;
@@ -605,6 +611,8 @@ void dc_native_cspace_ptq(uint32_t cspace,uint32_t transformq,float out[20]){
  _Pragma("GCC unroll 16")
  for(k=0;k<3;++k)_Pragma("GCC unroll 16")for(i=0;i<4;++i)r[k][i]=r[k][i]*sc[k];
  if(flag){uint32_t bits[4];float v16[4];
+  /* the parent's scale reciprocals only when they are used (AI-assisted) */
+  for(i=0;i<3;++i)inv[i]=divs_accurate(1.f,pm[16+i]);
   __builtin_memcpy(&bits[0],&inv[0],4);__builtin_memcpy(&bits[1],&inv[1],4);__builtin_memcpy(&bits[2],&inv[2],4);
   bits[3]=(bits[2]&0x80000000u)?0xffffffffu:0u;
   __builtin_memcpy(v16,bits,16);
@@ -626,6 +634,26 @@ void dc_native_cspace_ptq(uint32_t cspace,uint32_t transformq,float out[20]){
  }
  _Pragma("GCC unroll 16")
  _Pragma("GCC unroll 16")for(i=0;i<4;++i)out[16+i]=sc[i];
+}
+
+/* cspace<-parented-transformq-joint! bound to C (AI-assisted): once
+ * mips2c_dc.cpp's dc_run has compared CSPACE_CHECKED calls, the joint's 80
+ * bytes go straight into its bone without dc_run's dispatch and the copy.
+ * Before that the call goes to the translation's entry, which compares. */
+static goal_fn2 cspace_goal;
+static uint64_t cspace_native(uint64_t cs,uint64_t tq){
+ if(dc_cspace_native.checked<256u)return cspace_goal(cs,tq);
+ ++dc_cspace_native.calls;
+ dc_native_cspace_ptq((uint32_t)cs,(uint32_t)tq,
+                      (float *)__builtin_assume_aligned((void *)(uintptr_t)*(const uint32_t *)(uintptr_t)((uint32_t)cs+16u),16));
+ return 0;
+}
+int dc_res_native_install_cspace(dc_goal_runtime *rt,dc_goal_cache_sync sync){
+ uint32_t a=0;
+ if(!rebind_any(rt,sync,"cspace<-parented-transformq-joint!","dc-native-cspace<-parented-transformq-joint!",
+                (uint32_t)(uintptr_t)cspace_native,&a,0))return 0;
+ cspace_goal=(goal_fn2)(uintptr_t)a;
+ return 1;
 }
 
 /* sp-orbiter in C (AI-assisted). Orbiting particles (Sandover's fireflies and

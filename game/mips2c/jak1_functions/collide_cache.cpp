@@ -3721,6 +3721,12 @@ u64 dc_mips2c_run_translated(unsigned index, const u64* args);
 namespace Mips2C::jak1 {
 namespace method_9_collide_cache_prim {
 static int m9_index = -1, m9_msti = -1;
+/* mips2c_dc.cpp's msti_rejects in the loop (AI-assisted): the sphere's end
+ * and radius once a call, then each triangle's box test, the same operations
+ * in the same order (std::min/std::max as ternaries), so a triangle rejected
+ * here is one dc_run would answer with the no-hit constant, without its
+ * dispatch. Rejected, checked (dc_run asked too), mismatches. */
+extern "C" { volatile u32 dc_m9_reject[3]; }
 static float m9_bits(u32 b) { float f; __builtin_memcpy(&f, &b, 4); return f; }
 static u32 m9_word(float f) { u32 b; __builtin_memcpy(&b, &f, 4); return b; }
 static u64 m9_native(const u64* args) {
@@ -3739,8 +3745,34 @@ static u64 m9_native(const u64* args) {
   const af* const M = (const af*)(uintptr_t)mv;
   u64 call[8] = {args[2], args[3], (u64)(s64)(s32)*(const aw*)(uintptr_t)(sph + 12), 0,
                  (u32)(uintptr_t)&pn[0], (u32)(uintptr_t)&pn[4], 0, 0};
+  float end[3];
+  for (int i = 0; i < 3; ++i) end[i] = S[i] + M[i];
+  const float rad = S[3];
   for (; count; --count, tri += 64) {
     call[3] = tri;
+    {
+      const af* const v = (const af*)(uintptr_t)tri;
+      bool rej = false;
+      for (int i = 0; i < 3 && !rej; ++i) {
+        const float a = v[i] - v[4 + i], c2 = v[8 + i] - v[4 + i];
+        const float from = S[i] - v[4 + i], to = end[i] - v[4 + i];
+        const float a0 = (0.0f < a) ? 0.0f : a;
+        const float lo = (c2 < a0) ? c2 : a0;
+        const float a1 = (a < 0.0f) ? 0.0f : a;
+        const float hi = (a1 < c2) ? c2 : a1;
+        const float mn = (to < from) ? to : from, mx = (from < to) ? to : from;
+        const float d1 = hi - (mn - rad), d2 = (mx + rad) - lo;
+        rej = ((i < 2 ? m9_word(d1) | m9_word(d2) : m9_word(d2)) & 0x80000000u) != 0;
+      }
+      if (rej) {
+        ++dc_m9_reject[0];
+        if (dc_m9_reject[1] < 256u) {
+          ++dc_m9_reject[1];
+          if (dc_mips2c_run((unsigned)m9_msti, call) != 0xffffffffccbebc20ull) ++dc_m9_reject[2];
+        }
+        continue;
+      }
+    }
     const float u = m9_bits((u32)dc_mips2c_run((unsigned)m9_msti, call));
     if (u < 0.f) continue;
     if (best <= u) continue;

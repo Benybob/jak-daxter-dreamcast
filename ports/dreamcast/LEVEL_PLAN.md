@@ -5040,3 +5040,49 @@ only in particles (1,530 pixels, torch smoke and drips).
 | lavatube | 26.6 | 26.6 | 110,832 |
 | citadel | 47.8 | 47.9 | 110,832 |
 | finalboss | 23.9 | 23.9 | 108,400 |
+
+### Joints and triangles skip the mips2c dispatch (2026-12-09)
+
+- **cspace<-parented-transformq-joint! bound to C** (res_native.c). Every
+  joint of every animated actor went through `dc_run`: slot checks, a local
+  copy of the 80-byte result, then a copy into the bone. The symbol now points
+  at a C stub that writes the bone directly. `rebind_any` accepts a symbol
+  that holds a mips2c entry. The first 256 calls still go through `dc_run`,
+  which compares them with the translation. The parent's three scale
+  reciprocals are only divided when the parent's flag uses them. Sunken
+  `display` went from 7.40 to 7.01 ms; 245,630 calls, 0 mismatches.
+- **Method 9's triangle box test in its loop** (collide_cache.cpp). Each
+  cached triangle went through `dc_run` just to be rejected by
+  moving-sphere-triangle-intersect's opening box test. The same test, with
+  the same float operations, now runs in the loop, and the sphere's end is
+  worked out once. Over a Sunken run: 144,819 rejects; the first 256 also
+  asked `dc_run`, 0 mismatches. `target` went from 6.01 to 5.97 ms.
+- **Dropped** (camera-slave, collide-cache method 27):
+  - Skipping the w lane of the vertex transform for an affine matrix was
+    slower.
+  - Rejecting a fragment before the transform, from its packed-word box,
+    was correct but caught only 2,355 of 7,758 misses and cost more than
+    it saved.
+
+Robot Cave 7250/7250, level suite 2,797/2,797 (two new checks). The
+frame-500 shot matches the last one (1,530 particle pixels). Snow took another
+camera-roll path (26 frames cleared, 535 drawn), so its median covers other
+frames. This is the timing chaos described in the section before.
+
+| level | frame ms | was | C heap low water |
+|---|---|---|---|
+| beach | 22.1 | 22.4 | 110,440 |
+| jungle | 62.2 | 63.0 | 100,480 |
+| misty | 41.7 | 42.1 | 109,752 |
+| firecanyon | 23.3 | 23.5 | 110,440 |
+| village2 | 42.9 | 43.5 | 110,440 |
+| sunken | 54.0 | 54.8 | 107,624 |
+| swamp | 29.0 | 29.2 | 110,440 |
+| rolling | 21.3 | 21.6 | 110,440 |
+| ogre | 25.3 | 25.6 | 110,440 |
+| village3 | 42.9 | 43.4 | 110,440 |
+| snow | 37.8 | 32.0 | 104,808 |
+| robocave | 60.8 | 61.7 | 110,440 |
+| lavatube | 26.4 | 26.6 | 110,440 |
+| citadel | 47.0 | 47.8 | 110,440 |
+| finalboss | 23.7 | 23.9 | 107,976 |
