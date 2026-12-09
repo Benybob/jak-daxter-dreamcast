@@ -28,6 +28,15 @@ extern volatile uint32_t dc_dapd_native[4];
 int dc_res_native_install_dapd(dc_goal_runtime *rt,dc_goal_cache_sync sync);
 extern volatile uint32_t dc_rcyl_native[3];
 int dc_res_native_install_rcyl(dc_goal_runtime *rt,dc_goal_cache_sync sync);
+enum {DC_CHECK_SCRATCH_BYTES=2*(128+48*128)};
+extern unsigned char dc_check_scratch[DC_CHECK_SCRATCH_BYTES];
+extern volatile uint32_t dc_check_scratch_taken;
+extern volatile uint32_t dc_curve_native[3];
+int dc_res_native_install_curve(dc_goal_runtime *rt,dc_goal_cache_sync sync);
+extern volatile uint32_t dc_maxis_native[3];
+int dc_res_native_install_maxis(dc_goal_runtime *rt,dc_goal_cache_sync sync);
+extern volatile uint32_t dc_qzxy_native[3];
+int dc_res_native_install_qzxy(dc_goal_runtime *rt,dc_goal_cache_sync sync);
 /* drawable-tree-instance-tie's draw a no-op: the logic BSP keeps the tie trees
  * for their collision only (build_logic_bsp.py). Counts calls. */
 extern volatile uint32_t dc_res_native_tie_draws;

@@ -740,20 +740,28 @@ static void decomp(uint32_t out,uint32_t joints,const uint32_t *ctrl,uint32_t mb
   }
  }
 }
-static unsigned char decomp_saved[128+48*128] __attribute__((aligned(16)));
-static unsigned char decomp_mine[128+48*128] __attribute__((aligned(16)));
+/* One scratch buffer for the checks' copies (AI-assisted): the decompressors'
+ * before and after frames here, and sparticle.cpp's sp-process-block-2d
+ * before-image. Each holds it only inside one call that runs nothing else
+ * that checks, and a check that finds it taken skips that call. Separate
+ * buffers cost the KOS heap 11.5 KB, and Snow's largest model needs a block
+ * of about 70 KB. */
+unsigned char dc_check_scratch[DC_CHECK_SCRATCH_BYTES] __attribute__((aligned(16)));
+volatile uint32_t dc_check_scratch_taken;
+#define decomp_saved (dc_check_scratch)
+#define decomp_mine (dc_check_scratch+128+48*128)
 static uint64_t decomp_fixed_native(uint64_t out,uint64_t joints,uint64_t anim,float amount){
  const uint32_t a=(uint32_t)anim;const uint32_t *hdr=(const uint32_t *)(uintptr_t)a;
  const uint32_t n=(uint32_t)joints,bytes=128u+48u*n;
  ++dc_decomp_native.calls[0];
- if(dc_decomp_native.checked[0]<DECOMP_CHECKED && n<=128u){
+ if(dc_decomp_native.checked[0]<DECOMP_CHECKED && n<=128u && !dc_check_scratch_taken){dc_check_scratch_taken=1;
   void *frame=(void *)(uintptr_t)(uint32_t)out;
   memcpy(decomp_saved,frame,bytes);
   decomp((uint32_t)out,n,hdr,hdr[15],a+80u,hdr+16,amount,0);
   memcpy(decomp_mine,frame,bytes);memcpy(frame,decomp_saved,bytes);
   decomp_fixed_goal(out,joints,anim,amount);
   ++dc_decomp_native.checked[0];if(memcmp(decomp_mine,frame,bytes))++dc_decomp_native.mismatches[0];
-  return 0;
+  dc_check_scratch_taken=0;return 0;
  }
  decomp((uint32_t)out,n,hdr,hdr[15],a+80u,hdr+16,amount,0);
  return 0;
@@ -762,14 +770,14 @@ static uint64_t decomp_frame_native(uint64_t out,uint64_t joints,uint64_t anim,f
  const uint32_t a=(uint32_t)anim;const uint32_t *hdr=(const uint32_t *)(uintptr_t)(uint32_t)hdr_address;
  const uint32_t n=(uint32_t)joints,bytes=128u+48u*n;
  ++dc_decomp_native.calls[1];
- if(dc_decomp_native.checked[1]<DECOMP_CHECKED && n<=128u){
+ if(dc_decomp_native.checked[1]<DECOMP_CHECKED && n<=128u && !dc_check_scratch_taken){dc_check_scratch_taken=1;
   void *frame=(void *)(uintptr_t)(uint32_t)out;
   memcpy(decomp_saved,frame,bytes);
   decomp((uint32_t)out,n,hdr,hdr[15],a+16u,(const uint32_t *)(uintptr_t)a,amount,1);
   memcpy(decomp_mine,frame,bytes);memcpy(frame,decomp_saved,bytes);
   decomp_frame_goal(out,joints,anim,amount,hdr_address);
   ++dc_decomp_native.checked[1];if(memcmp(decomp_mine,frame,bytes))++dc_decomp_native.mismatches[1];
-  return 0;
+  dc_check_scratch_taken=0;return 0;
  }
  decomp((uint32_t)out,n,hdr,hdr[15],a+16u,(const uint32_t *)(uintptr_t)a,amount,1);
  return 0;
@@ -1720,5 +1728,210 @@ int dc_res_native_install_rcyl(dc_goal_runtime *rt,dc_goal_cache_sync sync){
  if(rt->error!=DC_GOAL_OK || !rcyl_sphere){rt->error=prior;return 0;}
  if(!rebind_float(rt,sync,"ray-cylinder-intersect","dc-native-ray-cylinder-intersect",(uint32_t)(uintptr_t)rcyl_native,&old))return 0;
  rcyl_goal=(rcyl_fn)(uintptr_t)old;
+ return 1;
+}
+
+/* curve-evaluate! (geometry.gc) in C (AI-assisted): a point on a cubic
+ * B-spline. Paths (eval-path-curve!), sunken's fish and the cameras' splines
+ * call it; in Sunken the fish alone make 29 calls a frame. u times the last
+ * knot is clamped to the knots (fmin, then fmax); the knot span s is
+ * num-knots - 5 when that equals knot num-knots - 4, else the span of
+ * (int)u + 3 when it holds, else the binary search between 3 and
+ * num-knots - 4, as the GOAL loop. calculate-basis-functions-vector!'s four
+ * weights are its steps, each one binary32 operation in its order. The point
+ * is the VU sum of control vertices s-3..s: acc = cv0 * b.x (all lanes), then
+ * + cv1 * b.y, + cv2 * b.z (xyz), and xyz of acc + cv3 * b.w; w is 0 + 1.
+ * The first CURVE_CHECKED calls also run the GOAL function and compare the
+ * 16 bytes. --dump dc_curve_native 12: calls, checked, mismatches. */
+enum {CURVE_CHECKED=256};
+volatile uint32_t dc_curve_native[3];
+typedef uint64_t (*curve_fn)(uint64_t,float,uint64_t,uint64_t,uint64_t,uint64_t);
+static curve_fn curve_goal;
+__attribute__((optimize("fp-contract=off")))
+static void curve_basis(float o[4],const float *k,float u){
+ const float one=1.0f;
+ const float f0_3=u-k[0],f4_0=k[1]-u;
+ const float f10_0=one/(f4_0+f0_3);
+ const float f2_3=u-k[-1];
+ const float f9_1=one/(f4_0+f2_3);
+ const float f5_1=one*f10_0;
+ const float f11_0=f4_0*f5_1,f10_1=f0_3*f5_1;
+ const float f5_2=k[2]-u;
+ const float f8_1=f11_0*f9_1;
+ const float f11_1=one/(f5_2+f0_3);
+ const float f9_3=f4_0*f8_1,f8_2=f2_3*f8_1;
+ const float f11_2=f10_1*f11_1;
+ const float f10_3=f5_2*f11_2+f8_2;
+ const float f8_3=f0_3*f11_2;
+ const float f6_1=u-k[-2],f3_1=k[3]-u;
+ const float f7_3=f9_3*(one/(f4_0+f6_1));
+ const float f4_1=f4_0*f7_3,f6_2=f6_1*f7_3;
+ const float f7_6=f10_3*(one/(f5_2+f2_3));
+ const float f5_4=f5_2*f7_6+f6_2;
+ const float f2_4=f2_3*f7_6;
+ const float f1_2=f8_3*(one/(f3_1+f0_3));
+ const float f2_5=f3_1*f1_2+f2_4;
+ const float f0_4=f0_3*f1_2;
+ o[0]=f4_1;o[1]=f5_4;o[2]=f2_5;o[3]=f0_4;
+}
+__attribute__((optimize("fp-contract=off")))
+static void curve_core(float r[4],float u,const float *cv,const float *knots,int32_t nk){
+ const float first=knots[0],last=knots[nk-1];
+ float a=u*last,b[4];int32_t s;unsigned i;
+ a=a<last?a:last;a=a>first?a:first;
+ s=nk-5;
+ if(a!=knots[nk-4]){
+  const int32_t t=(int32_t)a,t1=t+3;
+  s=t1;
+  if(knots[t1]>a || a>=knots[t1+1]){
+   int32_t lo=3,hi=nk-4;
+   for(;;){const int32_t mid=(lo+hi)/2;
+    if(a>=knots[mid]){if(a<knots[mid+1]){s=mid;break;}lo=mid;}
+    else hi=mid;}
+  }
+ }
+ curve_basis(b,knots+s,a);
+ {const float *c=cv+4*(s-3);float acc[4];
+  for(i=0;i<4;++i)acc[i]=c[i]*b[0];
+  for(i=0;i<3;++i){const float m=c[4+i]*b[1];acc[i]=acc[i]+m;}
+  for(i=0;i<3;++i){const float m=c[8+i]*b[2];acc[i]=acc[i]+m;}
+  for(i=0;i<3;++i){const float m=c[12+i]*b[3];r[i]=acc[i]+m;}
+  r[3]=0.0f+1.0f;}
+}
+static uint64_t curve_native(uint64_t dst,float u,uint64_t cverts,uint64_t ncv,uint64_t knots,uint64_t nk){
+ float r[4],*d=QUAT_AT(dst);
+ (void)ncv;
+ curve_core(r,u,QUAT_AT(cverts),(const float *)(uintptr_t)(uint32_t)knots,(int32_t)(uint32_t)nk);
+ ++dc_curve_native[0];
+ if(dc_curve_native[1]<CURVE_CHECKED){
+  curve_goal(dst,u,cverts,ncv,knots,nk);
+  ++dc_curve_native[1];if(memcmp(r,d,16))++dc_curve_native[2];
+  return dst;
+ }
+ d[0]=r[0];d[1]=r[1];d[2]=r[2];d[3]=r[3];
+ return dst;
+}
+int dc_res_native_install_curve(dc_goal_runtime *rt,dc_goal_cache_sync sync){
+ uint32_t old=0;
+ if(!rebind(rt,sync,"curve-evaluate!","dc-native-curve-evaluate!",(uint32_t)(uintptr_t)curve_native,&old))return 0;
+ curve_goal=(curve_fn)(uintptr_t)old;
+ return 1;
+}
+
+/* matrix-axis-sin-cos! (matrix.gc) in C (AI-assisted): the rotation about
+ * axis by the angle whose sine and cosine are given. Cameras and
+ * matrix-from-two-vectors-max-angle-partial! (sunken's fish turning) call it.
+ * The VU steps, each one binary32 operation: w = 1 - c (vf0.w - c), as = axis
+ * * s, aw = axis * w; row i = aw * axis[i] + (c on the diagonal; 0 - as[k] or
+ * 0 + as[k] off it, by the VU code's signs), row w 0; row 3 is vf0 (0 0 0 1).
+ * An axis whose x, y and z words are all zero bits (pceqw: -0.0 is not zero)
+ * gives the identity. The first MAXIS_CHECKED calls also run the GOAL function
+ * and compare the 64 bytes. --dump dc_maxis_native 12: calls, checked,
+ * mismatches. */
+enum {MAXIS_CHECKED=256};
+volatile uint32_t dc_maxis_native[3];
+typedef uint64_t (*maxis_fn)(uint64_t,uint64_t,float,float);
+static maxis_fn maxis_goal;
+static volatile float maxis_zero=0.0f,maxis_one=1.0f;
+__attribute__((optimize("fp-contract=off")))
+static void maxis_core(float m[16],const float *axis,float s,float c){
+ uint32_t bits[3];unsigned i;
+ memcpy(bits,axis,12);
+ for(i=0;i<16;++i)m[i]=0.0f;
+ m[15]=1.0f;
+ if(!(bits[0]|bits[1]|bits[2])){m[0]=m[5]=m[10]=1.0f;return;}
+ {const float zero=maxis_zero,one=maxis_one;
+  const float ax=axis[0],ay=axis[1],az=axis[2],w=one-c,cc=zero+c;
+  const float sx=ax*s,sy=ay*s,sz=az*s;
+  const float wx=ax*w,wy=ay*w,wz=az*w;
+  const float e7y=zero-sz,e7z=zero+sy,e8x=zero+sz,e8z=zero-sx,e9x=zero-sy,e9y=zero+sx;
+  {const float p0=wx*ax,p1=wy*ax,p2=wz*ax;m[0]=p0+cc;m[1]=p1+e7y;m[2]=p2+e7z;}
+  {const float p0=wx*ay,p1=wy*ay,p2=wz*ay;m[4]=p0+e8x;m[5]=p1+cc;m[6]=p2+e8z;}
+  {const float p0=wx*az,p1=wy*az,p2=wz*az;m[8]=p0+e9x;m[9]=p1+e9y;m[10]=p2+cc;}}
+}
+static uint64_t maxis_native(uint64_t dst,uint64_t axis,float s,float c){
+ float r[16],*d=QUAT_AT(dst);unsigned i;
+ maxis_core(r,QUAT_AT(axis),s,c);
+ ++dc_maxis_native[0];
+ if(dc_maxis_native[1]<MAXIS_CHECKED){
+  maxis_goal(dst,axis,s,c);
+  ++dc_maxis_native[1];if(memcmp(r,d,64))++dc_maxis_native[2];
+  return dst;
+ }
+ _Pragma("GCC unroll 16")for(i=0;i<16;++i)d[i]=r[i];
+ return dst;
+}
+int dc_res_native_install_maxis(dc_goal_runtime *rt,dc_goal_cache_sync sync){
+ uint32_t old=0;
+ if(!rebind(rt,sync,"matrix-axis-sin-cos!","dc-native-matrix-axis-sin-cos!",(uint32_t)(uintptr_t)maxis_native,&old))return 0;
+ maxis_goal=(maxis_fn)(uintptr_t)old;
+ return 1;
+}
+
+/* quaternion-zxy! (quaternion.gc) in C (AI-assisted): the quaternion of z, x,
+ * y rotations by the angles in vec (rotation units). Sunken's fish turn with
+ * it every frame. vector-rad<-vector-deg/2!: each angle * 0.5, ftoi (toward
+ * zero; NaN or out of range 0x80000000), its low 16 bits sign extended, itof,
+ * * ROT_TO_RAD. vector-sincos-rad!: sin = x * 0x3f7fffde + x3 sp.x + x5 sp.y
+ * + x7 sp.z + x9 sp.w and cos = 1 + x2 cp.x + x4 cp.y + x6 cp.z + x8 cp.w (the
+ * accumulator from the left, each product and sum one binary32 operation;
+ * x2 = x x, x3 = x2 x, x4 = x2 x2, x5 = x3 x2, x6 = x3 x3, x7 = x4 x3,
+ * x8 = x4 x4, x9 = x5 x4). Then the VU code: o = <sy sz, sz sx, sx sy, sy sz>
+ * (the outer products, less 0 * 0), k likewise of the cosines, a = <0 + cx,
+ * 0 - (0 + cy), 0 - (0 + cz), sx>, b = <0 + sx, 0 + sy, 0 + sz, cx>, and the
+ * result o * a + k * b lane by lane. The first QZXY_CHECKED calls also run
+ * the GOAL function and compare the 16 bytes. --dump dc_qzxy_native 12:
+ * calls, checked, mismatches. */
+enum {QZXY_CHECKED=256};
+volatile uint32_t dc_qzxy_native[3];
+static goal_fn2 qzxy_goal;
+static volatile float qzxy_zero=0.0f,qzxy_one=1.0f;
+static float qzxy_bits(uint32_t b){float f;memcpy(&f,&b,4);return f;}
+__attribute__((optimize("fp-contract=off")))
+static void qzxy_core(float q[4],const float *v){
+ const float zero=qzxy_zero,one=qzxy_one,half=0.5f,rot=qzxy_bits(0x38c90fdau),k1=qzxy_bits(0x3f7fffdeu);
+ const float sp0=qzxy_bits(0xbe2aa8f5u),sp1=qzxy_bits(0x3c086bf6u),sp2=qzxy_bits(0xb94d2072u),sp3=qzxy_bits(0x361aa27fu);
+ const float cp0=qzxy_bits(0xbefffd62u),cp1=qzxy_bits(0x3d2a7a28u),cp2=qzxy_bits(0xbab2bc31u),cp3=qzxy_bits(0x37a933ebu);
+ float s[3],c[3];unsigned i;
+ for(i=0;i<3;++i){
+  const float h=v[i]*half;int32_t n;float x;
+  if(h!=h || !(h>=-2147483648.0f && h<2147483648.0f))n=(int32_t)0x80000000u;else n=(int32_t)h;
+  x=(float)(int16_t)(uint16_t)(uint32_t)n;
+  x=x*rot;
+  {const float x2=x*x,x3=x2*x,x4=x2*x2,x5=x3*x2,x6=x3*x3,x7=x4*x3,x8=x4*x4,x9=x5*x4;
+   float acc=x*k1,m;
+   m=x3*sp0;acc=acc+m;m=x5*sp1;acc=acc+m;m=x7*sp2;acc=acc+m;m=x9*sp3;s[i]=acc+m;
+   acc=zero+one;
+   m=x2*cp0;acc=acc+m;m=x4*cp1;acc=acc+m;m=x6*cp2;acc=acc+m;m=x8*cp3;c[i]=acc+m;}
+ }
+ {const float o0=s[1]*s[2],o1=s[2]*s[0],o2=s[0]*s[1];
+  const float k0=c[1]*c[2],k1_=c[2]*c[0],k2=c[0]*c[1];
+  const float zz=zero*zero;
+  const float O0=o0-zz,O1=o1-zz,O2=o2-zz,O3=one*O0;
+  const float K0=k0-zz,K1=k1_-zz,K2=k2-zz,K3=one*K0;
+  const float a0=zero+c[0],a1=zero-(zero+c[1]),a2=zero-(zero+c[2]),a3=one*s[0];
+  const float b0=zero+s[0],b1=zero+s[1],b2=zero+s[2],b3=one*c[0];
+  float m,n;
+  m=O0*a0;n=K0*b0;q[0]=m+n;
+  m=O1*a1;n=K1*b1;q[1]=m+n;
+  m=O2*a2;n=K2*b2;q[2]=m+n;
+  m=O3*a3;n=K3*b3;q[3]=m+n;}
+}
+static uint64_t qzxy_native(uint64_t dst,uint64_t vec){
+ float r[4],*d=QUAT_AT(dst);
+ qzxy_core(r,QUAT_AT(vec));
+ ++dc_qzxy_native[0];
+ if(dc_qzxy_native[1]<QZXY_CHECKED){
+  qzxy_goal(dst,vec);
+  ++dc_qzxy_native[1];if(memcmp(r,d,16))++dc_qzxy_native[2];
+  return dst;
+ }
+ d[0]=r[0];d[1]=r[1];d[2]=r[2];d[3]=r[3];
+ return dst;
+}
+int dc_res_native_install_qzxy(dc_goal_runtime *rt,dc_goal_cache_sync sync){
+ uint32_t old=0;
+ if(!rebind(rt,sync,"quaternion-zxy!","dc-native-quaternion-zxy!",(uint32_t)(uintptr_t)qzxy_native,&old))return 0;
+ qzxy_goal=(goal_fn2)(uintptr_t)old;
  return 1;
 }

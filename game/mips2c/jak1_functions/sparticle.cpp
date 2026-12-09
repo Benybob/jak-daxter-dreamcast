@@ -429,7 +429,11 @@ static void sp2d_orbit(ExecutionContext* c, u32 p, u32 v) {
   dc_native_sp_orbiter(p, v, frame_y);
 }
 enum { SP2D_CHECK_MAX = 60 };
-static u8 sp2d_before[SP2D_CHECK_MAX * 192];
+/* the checks' shared scratch buffer (res_native.c, AI-assisted) */
+extern "C" unsigned char dc_check_scratch[];
+extern "C" volatile uint32_t dc_check_scratch_taken;
+#define sp2d_before (dc_check_scratch)
+static_assert(SP2D_CHECK_MAX * 192 <= 2 * (128 + 48 * 128), "sp2d's copy fits the shared buffer");
 /* Every address here is a MIPS lw/sw/lq/sq operand, aligned to its size (the
  * original would trap otherwise): with that said, GCC moves words inline
  * instead of calling memcpy (SH-4 has no unaligned access). */
@@ -610,7 +614,9 @@ u64 execute(void* ctxt) {
   c->mov128_gpr_vf(v1, vf9);                        // qmfc2.i v1, vf9
   c->andi(s0, v1, 255);                             // andi s0, v1, 255
 #if defined(__sh__) && defined(DC_MIPS2C_LEVEL)
-  if (dc_sp2d_checked < 64 && c->gprs[s3].du64[0] && c->gprs[s3].du64[0] <= SP2D_CHECK_MAX) {
+  if (dc_sp2d_checked < 64 && c->gprs[s3].du64[0] && c->gprs[s3].du64[0] <= SP2D_CHECK_MAX &&
+      !dc_check_scratch_taken) {
+    dc_check_scratch_taken = 1;
     sp2d_cpu = c->gprs[s5].du32[0];
     sp2d_vec = c->gprs[s4].du32[0];
     sp2d_count = c->gprs[s3].du32[0];
@@ -627,6 +633,7 @@ u64 execute(void* ctxt) {
       sp2d_checking = true;
     }
     sp2d_restore(c, sp2d_cpu, sp2d_vec, sp2d_count, sp2d_regs);
+    dc_check_scratch_taken = 0;
     sp2d_native = false;  /* this block: the translation alone */
   }
   sp2d_loop:

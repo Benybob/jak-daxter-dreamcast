@@ -4998,3 +4998,45 @@ Robot Cave 7246/7246, level suite 2,792/2,792. The frame-500 shot is identical
 | lavatube | 26.6 | 27.2 | 112,392 |
 | citadel | 47.9 | 48.4 | 112,392 |
 | finalboss | 23.9 | 24.2 | 109,992 |
+
+### Paths and turning: curve-evaluate!, matrix-axis-sin-cos!, quaternion-zxy! in C; one scratch buffer for checks (2026-12-08)
+
+- **Three natives** (res_native.c), found from a Sunken fish profile, where
+  they took about 6%, 4.5% and 5% of the actor time:
+  - `curve-evaluate!` (B-spline paths): knot clamp, span search and the
+    VU weighted sum, in GOAL's order.
+  - `matrix-axis-sin-cos!`: rotation about an axis, with the VU signs.
+  - `quaternion-zxy!`: the sin/cos polynomials with GOAL's constants.
+  Each checks its first 256 calls against GOAL. Calls and mismatches over a
+  Sunken run: curve 56,337 / 0, axis 22,617 / 0, quaternion 22,159 / 0.
+  Fish actors went from 3.29 to 2.61 ms.
+- **One scratch buffer for checks.** The decomp and sprite checks used
+  their own static buffers. They now share `dc_check_scratch`, with a
+  taken flag so only one check uses it at a time.
+- **Snow 30.4 to 32.0 ms is a different play path, not slower code.** The
+  game clock moves by the vblanks each frame took, so near 33 ms a small
+  timing change sends Snow down another path. On this one the camera rolls
+  for 27 frames, which are cleared, not drawn (534 drawn, was 561). All
+  native calls matched GOAL bit for bit. The curve native alone also changes
+  the path, and the old files still give 30.4 ms with 561 drawn.
+
+Robot Cave 7249/7249, level suite 2,795/2,795. The frame-500 shot differs
+only in particles (1,530 pixels, torch smoke and drips).
+
+| level | frame ms | was | C heap low water |
+|---|---|---|---|
+| beach | 22.4 | 22.3 | 110,832 |
+| jungle | 63.0 | 62.8 | 100,904 |
+| misty | 42.1 | 42.3 | 110,176 |
+| firecanyon | 23.5 | 23.5 | 110,832 |
+| village2 | 43.5 | 43.4 | 110,832 |
+| sunken | 54.8 | 55.7 | 108,112 |
+| swamp | 29.2 | 29.3 | 110,832 |
+| rolling | 21.6 | 21.6 | 110,832 |
+| ogre | 25.6 | 25.6 | 110,832 |
+| village3 | 43.4 | 43.3 | 110,832 |
+| snow | 32.0 | 30.4 | 105,216 |
+| robocave | 61.7 | 61.9 | 110,832 |
+| lavatube | 26.6 | 26.6 | 110,832 |
+| citadel | 47.8 | 47.9 | 110,832 |
+| finalboss | 23.9 | 23.9 | 108,400 |
