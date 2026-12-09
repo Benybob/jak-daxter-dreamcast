@@ -134,6 +134,8 @@ static void profile_tick(irq_t source,irq_context_t *context,void *data){
  timer_clear(TMU1);
  if(dc_goal_profile_focus[0]=='-' && !dc_goal_profile_focus[1]){  /* --focus -: outside processes and the draw */
   if(dc_goal_profile_in_process||profile_drawing)return;}
+ else if(dc_goal_profile_focus[0]=='+' && !dc_goal_profile_focus[1]){  /* --focus +: the draw alone (AI-assisted) */
+  if(!profile_drawing)return;}
  else if(dc_goal_profile_focus[0] && !dc_goal_profile_focus_now)return;  /* --focus: one process's samples */
  ++dc_level_profile.samples;
  for(n=0;n<32u;++n){uint32_t i=(h+n)&(PROFILE_SLOTS-1u);

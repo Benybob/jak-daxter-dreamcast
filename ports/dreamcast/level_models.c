@@ -565,7 +565,12 @@ int dc_level_models_draw(dc_goal_runtime *rt,const dc_instance_camera *cam,int l
  if(li<0)return 0;
  dc_instance_view(cam,b);
  pvr_dr_init(&dr);
- for(e=0;e<kept_count;++e){
+ /* Jak's model is in the opaque and punch-through lists: drawn last in the
+  * first and first in the second, its joints (V) serve both (AI-assisted) */
+ unsigned first_kept=0;
+ if(li<2)for(e=0;e<kept_count;++e)if(frame_kept[e].target){first_kept=li==0?e+1u:e;break;}
+ for(unsigned n_=0;n_<kept_count;++n_){
+  e=(first_kept+n_)%kept_count;
   kept *kp=&frame_kept[e];model *m=&models[kp->model];uint32_t i,start;const void *current=NULL;
   if(!(m->lists&(1u<<li)))continue;
   if(kp!=skinned){
@@ -589,28 +594,34 @@ int dc_level_models_draw(dc_goal_runtime *rt,const dc_instance_camera *cam,int l
     * with the last two indices of the one before continues its strip. A run
     * of such triangles inside the guard band goes to the PVR as one strip, a
     * vertex a triangle after the first (the same triangles, culling off). */
-   const uint32_t count=bt->count;int open=0;
+   const uint32_t count=bt->count;
+#define EMIT_PLAIN(ID) do{const unsigned id_=(ID);const float *s=screen[id_];const dsk_vertex *v=&verts[id_];pvr_vertex_t *pv=pvr_dr_target(dr);      pv->flags=PVR_CMD_VERTEX;pv->x=s[0];pv->y=s[1];pv->z=s[2];pv->u=v->u*uv;pv->v=v->v*uv;pv->argb=v->argb;pv->oargb=0;pvr_dr_commit(pv);}while(0)
 #define EMIT(ID,EOL) do{const unsigned id_=(ID);const float *s=screen[id_];const dsk_vertex *v=&verts[id_];pvr_vertex_t *pv=pvr_dr_target(dr);      pv->flags=(EOL)?PVR_CMD_VERTEX_EOL:PVR_CMD_VERTEX;pv->x=s[0];pv->y=s[1];pv->z=s[2];      pv->u=v->u*uv;pv->v=v->v*uv;pv->argb=tinted?tint(v->argb,kp->mult):v->argb;pv->oargb=0;pvr_dr_commit(pv);}while(0)
    for(k=0;k<count;k+=3){
     const uint16_t *ix=first+k;dc_clip_vertex input[3],poly[DC_RENDER_CLIP_CAP];
     float px[DC_RENDER_CLIP_CAP],py[DC_RENDER_CLIP_CAP],pz[DC_RENDER_CLIP_CAP];unsigned j;int n,fan;
     const unsigned i0=ix[0],i1=ix[1],i2=ix[2];
-    if(open){  /* i0 and i1 were the last triangle's, already sent */
-     int more=0;
-     if(k+3u<count && ix[3]==i1 && ix[4]==i2){const unsigned i3=ix[5];
-      if(!(flags[i3]&VERTEX_DONE))project(m,i3);
-      more=(flags[i3]&VERTEX_GUARD)!=0;}
-     EMIT(i2,!more);open=more;++tris;continue;
-    }
     if(!(flags[i0]&VERTEX_DONE))project(m,i0);
     if(!(flags[i1]&VERTEX_DONE))project(m,i1);
     if(!(flags[i2]&VERTEX_DONE))project(m,i2);
     if(flags[i0]&flags[i1]&flags[i2]&VERTEX_GUARD){  /* the PVR clips it to the screen */
-     int more=0;
-     if(k+3u<count && ix[3]==i1 && ix[4]==i2){const unsigned i3=ix[5];
+     /* The strip from here (AI-assisted): the following triangles that start
+      * with the last two indices of the one before, each adding one vertex,
+      * found with one scan; their new vertices projected in one loop, the run
+      * ending before the first outside the guard band; then sent in one loop.
+      * The same vertices in the same order as one triangle a pass, with fewer
+      * branches a triangle (Flycast's cost is its blocks). */
+     const uint32_t left=(count-k)/3u;uint32_t run=1,sent=1,j;const uint16_t *q=ix;
+     while(run<left && (q[3]==q[1])&(q[4]==q[2])){++run;q+=3;}
+     for(q=ix;sent<run;++sent,q+=3){const unsigned i3=q[5];
       if(!(flags[i3]&VERTEX_DONE))project(m,i3);
-      more=(flags[i3]&VERTEX_GUARD)!=0;}
-     EMIT(i0,0);EMIT(i1,0);EMIT(i2,!more);open=more;++tris;
+      if(!(flags[i3]&VERTEX_GUARD))break;}
+     EMIT(i0,0);EMIT(i1,0);
+     q=ix;
+     if(tinted)for(j=1;j<sent;++j,q+=3)EMIT(q[2],0);
+     else for(j=1;j<sent;++j,q+=3)EMIT_PLAIN(q[2]);
+     EMIT(q[2],1);
+     tris+=sent;k+=3u*(sent-1u);
      continue;
     }
     {const unsigned f0=flags[i0],f1=flags[i1],f2=flags[i2];
@@ -635,6 +646,7 @@ int dc_level_models_draw(dc_goal_runtime *rt,const dc_instance_camera *cam,int l
     }
    }
 #undef EMIT
+#undef EMIT_PLAIN
   }
   {uint32_t us=(uint32_t)timer_us_gettime64()-start;if(us>dc_level_model_metrics.skin_us_max)dc_level_model_metrics.skin_us_max=us;
    ++dc_level_model_metrics.skins;dc_level_model_metrics.skin_us+=us;}

@@ -4963,3 +4963,38 @@ shot differs by 1,634 pixels, all in the particle area.
 | lavatube | 27.2 | 27.2 | 112,328 |
 | citadel | 48.4 | 48.5 | 112,328 |
 | finalboss | 24.2 | 24.3 | 109,928 |
+
+### Models: strips sent as runs; Jak's joints shared by two lists; draw-only profile (2026-12-08)
+
+- **Strip runs** (level_models.c). When a triangle's three vertices are all
+  inside the guard band, the loop now looks ahead for the triangles that
+  continue the same strip. It sends them as one strip and ends it once, not
+  one strip per triangle. Untinted models use a plain emit with no colour
+  work. Jungle model draw went from 20.2 to 19.8 ms.
+- **Jak last in OP, first in PT.** Jak and Daxter are drawn in both lists.
+  The kept-model loop is rotated so Jak's model is drawn last in the opaque
+  list and first in the punch-through list, so its projected vertices are
+  still in cache. Robot Cave model draw went from 12.0 to 11.6 ms.
+- **`--focus +`** (level_draw.c, level_trip.py) profiles the draw alone.
+- **Dropped:** replacing fipr in the vertex transform was slower.
+
+Robot Cave 7246/7246, level suite 2,792/2,792. The frame-500 shot is identical
+(0 pixels).
+
+| level | frame ms | was | C heap low water |
+|---|---|---|---|
+| beach | 22.3 | 22.9 | 112,392 |
+| jungle | 62.8 | 63.6 | 102,480 |
+| misty | 42.3 | 42.7 | 111,736 |
+| firecanyon | 23.5 | 24.1 | 112,392 |
+| village2 | 43.4 | 43.9 | 112,392 |
+| sunken | 55.7 | 56.3 | 111,496 |
+| swamp | 29.3 | 29.8 | 112,392 |
+| rolling | 21.6 | 22.1 | 112,392 |
+| ogre | 25.6 | 26.1 | 112,392 |
+| village3 | 43.3 | 43.7 | 112,392 |
+| snow | 30.4 | 30.9 | 106,368 |
+| robocave | 61.9 | 62.2 | 112,392 |
+| lavatube | 26.6 | 27.2 | 112,392 |
+| citadel | 47.9 | 48.4 | 112,392 |
+| finalboss | 23.9 | 24.2 | 109,992 |
