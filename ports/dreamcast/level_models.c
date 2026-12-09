@@ -577,8 +577,12 @@ int dc_level_models_draw(dc_goal_runtime *rt,const dc_instance_camera *cam,int l
    skinned=NULL;
    if(!joints(rt,m,kp->proc,b,cam)){++dc_level_model_metrics.joint_misses;continue;}
    skinned=kp;
+   /* its vertices' flags cleared only for a model just skinned: Jak, drawn
+    * last in the opaque list and first in punch-through, keeps the positions
+    * the first list projected (scratch is this model's until another's
+    * joints load) instead of skinning them again (AI-assisted) */
+   memset(vertex_flags,0,m->verts);
   }
-  memset(vertex_flags,0,m->verts);
   start=(uint32_t)timer_us_gettime64();
   if(!kp->drawn){kp->drawn=1;++dc_level_model_metrics.drawn;if(kp->target)frame_jak=1;else frame_actor=1;
    if(!strcmp(m->name,SIDEKICK_MODEL))frame_daxter=1;}

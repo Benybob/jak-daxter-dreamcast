@@ -5152,3 +5152,25 @@ logic 28.2 ms. Robocave logic went from 34.0 to 33.5 ms.
 | rolling | 21.3 | 21.2 | | | |
 
 Robocave's frame-500 shot against md1: 1466 px, bbox 160,102-476,238 (particles).
+
+### Instance cache entries by pre-decrement; Jak projected once a frame (AI-assisted)
+
+instance_pass.c writes each inside vertex's 32-byte cache entry with eight pre-decrement stores
+from one pointer (cache_put, SH-4 inline asm); GCC had built each float field's address with a
+move and an add, since fmov has no displacement form: about 9 fewer instructions a vertex.
+level_models.c clears a model's vertex flags only when its joints are newly loaded, so Jak, drawn
+last in the opaque list and first in punch-through, keeps the first list's projected vertices.
+Both are small in Flycast (Robocave draw 26.9 to 26.7 ms); they save issue slots on the SH-4.
+
+| level | was | now | level | was | now |
+|---|---|---|---|---|---|
+| beach | 22.0 | 21.9 | ogre | 25.2 | 25.2 |
+| jungle | 62.0 | 61.7 | village3 | 42.9 | 42.7 |
+| misty | 41.6 | 41.5 | snow | 37.3 | 37.4 |
+| firecanyon | 23.2 | 23.1 | robocave | 60.3 | 60.4 |
+| village2 | 42.7 | 42.5 | lavatube | 26.3 | 26.2 |
+| sunken | 53.8 | 53.7 | citadel | 46.6 | 46.5 |
+| swamp | 28.9 | 28.8 | finalboss | 23.7 | 23.6 |
+| rolling | 21.2 | 21.2 | | | |
+
+Robocave's frame-500 shot against md1: 1466 px, bbox 160,102-476,238 (particles).

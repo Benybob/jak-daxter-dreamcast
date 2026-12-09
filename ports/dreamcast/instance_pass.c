@@ -233,6 +233,20 @@ static void compose(const float b[10],const dc_instance_camera *cam,const float 
  * word copies (emit_cached) instead of a float load and store per field. */
 struct vertex_cache {uint32_t inside;union {struct {float px,py,inv,u,v;};uint32_t w[5];};uint32_t argb,out;};
 static struct vertex_cache vertex_cache[VERTEX_CACHE] __attribute__((aligned(32)));
+/* An inside entry written whole, last word first (AI-assisted): on the SH-4,
+ * eight pre-decrement stores from one pointer, where GCC builds each field's
+ * address with a move and an add (fmov has no displacement form). */
+static inline __attribute__((always_inline)) void cache_put(struct vertex_cache *c,float px,float py,float inv,float u,float v,uint32_t argb){
+#if defined(__SH4__)||defined(__SH4_SINGLE__)||defined(__SH4_SINGLE_ONLY__)
+ uint32_t *e=(uint32_t *)(c+1);
+ __asm__ volatile("mov.l %2,@-%0\n\tmov.l %3,@-%0\n\tfmov.s %4,@-%0\n\tfmov.s %5,@-%0\n\t"
+                  "fmov.s %6,@-%0\n\tfmov.s %7,@-%0\n\tfmov.s %8,@-%0\n\tmov.l %9,@-%0"
+  :"+&r"(e),"=m"(*c)
+  :"r"(0u),"r"(argb),"f"(v),"f"(u),"f"(inv),"f"(py),"f"(px),"r"((uint32_t)PVR_CMD_VERTEX));
+#else
+ c->out=0;c->argb=argb;c->v=v;c->u=u;c->inv=inv;c->py=py;c->px=px;c->inside=PVR_CMD_VERTEX;
+#endif
+}
 /* Each cached vertex's planes clearly outside (bits 0-4) or, inside the guard
  * band, bit 5: the triangle loop ANDs three bytes instead of reading two words
  * from each of three entries (AI-assisted). The same tests as the entries'. */
@@ -373,7 +387,7 @@ static int draw(const dc_instance_package *pkg,const dc_instance_camera *cam,flo
       {const uint32_t argb=lighting?dc_instance_palette_colour(pkg,lighting,table,g,k):s->argb;
        float u=0,v=0;
        if(textured){u=s->u*(1.f/2048.f);v=s->v*(1.f/2048.f);}
-       c->out=0;c->argb=argb;c->v=v;c->u=u;c->inv=inv;c->py=py;c->px=px;c->inside=PVR_CMD_VERTEX;}
+       cache_put(c,px,py,inv,u,v,argb);}
      }
      for(k=0;k<ni;k+=3){const uint16_t *ix=tri+k;
       const struct vertex_cache *c0=&vertex_cache[ix[0]],*c1=&vertex_cache[ix[1]],*c2=&vertex_cache[ix[2]];
@@ -409,7 +423,7 @@ static int draw(const dc_instance_package *pkg,const dc_instance_camera *cam,flo
       {const uint32_t argb=lighting?dc_instance_palette_colour(pkg,lighting,table,g,k):s->argb;
        float u=0,v=0;
        if(textured){u=s->u*(1.f/2048.f);v=s->v*(1.f/2048.f);}
-       c->out=0;c->argb=argb;c->v=v;c->u=u;c->inv=inv;c->py=py;c->px=px;c->inside=PVR_CMD_VERTEX;}
+       cache_put(c,px,py,inv,u,v,argb);}
      }
      cached=1;goto vertices_done;
     }
