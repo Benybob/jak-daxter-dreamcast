@@ -4918,3 +4918,48 @@ Level suite 2790/2790, robocave 7246/7246. The frame-500 shot diff is 1,642 pixe
 | lavatube | 27.2 | 27.3 | 108,688 |
 | citadel | 48.5 | 48.9 | 108,688 |
 | finalboss | 24.3 | 24.5 | 106,272 |
+
+### Collision: collide-shape-prim-mesh method 12 and collide-do-primitives in C (2026-12-08)
+
+AI-assisted. Jungle's target process spent about 7% of the samples in
+`(method 12 collide-shape-prim-mesh)`. It is called about 6 times a frame,
+and each call walks a whole mesh's triangles with emulated 128-bit ops.
+
+- **Method 12** (collide_cache.cpp, `direct`). It calls the mesh's method 14
+  as the jalr does, then runs the triangle box test and the pat mask in C.
+  It makes the translation's stores in its order, including those to the
+  slot past the count, and stops without storing when the cache is full.
+  The first 256 calls also run the translation. Each comparison covers the
+  two counts, the triangles added and the prim entry (`dc_m12_native`).
+  Jungle: 3,192 calls, 256 checked, 0 mismatches. Target process 11.06 to
+  10.45 ms.
+- **collide-do-primitives** (collide_func.cpp, `direct`). This was tried on
+  12-05 and dropped as too small to measure in Robot Cave. Jungle makes 45
+  calls a frame. Its three sphere and three cylinder calls now go straight
+  to their C versions, without a 1.2 KB context each time. 25,393 calls,
+  256 checked, 0 mismatches (`dc_cdp_native`). Target process 10.45 to
+  10.17 ms.
+- **Module snapshot in 2 KiB pieces** (goal_module.c). The level ELF grew
+  again, and level check 438 then found no free 4 KiB block for the symbol
+  table snapshot.
+
+Two new level-suite checks (now 2,792). Robot Cave 7246/7246. The frame-500
+shot differs by 1,634 pixels, all in the particle area.
+
+| level | frame ms | was | C heap low water |
+|---|---|---|---|
+| beach | 22.9 | 22.9 | 112,328 |
+| jungle | 63.6 | 64.5 | 102,416 |
+| misty | 42.7 | 42.9 | 111,672 |
+| firecanyon | 24.1 | 24.1 | 112,328 |
+| village2 | 43.9 | 44.0 | 112,328 |
+| sunken | 56.3 | 56.4 | 111,432 |
+| swamp | 29.8 | 29.8 | 112,328 |
+| rolling | 22.1 | 22.2 | 112,328 |
+| ogre | 26.1 | 26.2 | 112,328 |
+| village3 | 43.7 | 44.1 | 112,328 |
+| snow | 30.9 | 30.9 | 106,304 |
+| robocave | 62.2 | 62.6 | 112,328 |
+| lavatube | 27.2 | 27.2 | 112,328 |
+| citadel | 48.4 | 48.5 | 112,328 |
+| finalboss | 24.2 | 24.3 | 109,928 |

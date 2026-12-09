@@ -2644,6 +2644,163 @@ u64 execute(void* ctxt) {
   return c->gprs[v0].du64[0];
 }
 
+#if defined(__sh__) && defined(DC_MIPS2C_LEVEL)
+/* dc_run's direct entry (AI-assisted): the execute's work in C, without the
+ * 1.2 KB ExecutionContext. a0 the prim, a1 the collide-cache. The mesh's
+ * method 14 transforms its vertices into the scratchpad (32 bytes a vertex:
+ * floats at 0, words at 16); each triangle whose word box meets the cache's
+ * box (60 and 76) and whose pat passes the ignore mask (8) is added, with the
+ * stores the execute makes in its order. Its first M12_CHECKED calls also run
+ * the translation, and the two counts, the triangles and the prim entry are
+ * compared (dc_m12_native: calls, checked, mismatches). */
+}  // namespace method_12_collide_shape_prim_mesh
+}  // namespace Mips2C::jak1
+extern "C" {
+volatile u32 dc_m12_native[3];
+int dc_mips2c_index(const char* name);
+u64 dc_mips2c_run_translated(unsigned index, const u64* args);
+u32 dc_mips2c_s7(void);
+}
+namespace Mips2C::jak1 {
+namespace method_12_collide_shape_prim_mesh {
+constexpr u32 M12_CHECKED = 256;
+static int m12_index = -1;
+static inline u32 q16(u32 a) { return a & ~15u; }  /* lq/sq ignore the low bits */
+static void m12_too_many_tris() {
+  const u32 s7 = dc_mips2c_s7();
+  if (*(const u32*)cache.already_printed_exeeded_max_cache_tris != s7) return;
+  if (*(const u32*)cache.cheat_mode != s7 + 8) return;
+  printf("too many tris\n");
+}
+static void m12_native(const u64* args) {
+  typedef u32 __attribute__((may_alias)) aw;
+  typedef u16 __attribute__((may_alias)) ah;
+  const u32 prim = (u32)args[0], cc = (u32)args[1];
+  const u32 mesh = *(const u32*)(uintptr_t)(prim + 68);
+  if (mesh == dc_mips2c_s7()) return;
+  const u32 nprims = *(const u32*)(uintptr_t)(cc + 4);
+  if (nprims == 100) {
+    printf("too many prims\n");
+    return;
+  }
+  const u32 entry = cc + 108 + 48 * nprims;
+  u32 spad;
+  __builtin_memcpy(&spad, cache.fake_scratchpad_data, 4);
+  {
+    /* the mesh's method 14: the mesh, the prim's joint matrix, the scratchpad */
+    const u32 type = *(const u32*)(uintptr_t)(mesh - 4);
+    const u32 fn = *(const u32*)(uintptr_t)(type + 72);
+    u32 m = *(const u32*)(uintptr_t)prim;
+    m = *(const u32*)(uintptr_t)(m + 136);
+    m = *(const u32*)(uintptr_t)(m + 112);
+    m += (u32)((s32)*(const s8*)(uintptr_t)(prim + 8) << 5);
+    m = *(const u32*)(uintptr_t)(m + 28);
+    const u64 a[8] = {mesh, m, spad, args[3], args[4], args[5], args[6], args[7]};
+    u64 r;
+    if (!dc_mips2c_jalr(fn, a, &r)) {
+      using Goal8 = u64 (*)(u64, u64, u64, u64, u64, u64, u64, u64);
+      (void)reinterpret_cast<Goal8>((uintptr_t)fn)(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
+    }
+  }
+  const u32 index = *(const u32*)(uintptr_t)(cc + 4);
+  const u32 first = *(const u32*)(uintptr_t)cc, max = *max_tri_count;
+  if ((s32)(max - first) < 0) {
+    m12_too_many_tris();
+    return;
+  }
+  s32 lo[4], hi[4];
+  __builtin_memcpy(lo, (const void*)(uintptr_t)q16(cc + 60), 16);
+  __builtin_memcpy(hi, (const void*)(uintptr_t)q16(cc + 76), 16);
+  const u32 ignore = *(const u32*)(uintptr_t)(cc + 8);
+  u32 count = *(const u32*)(uintptr_t)(mesh + 4);
+  u32 tri = mesh + 28;
+  u32 n = first;
+  u32 out = cc + 4908 + 64 * first;
+  for (; count; --count, tri += 8) {
+    const u8* const t = (const u8*)(uintptr_t)tri;
+    const u32 v0 = spad + 32u * t[0], v1 = spad + 32u * t[1], v2 = spad + 32u * t[2];
+    const s32* const w0 = (const s32*)(uintptr_t)q16(v0 + 16);
+    const s32* const w1 = (const s32*)(uintptr_t)q16(v1 + 16);
+    const s32* const w2 = (const s32*)(uintptr_t)q16(v2 + 16);
+    bool miss = false;
+    for (int k = 0; k < 3; ++k) {
+      s32 mn = w0[k] < w1[k] ? w0[k] : w1[k];
+      s32 mx = w0[k] > w1[k] ? w0[k] : w1[k];
+      if (w2[k] < mn) mn = w2[k];
+      if (w2[k] > mx) mx = w2[k];
+      if (mn > hi[k] || lo[k] > mx) miss = true;
+    }
+    if (miss) continue;
+    aw* const o = (aw*)(uintptr_t)q16(out);
+    o[12] = 0; o[13] = index; o[14] = 0; o[15] = 0;  /* sqc2 vf1, 48(t1) */
+    if (n == max) {
+      m12_too_many_tris();  /* block_12: nothing stored */
+      return;
+    }
+    const u32 pat = *(const u32*)(uintptr_t)(tri + 4);
+    *(aw*)(uintptr_t)(out + 48) = pat;
+    __builtin_memcpy(o, (const void*)(uintptr_t)q16(v0), 16);
+    if (pat & ignore) continue;
+    __builtin_memcpy(o + 4, (const void*)(uintptr_t)q16(v1), 16);
+    __builtin_memcpy(o + 8, (const void*)(uintptr_t)q16(v2), 16);
+    ++n;
+    out += 64;
+  }
+  if (n == first) return;
+  u8 a1[16], a2[16];
+  __builtin_memcpy(a1, (const void*)(uintptr_t)q16(prim + 12), 16);
+  __builtin_memcpy(a2, (const void*)(uintptr_t)q16(prim + 28), 16);
+  __builtin_memset((void*)(uintptr_t)q16(entry + 32), 0, 16);
+  *(ah*)(uintptr_t)(entry + 42) = (u16)(n - first);
+  *(aw*)(uintptr_t)(entry + 32) = cc;
+  *(aw*)(uintptr_t)(entry + 36) = prim;
+  *(ah*)(uintptr_t)(entry + 40) = (u16)first;
+  __builtin_memcpy((void*)(uintptr_t)q16(entry), a1, 16);
+  __builtin_memcpy((void*)(uintptr_t)q16(entry + 16), a2, 16);
+  *(aw*)(uintptr_t)(cc + 4) = nprims + 1;
+  *(aw*)(uintptr_t)cc = n;
+}
+/* What the call leaves: the two counts, the triangles added and the entry. */
+static u32 m12_hash(u32 cc, u32 first, u32 nprims) {
+  u32 h = 2166136261u;
+  const u32 n = *(const u32*)(uintptr_t)cc, p = *(const u32*)(uintptr_t)(cc + 4);
+  h = (h ^ n) * 16777619u;
+  h = (h ^ p) * 16777619u;
+  if (n > first && n <= 512) {
+    const u8* q = (const u8*)(uintptr_t)(cc + 4908 + 64 * first);
+    for (u32 i = 0; i < 64 * (n - first); ++i) h = (h ^ q[i]) * 16777619u;
+  }
+  if (p > nprims && nprims < 100) {
+    const u8* q = (const u8*)(uintptr_t)(cc + 108 + 48 * nprims);
+    for (u32 i = 0; i < 48; ++i) h = (h ^ q[i]) * 16777619u;
+  }
+  return h;
+}
+static bool direct(const u64* args, u64* result) {
+  M32_SETTLE();
+  if (m12_index < 0) {
+    m12_index = dc_mips2c_index("(method 12 collide-shape-prim-mesh)");
+    if (m12_index < 0) return false;
+  }
+  ++dc_m12_native[0];
+  *result = 0;
+  if (dc_m12_native[1] >= M12_CHECKED) {
+    m12_native(args);
+    return true;
+  }
+  ++dc_m12_native[1];
+  const u32 cc = (u32)args[1];
+  u32 counts[2];
+  __builtin_memcpy(counts, (const void*)(uintptr_t)cc, 8);
+  m12_native(args);
+  const u32 mine = m12_hash(cc, counts[0], counts[1]);
+  __builtin_memcpy((void*)(uintptr_t)cc, counts, 8);
+  *result = dc_mips2c_run_translated((unsigned)m12_index, args);
+  if (*result != 0 || m12_hash(cc, counts[0], counts[1]) != mine) ++dc_m12_native[2];
+  return true;
+}
+#endif
+
 void link() {
   cache.already_printed_exeeded_max_cache_tris = intern_from_c("*already-printed-exeeded-max-cache-tris*").c();
   cache.cheat_mode = intern_from_c("*cheat-mode*").c();
@@ -2652,6 +2809,9 @@ void link() {
   cache.format = intern_from_c("format").c();
   cache.fake_scratchpad_data = intern_from_c("*fake-scratchpad-data*").c();
   gLinkedFunctionTable.reg("(method 12 collide-shape-prim-mesh)", execute, 128);
+#if defined(__sh__) && defined(DC_MIPS2C_LEVEL)
+  dc_mips2c_direct("(method 12 collide-shape-prim-mesh)", direct);
+#endif
 }
 
 } // namespace method_12_collide_shape_prim_mesh

@@ -250,10 +250,109 @@ end_of_function:
   return c->gprs[v0].du64[0];
 }
 
+#if defined(__sh__) && defined(DC_MIPS2C_LEVEL)
+/* dc_run's direct entry (AI-assisted): the execute's calls and compares in C,
+ * without the 1.2 KB ExecutionContext. a0 and a1 the ray, a2 the radius, a3
+ * the triangle's three vertices, t0 the point out. The three vertex spheres
+ * and the three edge cylinders are tried in the execute's order; the nearest
+ * hit's point (vf31, zero while nothing has hit) is stored. Its first
+ * CDP_CHECKED calls also run the translation, and the result and the 16
+ * bytes stored are compared (dc_cdp_native: calls, checked, mismatches). */
+}  // namespace collide_do_primitives
+}  // namespace Mips2C::jak1
+extern "C" {
+volatile u32 dc_cdp_native[3];
+int dc_mips2c_index(const char* name);
+u64 dc_mips2c_run_translated(unsigned index, const u64* args);
+void dc_mips2c_direct(const char* name, bool (*direct)(const u64*, u64*));
+}
+namespace Mips2C::jak1 {
+namespace collide_do_primitives {
+constexpr u32 CDP_CHECKED = 256;
+static int cdp_index = -1;
+static float cdp_f(u32 b) { float f; __builtin_memcpy(&f, &b, 4); return f; }
+static u32 cdp_w(float f) { u32 b; __builtin_memcpy(&b, &f, 4); return b; }
+static u32 cdp_call(void* sym, const u64* a) {
+  const u32 fn = *(const u32*)sym;
+  u64 r;
+  if (!dc_mips2c_jalr(fn, a, &r)) {
+    using Goal8 = u64 (*)(u64, u64, u64, u64, u64, u64, u64, u64);
+    r = reinterpret_cast<Goal8>((uintptr_t)fn)(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
+  }
+  return (u32)r;
+}
+static u64 cdp_native(const u64* args) {
+  typedef float __attribute__((may_alias)) af;
+  typedef u32 __attribute__((may_alias)) aw;
+  const u32 tri = (u32)args[3], out = (u32)args[4];
+  float best = 2.f;
+  u32 point[4] = {0, 0, 0, 0};  /* vf31 */
+  u64 a[8] = {args[0], args[1], 0, args[2], args[4], args[5], args[6], args[7]};
+  for (int k = 0; k < 3; ++k) {
+    a[2] = tri + 16u * k;
+    const float r = cdp_f(cdp_call(cache.ray_sphere_intersect, a));
+    if (r < 0.f) continue;
+    if (k && !(r < best)) continue;
+    best = r;
+    __builtin_memcpy(point, (const void*)(uintptr_t)(tri + 16u * k), 16);
+  }
+  float dir[4] __attribute__((aligned(16)));
+  a[3] = (u32)(uintptr_t)dir;
+  a[4] = args[2];
+  a[6] = out;
+  for (int k = 0; k < 3; ++k) {
+    const af* const p0 = (const af*)(uintptr_t)(tri + 16u * k);
+    const af* const p1 = (const af*)(uintptr_t)(tri + 16u * ((k + 1) % 3));
+    float e[4], sq[4];
+    for (int i = 0; i < 4; ++i) e[i] = p1[i] - p0[i];
+    for (int i = 0; i < 4; ++i) sq[i] = e[i] * e[i];
+    float len2 = sq[0] + sq[1];
+    len2 = len2 + sq[2];
+    const float s = __builtin_sqrtf(__builtin_fabsf(len2));
+    const float q = s == 0.f ? 0.f : 1.f / s;
+    for (int i = 0; i < 4; ++i) dir[i] = e[i] * q;
+    a[2] = tri + 16u * k;
+    a[5] = (u64)(s64)(s32)cdp_w(s);
+    const float r = cdp_f(cdp_call(cache.ray_cylinder_intersect, a));
+    if (r < 0.f || !(r < best)) continue;
+    best = r;
+    __builtin_memcpy(point, (const void*)(uintptr_t)out, 16);
+  }
+  u32 bits = cdp_w(best);
+  if (1.f < best) bits = 0xccbebc20u;
+  __builtin_memcpy((void*)(uintptr_t)out, point, 16);
+  return (u64)(s64)(s32)bits;
+}
+static bool direct(const u64* args, u64* result) {
+  if (cdp_index < 0) {
+    cdp_index = dc_mips2c_index("collide-do-primitives");
+    if (cdp_index < 0) return false;
+  }
+  ++dc_cdp_native[0];
+  if (dc_cdp_native[1] >= CDP_CHECKED) {
+    *result = cdp_native(args);
+    return true;
+  }
+  ++dc_cdp_native[1];
+  u8* const out = (u8*)(uintptr_t)(u32)args[4];
+  u8 before[16], mine[16];
+  __builtin_memcpy(before, out, 16);
+  const u64 r = cdp_native(args);
+  __builtin_memcpy(mine, out, 16);
+  __builtin_memcpy(out, before, 16);
+  *result = dc_mips2c_run_translated((unsigned)cdp_index, args);
+  if (r != *result || __builtin_memcmp(mine, out, 16)) ++dc_cdp_native[2];
+  return true;
+}
+#endif
+
 void link() {
   cache.ray_cylinder_intersect = intern_from_c("ray-cylinder-intersect").c();
   cache.ray_sphere_intersect = intern_from_c("ray-sphere-intersect").c();
   gLinkedFunctionTable.reg("collide-do-primitives", execute, 512);
+#if defined(__sh__) && defined(DC_MIPS2C_LEVEL)
+  dc_mips2c_direct("collide-do-primitives", direct);
+#endif
 }
 
 } // namespace collide_do_primitives

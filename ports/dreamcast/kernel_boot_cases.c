@@ -655,6 +655,10 @@ uint32_t dc_kernel_boot_cases(void *memory,uint32_t capacity,dc_runtime_check ch
         CHECK(dc_m9_native[2],0,"the C collide-cache-prim method 9 matches the translation");}
        {extern volatile uint32_t dc_msti_native[3];  /* collide_func.cpp: moving-sphere-triangle-intersect */
         CHECK(dc_msti_native[2],0,"the C moving-sphere-triangle-intersect matches the translation");}
+       {extern volatile uint32_t dc_m12_native[3];  /* collide_cache.cpp: collide-shape-prim-mesh method 12 */
+        CHECK(dc_m12_native[2],0,"the C collide-shape-prim-mesh method 12 matches the translation");}
+       {extern volatile uint32_t dc_cdp_native[3];  /* collide_func.cpp: collide-do-primitives */
+        CHECK(dc_cdp_native[2],0,"the C collide-do-primitives matches the translation");}
        {extern volatile uint32_t dc_instance_whole[3];  /* instance_pass.c: geometries wholly inside the guard band */
         CHECK(dc_instance_whole[2],0,"every vertex of a wholly-inside instance geometry passes the guard-band test");}}
        {extern volatile uint32_t dc_sp2d_checked,dc_sp2d_mismatches;  /* sparticle.cpp, SH-4 */
