@@ -5130,3 +5130,25 @@ there makes the face's area NaN, so `area==area` sends such a face to the clippe
 | rolling | 21.3 | 21.3 | | | |
 
 Robocave's frame-500 shot against md1: 1530 px, bbox 160,102-476,238 (particles).
+
+### Process stack images copied 8 bytes a move (AI-assisted)
+
+goal_thread_stack.c copies each suspended process's stack image in on resume and out on suspend.
+On the SH-4 these copies now use fmov.d pair moves (fschg; 8 loads then 8 stores per 64-byte block)
+when both pointers share their offset mod 8, and an unrolled 8-word mov.l loop otherwise; the tail
+under one block still goes through memcpy. Pair moves halve the load/store count on real hardware,
+not just in Flycast. Citadel: 44,000,576 bytes on the fast paths, 2,156,324 on memcpy;
+logic 28.2 ms. Robocave logic went from 34.0 to 33.5 ms.
+
+| level | was | now | level | was | now |
+|---|---|---|---|---|---|
+| beach | 22.1 | 22.0 | ogre | 25.2 | 25.2 |
+| jungle | 61.9 | 62.0 | village3 | 43.1 | 42.9 |
+| misty | 41.7 | 41.6 | snow | 37.9 | 37.3 (chaos path) |
+| firecanyon | 23.3 | 23.2 | robocave | 60.8 | 60.3 |
+| village2 | 42.8 | 42.7 | lavatube | 26.4 | 26.3 |
+| sunken | 53.9 | 53.8 | citadel | 47.0 | 46.6 |
+| swamp | 28.9 | 28.9 | finalboss | 23.7 | 23.7 |
+| rolling | 21.3 | 21.2 | | | |
+
+Robocave's frame-500 shot against md1: 1466 px, bbox 160,102-476,238 (particles).

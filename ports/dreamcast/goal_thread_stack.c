@@ -117,6 +117,32 @@ static int inspect(dc_goal_runtime *rt,uint32_t process,uint32_t reservation,
   *backup_out=backup;
   return 1;
 }
+#if defined(__SH4__) || defined(__SH4_SINGLE__) || defined(__SH4_SINGLE_ONLY__)
+/* 64 bytes a pass as eight pair moves (AI-assisted): with FPSCR.SZ set
+ * (fschg) fmov.d moves 8 bytes, where newlib's aligned loop moves 4 in four
+ * instructions, a dynarec block a word. KOS's sq_fast_cpy does the same for
+ * the store queues. Both addresses 8-byte aligned; SZ restored before return
+ * (KOS saves FPSCR across interrupts and thread switches). */
+volatile uint32_t dc_stack_copy_fast[2];  /* bytes by pair moves, bytes by memcpy (--dump dc_stack_copy_fast 8) */
+static void copy64(void *dst,const void *src,uint32_t blocks) {
+  void *d=dst;
+  __asm__ __volatile__(
+    "fschg\n"
+    "1:\n\t"
+    "fmov.d @%1+,dr0\n\tfmov.d @%1+,dr2\n\tfmov.d @%1+,dr4\n\tfmov.d @%1+,dr6\n\t"
+    "fmov.d @%1+,dr8\n\tfmov.d @%1+,dr10\n\tfmov.d @%1+,dr12\n\tfmov.d @%1+,dr14\n\t"
+    "add #64,%0\n\t"
+    "fmov.d dr14,@-%0\n\tfmov.d dr12,@-%0\n\tfmov.d dr10,@-%0\n\tfmov.d dr8,@-%0\n\t"
+    "fmov.d dr6,@-%0\n\tfmov.d dr4,@-%0\n\tfmov.d dr2,@-%0\n\tfmov.d dr0,@-%0\n\t"
+    "dt %2\n\t"
+    "bf.s 1b\n\t"
+    "add #64,%0\n\t"  /* the delay slot: the next block's start */
+    "fschg\n"
+    : "+r"(d),"+r"(src),"+r"(blocks)
+    :
+    : "fr0","fr1","fr2","fr3","fr4","fr5","fr6","fr7","fr8","fr9","fr10","fr11","fr12","fr13","fr14","fr15","t","memory");
+}
+#endif
 static int copy_exact(dc_goal_runtime *rt,uint32_t dst,uint32_t src,uint32_t n) {
   unsigned char *from,*to;
   uint32_t end;
@@ -127,6 +153,27 @@ static int copy_exact(dc_goal_runtime *rt,uint32_t dst,uint32_t src,uint32_t n) 
   if(!from) return 0;
   to=dc_goal_resolve(rt,dst,n);
   if(!to) return 0;
+#if defined(__SH4__) || defined(__SH4_SINGLE__) || defined(__SH4_SINGLE_ONLY__)
+  if(n>=68u && !(((uintptr_t)to|(uintptr_t)from)&3u) &&
+     ((uintptr_t)to+n<=(uintptr_t)from || (uintptr_t)from+n<=(uintptr_t)to)) {
+    if(!(((uintptr_t)to^(uintptr_t)from)&7u)) {
+      /* the same offset in 8: one word brings both to 8 */
+      if((uintptr_t)to&4u){*(uint32_t *)(void *)to=*(const uint32_t *)(const void *)from;to+=4;from+=4;n-=4;}
+      {const uint32_t whole=n&~63u;
+       copy64(to,from,whole>>6);
+       to+=whole;from+=whole;n-=whole;dc_stack_copy_fast[0]+=whole;}
+    } else {
+      /* words, eight a pass: newlib's loop is one word a pass */
+      uint32_t *d=(uint32_t *)(void *)to;const uint32_t *f=(const uint32_t *)(const void *)from;
+      const uint32_t whole=n&~31u;uint32_t k;
+      for(k=0;k<whole;k+=32u,d+=8,f+=8){
+        const uint32_t a=f[0],b=f[1],c=f[2],e=f[3],g=f[4],h=f[5],i=f[6],j=f[7];
+        d[0]=a;d[1]=b;d[2]=c;d[3]=e;d[4]=g;d[5]=h;d[6]=i;d[7]=j;}
+      to+=whole;from+=whole;n-=whole;dc_stack_copy_fast[0]+=whole;
+    }
+  }
+  dc_stack_copy_fast[1]+=n;
+#endif
   if(n) memcpy(to,from,n);
   return 1;
 }
