@@ -56,14 +56,20 @@ int dc_render_draw_window_prepare(dc_render_draw_window *window,const dc_render_
  m[4]=sp*sy*scale;m[5]=cp*scale;m[6]=-sp*cy*scale;m[7]=0;
  m[8]=-cp*sy*scale;m[9]=sp*scale;m[10]=cp*cy*scale;m[11]=camera->distance*scale;
  point=window->vertices;
+ /* the target in locals: the view stores could alias the camera (AI-assisted) */
+ const float tx=camera->target.x,ty=camera->target.y,tz=camera->target.z;
  for(i=0;i<window->vertex_count;++i,point+=DC_RENDER_DRAW_VERTEX_BYTES) {
   float p[3],x,y,z;dc_view_vertex *out=&window->view[i];
   /* three word loads (AI-assisted): the vertex buffer is malloc'd and its
    * records are 24 bytes, so word aligned; the copy was a memcpy call a
    * vertex under -fno-builtin */
   {const float *f=(const float *)(const void *)point;p[0]=f[0];p[1]=f[1];p[2]=f[2];}
-  x=p[0]-camera->target.x;y=p[1]-camera->target.y;z=p[2]-camera->target.z;
-  out->x=m[0]*x+m[1]*y+m[2]*z+m[3];out->y=m[4]*x+m[5]*y+m[6]*z+m[7];out->z=m[8]*x+m[9]*y+m[10]*z+m[11];
+  x=p[0]-tx;y=p[1]-ty;z=p[2]-tz;
+  /* m[1], m[3] and m[7] are zero (AI-assisted): their terms, a product with
+   * zero or a zero, add a signed zero to a finite value, which changes no
+   * bits unless the sum is itself zero, and then only that zero's sign,
+   * which projection and culling ignore. Four operations a vertex fewer. */
+  out->x=m[0]*x+m[2]*z;out->y=m[4]*x+m[5]*y+m[6]*z;out->z=m[8]*x+m[9]*y+m[10]*z+m[11];
  }
  window->prepared=1;return 1;
 }

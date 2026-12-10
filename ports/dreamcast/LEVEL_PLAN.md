@@ -5393,3 +5393,32 @@ table grew from 6 to 8 entries.
 | finalboss | 19.1 | 19.1 |
 
 Robocave frame-500 shot vs md1: 1604 px, particles only.
+
+### Terrain view transform without its zero terms (AI-assisted)
+
+`dc_render_draw_window_prepare` moved every terrain vertex into view space
+with a full 3x4 product, but m[1], m[3] and m[7] are always zero. GCC keeps
+`0*y` and `+0` (they can change a zero's sign), so they are dropped by hand:
+four float operations a vertex fewer, and the camera target read once into
+locals. Only the sign of an exact-zero coordinate can differ, which neither
+projection nor the culling tests see. The prepare stage went from 1.0 to
+0.8 ms in Sunken; the Robocave frame-500 shot is the same 1604 px (particles
+only, bbox 160,98-476,238) as before the change.
+
+| Level | was | now |
+|---|---|---|
+| beach | 18.9 | 18.9 |
+| jungle | 53.2 | 53.2 |
+| misty | 36.3 | 36.3 |
+| firecanyon | 20.1 | 20.1 |
+| village2 | 39.7 | 39.7 |
+| sunken | 50.0 | 49.9 |
+| swamp | 25.8 | 25.9 |
+| rolling | 18.4 | 18.4 |
+| ogre | 22.2 | 22.2 |
+| village3 | 38.4 | 38.4 |
+| snow | 30.0 | 30.0 (7055 checks) |
+| robocave | 55.2 | 55.1 |
+| lavatube | 23.3 | 23.3 |
+| citadel | 42.4 | 42.4 |
+| finalboss | 19.1 | 19.1 |
