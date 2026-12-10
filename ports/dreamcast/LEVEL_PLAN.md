@@ -5363,3 +5363,33 @@ also tried and was slower (6.63 ms), so it stays in C.
 | finalboss | 19.2 | 19.1 |
 
 Robocave frame-500 shot vs md1: 1688 px, particles only.
+
+### atan and atan0 in C (AI-assisted)
+
+`atan` and `atan0` (trigonometry.gc) are rebound to C: the series written out
+in the GOAL source's order, one binary32 operation a step, and atan's
+quadrant picks as the GOAL code makes them. Sunken's 28 fish call atan every
+frame; so do the cameras and vector-x-angle/vector-y-angle. In Sunken, 66149
+atan and 3890 atan0 calls; 256 of each compared with the GOAL functions, 0
+mismatches. Sunken's logic went from 29.5 to 29.0 ms. The rebind_float stub
+table grew from 6 to 8 entries.
+
+| Level | was | now |
+|---|---|---|
+| beach | 18.9 | 18.9 |
+| jungle | 53.2 | 53.2 |
+| misty | 36.3 | 36.3 |
+| firecanyon | 20.1 | 20.1 |
+| village2 | 39.7 | 39.7 |
+| sunken | 50.4 | 50.0 |
+| swamp | 25.9 | 25.8 |
+| rolling | 18.4 | 18.4 |
+| ogre | 22.3 | 22.2 |
+| village3 | 38.6 | 38.4 |
+| snow | 30.1 | 30.0 (7055 checks) |
+| robocave | 55.1 | 55.2 |
+| lavatube | 23.3 | 23.3 |
+| citadel | 42.6 | 42.4 |
+| finalboss | 19.1 | 19.1 |
+
+Robocave frame-500 shot vs md1: 1604 px, particles only.

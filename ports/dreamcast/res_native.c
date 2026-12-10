@@ -917,11 +917,11 @@ static uint64_t getp_native(uint64_t system,uint64_t group,uint64_t state){
  *   sts fpul,r0; mov r0,r1; shll r1; subc r1,r1; lds.l @r15+,pr; rts; nop */
 static int rebind_float(dc_goal_runtime *rt,dc_goal_cache_sync sync,const char *name,const char *native_name,
                         uint32_t target,uint32_t *original){
- static unsigned char code[6][28] __attribute__((aligned(4)));static unsigned used;
+ static unsigned char code[8][28] __attribute__((aligned(4)));static unsigned used;
  static const uint16_t words[12]={0x4f22,0xd005,0x400b,0x0009,0xf01d,0x005a,0x6103,0x4100,0x311a,0x4f26,0x000b,0x0009};
  dc_goal_code_export function;dc_goal_module_result result;dc_goal_code_entry_info info;
  uint32_t symbol,old,native;enum dc_goal_error prior=rt->error;
- if(used>=6)return 0;
+ if(used>=8)return 0;
  symbol=dc_goal_find(rt,name);old=symbol?dc_goal_symbol_value(rt,symbol):0;
  if(rt->error!=DC_GOAL_OK || !old || !dc_goal_code_entry(rt,old,&info) || info.symbol!=symbol){rt->error=prior;return 0;}
  memcpy(code[used],words,24);memcpy(code[used]+24,&target,4);
@@ -973,6 +973,60 @@ static float vlen_native(uint64_t a0){
  if(dc_vlen_native.checked[1]<VLEN_CHECKED){
   const float g=vlen_goal(a0);
   ++dc_vlen_native.checked[1];if(!same_float(r,g))++dc_vlen_native.mismatches[1];
+  return g;
+ }
+ return r;
+}
+/* atan0 and atan (trigonometry.gc) in C (AI-assisted): sunken's fish, the
+ * cameras and vector-x-angle/vector-y-angle call them every frame. atan0 is
+ * the EE's series written out step by step in GOAL, each step one binary32
+ * operation in the source's order (the madda chain is a multiply, then an
+ * add to acc); atan picks the quadrant as the GOAL code does. Results are
+ * in rotation units. The first ATAN_CHECKED calls of each also run the GOAL
+ * function and compare the bits. */
+enum {ATAN_CHECKED=256};
+typedef float (*atan_fn)(float,float);
+volatile uint32_t dc_atan_native[6];  /* calls, checked, mismatches: atan0, atan (--dump dc_atan_native 24) */
+static atan_fn atan0_goal,atan_goal;
+static float atan_k(uint32_t bits){float f;memcpy(&f,&bits,4);return f;}
+static float atan0_of(float y,float x){
+ float f1=y-x;
+ {const float d=y+x;f1=f1/d;}
+ {const float f2=f1*f1,f3=f1*f2;
+  const float a=f1*atan_k(0x4622f97cu);
+  const float f4=f2*f2,f5=f3*f2,f6=f4*f3,f7=f5*f4,f8=f6*f4,f9=f7*f4,f10=f8*f4;
+  float acc=a+atan_k(0x46000000u);
+  {const float t=f3*atan_k(0xc55946e1u);acc=acc+t;}
+  {const float t=f5*atan_k(0x450207fdu);acc=acc+t;}
+  {const float t=f6*atan_k(0xc4b556ceu);acc=acc+t;}
+  {const float t=f7*atan_k(0x447b6ca4u);acc=acc+t;}
+  {const float t=f8*atan_k(0xc411ca52u);acc=acc+t;}
+  {const float t=f9*atan_k(0x43640558u);acc=acc+t;}
+  {const float t=f10*atan_k(0xc2292434u);return acc+t;}}
+}
+static float atan_of(float y,float x){
+ if(x==0.f && y==0.f)return 0.f;
+ if(x<0.f && y<0.f)return -32768.f+atan0_of(-y,-x);
+ if(y<0.f)return -atan0_of(-y,x);
+ if(x<0.f)return 32768.f-atan0_of(y,-x);
+ return atan0_of(y,x);
+}
+static float atan0_native(float y,float x){
+ const float r=atan0_of(y,x);
+ ++dc_atan_native[0];
+ if(dc_atan_native[1]<ATAN_CHECKED){
+  const float g=atan0_goal(y,x);
+  ++dc_atan_native[1];if(!same_float(r,g))++dc_atan_native[2];
+  return g;
+ }
+ return r;
+}
+static float atan_native(float y,float x){
+ const float r=atan_of(y,x);
+ ++dc_atan_native[3];
+ if(dc_atan_native[4]<ATAN_CHECKED){
+  const float g=atan_goal(y,x);
+  ++dc_atan_native[4];if(!same_float(r,g))++dc_atan_native[5];
   return g;
  }
  return r;
@@ -1542,6 +1596,10 @@ int dc_res_native_install_decomp(dc_goal_runtime *rt,dc_goal_cache_sync sync){
   {uint32_t r=0;
    if(rebind_float(rt,sync,"pc-port-raw-ray-sphere-implementation","dc-native-raw-ray-sphere",(uint32_t)(uintptr_t)ray_native,&r))
     ray_goal=(ray_fn)(uintptr_t)r;}
+  {uint32_t t=0;  /* atan0 first: atan's GOAL code calls it by symbol (AI-assisted) */
+   if(rebind_float(rt,sync,"atan0","dc-native-atan0",(uint32_t)(uintptr_t)atan0_native,&t)){
+    atan0_goal=(atan_fn)(uintptr_t)t;
+    if(rebind_float(rt,sync,"atan","dc-native-atan",(uint32_t)(uintptr_t)atan_native,&t))atan_goal=(atan_fn)(uintptr_t)t;}}
   vlen_goal=(vlen_fn)(uintptr_t)l;}
  {uint32_t x=0;
   if(!rebind(rt,sync,"vector-cross!","dc-native-vector-cross!",(uint32_t)(uintptr_t)vcross_native,&x))return 0;
