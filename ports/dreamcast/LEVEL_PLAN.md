@@ -5196,3 +5196,25 @@ choice finds them; make_skin_models.py borrows lod0's skin for lower LODs export
 | rolling | 21.2 | 20.9 | | | |
 
 Robocave's frame-500 shot against md1: 1466 px, bbox 160,102-476,238 (particles).
+
+### Collision outcodes once a vertex, models skinned in one pass, opaque batches merged into punch-through (AI-assisted)
+
+collide_cache.cpp's method 26/27 transforms now compute each vertex's six-plane outcode once into
+a table, and the triangle walk ORs/ANDs table entries instead of re-testing positions per
+triangle (the execute path keeps the old walk). level_models.c skins every vertex of a drawn model
+in one pass before its triangle loop (nearly all were used), sends each strip in a single loop,
+and when a model has punch-through batches, its opaque batches whose texture is fully opaque join
+the punch-through list so the model is skinned once.
+
+| level | was | now | level | was | now |
+|---|---|---|---|---|---|
+| beach | 21.6 | 20.6 | ogre | 24.7 | 23.7 |
+| jungle | 59.6 | 57.4 | village3 | 42.1 | 40.8 |
+| misty | 41.0 | 39.5 | snow | 35.6 | 41.2 (chaos path, 533 drawn) |
+| firecanyon | 22.8 | 21.8 | robocave | 59.9 | 58.3 |
+| village2 | 42.4 | 41.5 | lavatube | 25.8 | 24.9 |
+| sunken | 53.3 | 52.6 | citadel | 45.9 | 44.4 |
+| swamp | 28.5 | 27.4 | finalboss | 23.0 | 21.4 |
+| rolling | 20.9 | 19.9 | | | |
+
+Robocave's frame-500 shot against md1: 1853 px, bbox 159,98-476,238 (sparkles and torch smoke only).

@@ -951,6 +951,11 @@ static inline void m27_tri(u32 out, u32 a, u32 b, u32 cc, u32 pat) {
   __builtin_memcpy(o + 48, &pat, 4);
 }
 /* The count to store at gp (max when the cache filled, as block_17 stores). */
+/* m27_code: each vertex's outcode (below: bits 0-2, above: bits 3-5) against
+ * *collide-work*'s query box, written by the transforms (AI-assisted). With
+ * TABLE the walk reads it in place of six compares a strip vertex. */
+static u8 m27_code[256];
+template <bool TABLE>
 static u32 m27_walk(u32 spad, u32 bounds, u32 strips, u32 pats, u32 patidx, u32 mask, u32 count, u32 max,
                     u32 out, const s32* lo, const s32* hi) {
   const s8* a3 = (const s8*)(uintptr_t)strips;
@@ -961,6 +966,7 @@ static u32 m27_walk(u32 spad, u32 bounds, u32 strips, u32 pats, u32 patidx, u32 
    * (oA & oB & oC) != 0: the same test without the per-triangle min and max. */
   const s32 l0 = lo[0], l1 = lo[1], l2 = lo[2], h0 = hi[0], h1 = hi[1], h2 = hi[2];
   auto code = [&](u32 v) -> u32 {
+    if (TABLE) return m27_code[(v - spad) >> 5];
     const s32* p = (const s32*)M27_AT(v + bounds, 16);
     const s32 x = p[0], y = p[1], z = p[2];
     return (u32)(x < l0) | (u32)(y < l1) << 1 | (u32)(z < l2) << 2 | (u32)(x > h0) << 3 |
@@ -1014,12 +1020,15 @@ static u32 m27_hash(u32 gp, u32 first, u32 count) {
  * in the translation's order (built with -ffp-contract=off): the same bits. */
 /* m29_lo/m29_hi: the box of every vertex written (x, y, z), so method 27 can
  * see that no triangle of the fragment reaches its query box (AI-assisted). */
-static s32 m29_lo[3], m29_hi[3];
+static u32 m29_all;
 static void m29_transform(u32 work, u32 spad, u32 count) {
   float m[4][4];
   __builtin_memcpy(m, M27_AT(work + 48, 16), sizeof m);
   u32 n = count <= 4 ? 4 : (count + 3u) & ~3u;
-  s32 lo0 = 0x7fffffff, lo1 = 0x7fffffff, lo2 = 0x7fffffff, hi0 = -0x7fffffff - 1, hi1 = hi0, hi2 = hi0;
+  s32 q[8];
+  __builtin_memcpy(q, M27_AT(work + 16, 16), 32);
+  const s32 l0 = q[0], l1 = q[1], l2 = q[2], h0 = q[4], h1 = q[5], h2 = q[6];
+  u32 all = 63;
   for (u32 i = 0; i < n; ++i) {
     float v[4];
     s32 o[4];
@@ -1032,21 +1041,17 @@ static void m29_transform(u32 work, u32 spad, u32 count) {
       o[k] = (s32)(acc + m[2][k] * v[2]);
     }
     __builtin_memcpy(M27_AT(spad + 4096 + 32 * i, 16), o, 16);
-    if (o[0] < lo0) lo0 = o[0];
-    if (o[0] > hi0) hi0 = o[0];
-    if (o[1] < lo1) lo1 = o[1];
-    if (o[1] > hi1) hi1 = o[1];
-    if (o[2] < lo2) lo2 = o[2];
-    if (o[2] > hi2) hi2 = o[2];
+    const u32 c = (u32)(o[0] < l0) | (u32)(o[1] < l1) << 1 | (u32)(o[2] < l2) << 2 |
+                  (u32)(o[0] > h0) << 3 | (u32)(o[1] > h1) << 4 | (u32)(o[2] > h2) << 5;
+    m27_code[i] = (u8)c;
+    all &= c;
   }
-  m29_lo[0] = lo0; m29_lo[1] = lo1; m29_lo[2] = lo2;
-  m29_hi[0] = hi0; m29_hi[1] = hi1; m29_hi[2] = hi2;
+  m29_all = all;
 }
 /* A fragment whose box misses the query box on one axis: every triangle's
  * extent is inside the fragment's, so m27_out rejects each one. */
-static inline bool m29_misses(const s32* lo, const s32* hi) {
-  return m29_lo[0] > hi[0] || lo[0] > m29_hi[0] || m29_lo[1] > hi[1] || lo[1] > m29_hi[1] ||
-         m29_lo[2] > hi[2] || lo[2] > m29_hi[2];
+static inline bool m29_misses(const s32*, const s32*) {
+  return m29_all != 0;
 }
 static u32 m29_hash(u32 spad, u32 count) {
   u32 h = 2166136261u, n = count <= 4 ? 4 : (count + 3u) & ~3u;
@@ -1076,7 +1081,10 @@ static void m27_unpack_transform(u32 frag, u32 src, u32 work, u32 spad) {
   float m[4][4];
   __builtin_memcpy(m, M27_AT(work + 48, 16), sizeof m);
   const u32 cnt = n <= 4 ? 4 : (n + 3u) & ~3u;
-  s32 lo0 = 0x7fffffff, lo1 = 0x7fffffff, lo2 = 0x7fffffff, hi0 = -0x7fffffff - 1, hi1 = hi0, hi2 = hi0;
+  s32 q[8];
+  __builtin_memcpy(q, M27_AT(work + 16, 16), 32);
+  const s32 l0 = q[0], l1 = q[1], l2 = q[2], h0 = q[4], h1 = q[5], h2 = q[6];
+  u32 all = 63;
   const u16* sp = (const u16*)(g_ee_main_mem + src);
   const af* ip = (const af*)vu0_buffer + 4 * n;
   for (u32 i = 0; i < cnt; ++i) {
@@ -1105,15 +1113,12 @@ static void m27_unpack_transform(u32 frag, u32 src, u32 work, u32 spad) {
     }
     aw* const wo = (aw*)M27_AT(spad + 4096 + 32 * i, 16);
     wo[0] = o[0]; wo[1] = o[1]; wo[2] = o[2]; wo[3] = o[3];
-    if (o[0] < lo0) lo0 = o[0];
-    if (o[0] > hi0) hi0 = o[0];
-    if (o[1] < lo1) lo1 = o[1];
-    if (o[1] > hi1) hi1 = o[1];
-    if (o[2] < lo2) lo2 = o[2];
-    if (o[2] > hi2) hi2 = o[2];
+    const u32 c = (u32)(o[0] < l0) | (u32)(o[1] < l1) << 1 | (u32)(o[2] < l2) << 2 |
+                  (u32)(o[0] > h0) << 3 | (u32)(o[1] > h1) << 4 | (u32)(o[2] > h2) << 5;
+    m27_code[i] = (u8)c;
+    all &= c;
   }
-  m29_lo[0] = lo0; m29_lo[1] = lo1; m29_lo[2] = lo2;
-  m29_hi[0] = hi0; m29_hi[1] = hi1; m29_hi[2] = hi2;
+  m29_all = all;
 }
 /* What the walk reads of a fragment: the floats of its vertices, the
  * transformed words and the box. */
@@ -1123,7 +1128,8 @@ static u32 m27_fuse_hash(u32 spad, u32 frag) {
   const u8* q = (const u8*)(uintptr_t)spad;
   for (u32 i = 0; i < cnt; ++i)
     for (int b = 0; b < 16; ++b) h = (h ^ q[32 * i + 4096 + b] ^ (i < n ? q[32 * i + 16 + b] << 8 : 0)) * 16777619u;
-  for (int k = 0; k < 3; ++k) h = (h ^ (u32)m29_lo[k] ^ (u32)m29_hi[k] << 1) * 16777619u;
+  for (u32 i = 0; i < cnt; ++i) h = (h ^ m27_code[i]) * 16777619u;
+  h = (h ^ m29_all) * 16777619u;
   return h;
 }
 #endif
@@ -1177,12 +1183,20 @@ static bool direct(const u64* args, u64* result) {
     ++dc_m26_skip[0];
     if (dc_m26_skip[1] < 256u) {
       ++dc_m26_skip[1];
-      if (m27_walk(spad, 0, strips, pats, patidx, *(const u32*)(uintptr_t)(cc + 8), first, max,
+      if (m27_walk<false>(spad, 0, strips, pats, patidx, *(const u32*)(uintptr_t)(cc + 8), first, max,
                    cc + 4908 + 64 * first, lo, hi) != first) ++dc_m26_skip[2];
     }
-  } else
-    n = m27_walk(spad, 0, strips, pats, patidx, *(const u32*)(uintptr_t)(cc + 8), first, max,
-                 cc + 4908 + 64 * first, lo, hi);
+  } else {
+    /* Each vertex's outcode once (AI-assisted), then the walk reads them. */
+    const u32 n8 = *(const u8*)(uintptr_t)(mesh + 24), nv = n8 <= 4 ? 4 : (n8 + 3u) & ~3u;
+    const s32 l0 = lo[0], l1 = lo[1], l2 = lo[2], h0 = hi[0], h1 = hi[1], h2 = hi[2];
+    const s32* v = (const s32*)M27_AT(spad, 16);
+    for (u32 i = 0; i < nv; ++i, v += 8)
+      m27_code[i] = (u8)((u32)(v[0] < l0) | (u32)(v[1] < l1) << 1 | (u32)(v[2] < l2) << 2 |
+                         (u32)(v[0] > h0) << 3 | (u32)(v[1] > h1) << 4 | (u32)(v[2] > h2) << 5);
+    n = m27_walk<true>(spad, 0, strips, pats, patidx, *(const u32*)(uintptr_t)(cc + 8), first, max,
+                       cc + 4908 + 64 * first, lo, hi);
+  }
   __builtin_memcpy((void*)(uintptr_t)cc, &n, 4);
   *result = 0;
   return true;
@@ -1241,7 +1255,7 @@ u64 execute(void* ctxt) {
     memcpy(hi, &c->gprs[t2], 16);
     u32 cachev = c->gprs[a0].du32[0], spad;
     memcpy(&spad, cache.fake_scratchpad_data, 4);
-    u32 n = m27_walk(spad, 0, c->gprs[t1].du32[0], c->gprs[a1].du32[0], c->gprs[t3].du32[0],
+    u32 n = m27_walk<false>(spad, 0, c->gprs[t1].du32[0], c->gprs[a1].du32[0], c->gprs[t3].du32[0],
                      c->gprs[t4].du32[0], m26_first, c->gprs[v1].du32[0], c->gprs[a3].du32[0], lo, hi);
     if (dc_m26_checked >= 64) {
       memcpy((void*)(uintptr_t)cachev, &n, 4);
@@ -1856,11 +1870,11 @@ static bool direct(const u64* args, u64* result) {
     ++dc_m27_skip[0];
     if (dc_m27_skip[1] < 256u) {
       ++dc_m27_skip[1];
-      if (m27_walk(spad, 4096, strips, pats, patidx, *(const u32*)(uintptr_t)(cc + 8), first, max,
+      if (m27_walk<true>(spad, 4096, strips, pats, patidx, *(const u32*)(uintptr_t)(cc + 8), first, max,
                    cc + 4908 + 64 * first, lo, hi) != first) ++dc_m27_skip[2];
     }
   } else
-    n = m27_walk(spad, 4096, strips, pats, patidx, *(const u32*)(uintptr_t)(cc + 8), first, max,
+    n = m27_walk<true>(spad, 4096, strips, pats, patidx, *(const u32*)(uintptr_t)(cc + 8), first, max,
                  cc + 4908 + 64 * first, lo, hi);
   ++dc_m27_calls;
   __builtin_memcpy((void*)(uintptr_t)cc, &n, 4);
@@ -1930,7 +1944,7 @@ u64 execute(void* ctxt) {
     memcpy(hi, &c->gprs[t0], 16);
     u32 gpv = c->gprs[gp].du32[0], spad;
     memcpy(&spad, cache.fake_scratchpad_data, 4);
-    u32 n = m27_walk(spad, 4096, c->gprs[a3].du32[0], c->gprs[t1].du32[0], c->gprs[t2].du32[0],
+    u32 n = m27_walk<false>(spad, 4096, c->gprs[a3].du32[0], c->gprs[t1].du32[0], c->gprs[t2].du32[0],
                      c->gprs[t3].du32[0], m27_first, c->gprs[v1].du32[0], c->gprs[a1].du32[0], lo, hi);
     ++dc_m27_calls;
     if (dc_m27_checked >= 64) {

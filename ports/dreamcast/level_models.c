@@ -181,7 +181,7 @@ volatile uint32_t dc_level_model_fail_heap;  /* KOS heap free (all runs) when it
 #define FAIL do{dc_level_model_fail_line=__LINE__;goto fail;}while(0)
 static int load(model *m){
  uint32_t head[12],crc=0,geometry,rest,i,texture_count,texture_bytes;
- unsigned char *g=NULL,*pixels=NULL;int pixels_slab=0,ks=-1,vram=0;pvr_ptr_t slots[MAX_TEXTURES];uint32_t sizes[MAX_TEXTURES][3];
+ unsigned char *g=NULL,*pixels=NULL;int pixels_slab=0,ks=-1,vram=0;pvr_ptr_t slots[MAX_TEXTURES];uint32_t sizes[MAX_TEXTURES][4];
  if(fseek(bundle,(long)m->offset,SEEK_SET) || !read_exact(head,48,&crc) || memcmp(head,"DSK1",4) || head[1]!=1u)FAIL;
  m->joints=head[2];m->verts=head[3];m->indices=head[4];m->batch_count=head[5];texture_count=head[6];texture_bytes=head[7];
  memcpy(m->centre,&head[8],12);memcpy(&m->scale,&head[11],4);
@@ -238,14 +238,25 @@ static int load(model *m){
   m->tex[m->tex_count++]=slots[i];
   pvr_txr_load(pixels,slots[i],rec[2]);
   sizes[i][0]=wh[0];sizes[i][1]=wh[1];sizes[i][2]=rec[1];
+  /* every texel opaque: ARGB1555's top bit, ARGB4444's top nibble (AI-assisted) */
+  {const uint16_t *t=(const uint16_t *)(void *)pixels;const uint16_t want=rec[1]==1u?0x8000u:0xf000u;uint32_t k,all=want;
+   for(k=0;k<rec[2]/2u;++k){all&=t[k];}
+   sizes[i][3]=all==want;}
   dc_level_model_metrics.texture_bytes+=rec[2];
  }
  staging_give(pixels,pixels_slab);pixels=NULL;
  if(rest || crc!=m->crc)FAIL;
  if(!(m->headers=memalign(32,m->batch_count*sizeof *m->headers)) || !(m->batch_list=malloc(m->batch_count*sizeof(int))))FAIL;
+ int pt_batches=0;
+ for(i=0;i<m->batch_count;++i)if((m->batches[i].flags&3u)==1u)pt_batches=1;
  for(i=0;i<m->batch_count;++i){
   const dsk_batch *b=&m->batches[i];
   int list=(b->flags&2u)?PVR_LIST_TR_POLY:(b->flags&1u)?PVR_LIST_PT_POLY:PVR_LIST_OP_POLY;
+  /* A model with punch-through batches draws there too its opaque batches
+   * whose texture has no texel below full alpha (MODULATE takes the texture's
+   * alpha, so each passes the alpha test): one list pass skins it, not two
+   * (AI-assisted). Untextured batches keep the vertex alpha and stay opaque. */
+  if(list==PVR_LIST_OP_POLY && pt_batches && b->texture!=0xffffu && sizes[b->texture][3])list=PVR_LIST_PT_POLY;
   pvr_poly_cxt_t cxt;
   if(b->texture==0xffffu)pvr_poly_cxt_col(&cxt,list);
   else{const uint32_t *s=sizes[b->texture];
@@ -572,7 +583,7 @@ static unsigned outside_planes(float x,float y,float z){
 /* One vertex skinned, tested and, inside the guard band, projected. */
 static inline __attribute__((always_inline)) void project(const model *m,uint32_t i){
  float o[3];
- skin(m,i,o);++dc_level_model_metrics.skinned_verts;
+ skin(m,i,o);
  if(o[2]>=DC_SCENE_NEAR&&o[2]<=4e6f){float inv=1.f/o[2],px=320.f+390.f*o[0]*inv,py=260.f-390.f*o[1]*inv;
   /* the four bounds ANDed, not branched on (AI-assisted): the same
    * !(a<b) tests, so a NaN passes as before */
@@ -627,7 +638,10 @@ int dc_level_models_draw(dc_goal_runtime *rt,const dc_instance_camera *cam,int l
     * last in the opaque list and first in punch-through, keeps the positions
     * the first list projected (scratch is this model's until another's
     * joints load) instead of skinning them again (AI-assisted) */
-   memset(vertex_flags,0,m->verts);
+   /* every vertex skinned and projected in one pass (AI-assisted): the
+    * triangle loops then test no vertex for it */
+   {uint32_t vi;for(vi=0;vi<m->verts;++vi)project(m,vi);}
+   dc_level_model_metrics.skinned_verts+=m->verts;
   }
   start=(uint32_t)timer_us_gettime64();
   if(!kp->drawn){kp->drawn=1;++dc_level_model_metrics.drawn;if(kp->target)frame_jak=1;else frame_actor=1;
@@ -651,9 +665,6 @@ int dc_level_models_draw(dc_goal_runtime *rt,const dc_instance_camera *cam,int l
     const uint16_t *ix=first+k;dc_clip_vertex input[3],poly[DC_RENDER_CLIP_CAP];
     float px[DC_RENDER_CLIP_CAP],py[DC_RENDER_CLIP_CAP],pz[DC_RENDER_CLIP_CAP];unsigned j;int n,fan;
     const unsigned i0=ix[0],i1=ix[1],i2=ix[2];
-    if(!(flags[i0]&VERTEX_DONE))project(m,i0);
-    if(!(flags[i1]&VERTEX_DONE))project(m,i1);
-    if(!(flags[i2]&VERTEX_DONE))project(m,i2);
     if(flags[i0]&flags[i1]&flags[i2]&VERTEX_GUARD){  /* the PVR clips it to the screen */
      /* The strip from here (AI-assisted): the following triangles that start
       * with the last two indices of the one before, each adding one vertex,
@@ -661,16 +672,13 @@ int dc_level_models_draw(dc_goal_runtime *rt,const dc_instance_camera *cam,int l
       * ending before the first outside the guard band; then sent in one loop.
       * The same vertices in the same order as one triangle a pass, with fewer
       * branches a triangle (Flycast's cost is its blocks). */
-     const uint32_t left=(count-k)/3u;uint32_t run=1,sent=1,j;const uint16_t *q=ix;
-     while(run<left && (q[3]==q[1])&(q[4]==q[2])){++run;q+=3;}
-     for(q=ix;sent<run;++sent,q+=3){const unsigned i3=q[5];
-      if(!(flags[i3]&VERTEX_DONE))project(m,i3);
-      if(!(flags[i3]&VERTEX_GUARD))break;}
+     /* One loop (AI-assisted): a vertex goes out once the next triangle is
+      * known to continue the strip inside the guard band, the last with EOL. */
+     const uint16_t *const end=first+count-3u;uint32_t sent=1;const uint16_t *q=ix;
      {uint32_t sd=dr;  /* the store-queue toggle in a register for the strip (AI-assisted) */
      EMIT(i0,0);EMIT(i1,0);
-     q=ix;
-     if(tinted)for(j=1;j<sent;++j,q+=3)EMIT(q[2],0);
-     else for(j=1;j<sent;++j,q+=3)EMIT_PLAIN(q[2]);
+     if(tinted){while(q<end && (q[3]==q[1])&(q[4]==q[2]) && (flags[q[5]]&VERTEX_GUARD)){EMIT(q[2],0);q+=3;++sent;}}
+     else while(q<end && (q[3]==q[1])&(q[4]==q[2]) && (flags[q[5]]&VERTEX_GUARD)){EMIT_PLAIN(q[2]);q+=3;++sent;}
      EMIT(q[2],1);
      dr=sd;}
      tris+=sent;k+=3u*(sent-1u);
