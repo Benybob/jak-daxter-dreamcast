@@ -5240,3 +5240,26 @@ and refuses a bundle whose follower differs from its leader. Old bundles (byte 0
 | rolling | 19.9 | 19.1 | | | |
 
 Robocave's frame-500 shot against md1: 1804 px, bbox 160,99-476,240 (particles).
+
+### Model strip continuations marked at build time (AI-assisted)
+
+Model batches are triangle lists, but most consecutive triangles continue a strip: the next one
+reuses the last two indices. make_skin_models.py now sets bit 15 of a triangle's third index when
+the next triangle in the same batch continues it (`mark_continuations`, also applied by `--group`
+and the restripper; the staged bundles were re-marked: 36,014 of Jungle's 51,118 triangles).
+level_models.c checks every mark at load (the next triangle must be in the batch and share the two
+indices) and, while marks continue and the new vertex is inside the guard band, sends just the new
+vertex instead of re-testing the shared edge. Unmarked bundles draw as before.
+
+| level | was | now | level | was | now |
+|---|---|---|---|---|---|
+| beach | 19.8 | 19.4 | ogre | 22.9 | 22.6 |
+| jungle | 55.0 | 54.2 | village3 | 39.0 | 38.9 |
+| misty | 37.9 | 37.3 | snow | 38.9 | 28.9 (chaos path) |
+| firecanyon | 21.1 | 20.7 | robocave | 56.9 | 56.3 |
+| village2 | 40.8 | 40.5 | lavatube | 24.1 | 23.7 |
+| sunken | 51.8 | 51.1 | citadel | 43.6 | 43.1 |
+| swamp | 26.6 | 26.4 | finalboss | 19.7 | 19.3 |
+| rolling | 19.1 | 18.8 | | | |
+
+Robocave's frame-500 shot against md1: 1604 px, bbox 160,98-476,238 (particles).

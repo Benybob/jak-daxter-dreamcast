@@ -222,10 +222,14 @@ static int load(model *m){
    if(v->same!=1u || !i || p->x!=v->x || p->y!=v->y || p->z!=v->z || memcmp(p->joint,v->joint,5))FAIL;}
   for(k=0;k<3;++k){if(v->joint[k]>=m->joints)FAIL;m->used[v->joint[k]>>5]|=1u<<(v->joint[k]&31u);}
  }
- for(i=0;i<m->indices;++i)if(m->ix[i]>=m->verts)FAIL;
+ /* bit 15 (CONTINUES) only on a triangle's third index */
+ for(i=0;i<m->indices;++i)if((i%3u==2u?m->ix[i]&0x7fffu:m->ix[i])>=m->verts)FAIL;
  for(i=0;i<m->batch_count;++i){const dsk_batch *b=&m->batches[i];
   if(b->first>m->indices || b->count>m->indices-b->first || b->count%3u || (b->flags&~3u) || (b->flags&3u)==3u ||
-     (b->texture!=0xffffu && b->texture>=texture_count))FAIL;}
+     (b->texture!=0xffffu && b->texture>=texture_count))FAIL;
+  /* a marked triangle is followed in its batch by one starting with its last two indices */
+  {uint32_t k;for(k=b->first;k<b->first+b->count;k+=3u)if(m->ix[k+2u]&0x8000u){
+    if(k+3u>=b->first+b->count || m->ix[k+3u]!=m->ix[k+1u] || m->ix[k+4u]!=(m->ix[k+2u]&0x7fffu))FAIL;}}}
  /* textures */
  rest=m->bytes-48u-geometry;
  if(texture_count && (!(m->tex=malloc(texture_count*sizeof *m->tex)) || !(pixels=staging_take(128u*128u*2u,&pixels_slab))))FAIL;
@@ -673,7 +677,7 @@ int dc_level_models_draw(dc_goal_runtime *rt,const dc_instance_camera *cam,int l
    for(k=0;k<count;k+=3){
     const uint16_t *ix=first+k;dc_clip_vertex input[3],poly[DC_RENDER_CLIP_CAP];
     float px[DC_RENDER_CLIP_CAP],py[DC_RENDER_CLIP_CAP],pz[DC_RENDER_CLIP_CAP];unsigned j;int n,fan;
-    const unsigned i0=ix[0],i1=ix[1],i2=ix[2];
+    const unsigned i0=ix[0],i1=ix[1],i2=ix[2]&0x7fffu;
     if(flags[i0]&flags[i1]&flags[i2]&VERTEX_GUARD){  /* the PVR clips it to the screen */
      /* The strip from here (AI-assisted): the following triangles that start
       * with the last two indices of the one before, each adding one vertex,
@@ -683,12 +687,14 @@ int dc_level_models_draw(dc_goal_runtime *rt,const dc_instance_camera *cam,int l
       * branches a triangle (Flycast's cost is its blocks). */
      /* One loop (AI-assisted): a vertex goes out once the next triangle is
       * known to continue the strip inside the guard band, the last with EOL. */
-     const uint16_t *const end=first+count-3u;uint32_t sent=1;const uint16_t *q=ix;
+     /* a continuation is marked at build time (bit 15 of the third index,
+      * checked at load): one bit tested instead of two indices compared */
+     uint32_t sent=1;const uint16_t *q=ix;
      {uint32_t sd=dr;  /* the store-queue toggle in a register for the strip (AI-assisted) */
      EMIT(i0,0);EMIT(i1,0);
-     if(tinted){while(q<end && (q[3]==q[1])&(q[4]==q[2]) && (flags[q[5]]&VERTEX_GUARD)){EMIT(q[2],0);q+=3;++sent;}}
-     else while(q<end && (q[3]==q[1])&(q[4]==q[2]) && (flags[q[5]]&VERTEX_GUARD)){EMIT_PLAIN(q[2]);q+=3;++sent;}
-     EMIT(q[2],1);
+     if(tinted){while((q[2]&0x8000u) && (flags[q[5]&0x7fffu]&VERTEX_GUARD)){EMIT(q[2]&0x7fffu,0);q+=3;++sent;}}
+     else while((q[2]&0x8000u) && (flags[q[5]&0x7fffu]&VERTEX_GUARD)){EMIT_PLAIN(q[2]&0x7fffu);q+=3;++sent;}
+     EMIT(q[2]&0x7fffu,1);
      dr=sd;}
      tris+=sent;k+=3u*(sent-1u);
      continue;
@@ -696,8 +702,8 @@ int dc_level_models_draw(dc_goal_runtime *rt,const dc_instance_camera *cam,int l
     {const unsigned f0=flags[i0],f1=flags[i1],f2=flags[i2];
     if(f0&f1&f2&31u)continue;}  /* wholly outside one plane: the clipper returns it empty */
     /* crosses the near plane or leaves the guard band: the clipper, from view positions */
-    _Pragma("GCC unroll 4")for(j=0;j<3;++j){float s[3];const dsk_vertex *v=&m->v[ix[j]];
-     skin(m,ix[j],s);
+    _Pragma("GCC unroll 4")for(j=0;j<3;++j){float s[3];const unsigned id=j==2?i2:ix[j];const dsk_vertex *v=&m->v[id];
+     skin(m,id,s);
      input[j]=(dc_clip_vertex){s[0],s[1],s[2],textured?v->u*(1.f/1024.f):0.f,textured?v->v*(1.f/1024.f):0.f,kp->tinted?tint(v->argb,kp->mult):v->argb};}
     n=dc_render_clip_viewport(input,poly);
     if(n<0){++dc_level_model_metrics.invalid;

@@ -21,7 +21,9 @@ then each model, 32-byte aligned:
   s16 u, v (1/1024), u8 joint[3], u8 weight[2] (the third is 255 minus both),
   u8 flags (bit 0: the same position, joints and weights as the vertex
   before it, so the runtime copies that vertex's skinned position), u32 ARGB8888;
-  u16 indices, three a triangle, padded to 4 bytes;
+  u16 indices, three a triangle, padded to 4 bytes; bit 15 of a triangle's third
+  index (CONTINUES) marks that the next triangle of its batch starts with its
+  last two indices (vertices stay below 32768);
   batches x 12 bytes: u32 first index, u32 index count, u16 texture (0xffff
   none), u16 flags (bit 0 punch-through, bit 1 translucent);
   textures: u16 width, u16 height, u32 format (1 ARGB1555, 3 ARGB4444, both
@@ -103,6 +105,20 @@ def top3(joints, weights):
     return j, [q0, q1]
 
 
+CONTINUES = 0x8000
+
+
+def mark_continuations(indices, batches):
+    """Bit 15 of each triangle's third index set when the next triangle of the
+    same batch starts with its last two indices (AI-assisted)."""
+    out = [i & 0x7fff for i in indices]
+    for first, count, *_ in batches:
+        for k in range(first, first+count-3, 3):
+            if out[k+3] == out[k+1] and out[k+4] == out[k+2]:
+                out[k+2] |= CONTINUES
+    return out
+
+
 def group_order(skins):
     """A vertex order with equal skins (position, joints, weights) adjacent
     (AI-assisted): each group at its first member's place, members in their
@@ -123,7 +139,7 @@ def group(path):
     for e in range(count):
         at = 16+struct.calcsize(entry)*e
         name, offset, size, _, reserved = struct.unpack_from(entry, data, at)
-        _, _, joints, verts, nidx, _ = struct.unpack_from('<4s5I', data, offset)
+        _, _, joints, verts, nidx, nbatch = struct.unpack_from('<4s5I', data, offset)
         vb = offset+48+48*joints
         records = [bytearray(data[vb+20*k:vb+20*k+20]) for k in range(verts)]
         order, follows = group_order([bytes(r[0:6]+r[10:15]) for r in records])
@@ -133,8 +149,10 @@ def group(path):
             r[15] = 1 if follows[new] else 0
             data[vb+20*new:vb+20*new+20] = r
         ix = vb+20*verts
-        flat = struct.unpack_from(f'<{nidx}H', data, ix)
-        struct.pack_into(f'<{nidx}H', data, ix, *[where[i] for i in flat])
+        flat = [where[i & 0x7fff] for i in struct.unpack_from(f'<{nidx}H', data, ix)]
+        b = ix+2*nidx+(-(2*nidx)) % 4
+        batches = [struct.unpack_from('<IIHH', data, b+12*k) for k in range(nbatch)]
+        struct.pack_into(f'<{nidx}H', data, ix, *mark_continuations(flat, batches))
         struct.pack_into(entry, data, at, name, offset, size, zlib.crc32(bytes(data[offset:offset+size])), reserved)
     path.write_bytes(bytes(data))
 
@@ -149,12 +167,13 @@ def restrip(path):
         name, offset, size, _, reserved = struct.unpack_from(entry, data, at)
         _, _, joints, verts, nidx, nbatch = struct.unpack_from('<4s5I', data, offset)
         ix = offset+48+48*joints+20*verts
-        flat = list(struct.unpack_from(f'<{nidx}H', data, ix))
+        flat = [i & 0x7fff for i in struct.unpack_from(f'<{nidx}H', data, ix)]
         b = ix+2*nidx+(-(2*nidx)) % 4
         for k in range(nbatch):
             first, n, _, _ = struct.unpack_from('<IIHH', data, b+12*k)
             flat[first:first+n] = strip_order(flat[first:first+n])
-        struct.pack_into(f'<{nidx}H', data, ix, *flat)
+        batches = [struct.unpack_from('<IIHH', data, b+12*k) for k in range(nbatch)]
+        struct.pack_into(f'<{nidx}H', data, ix, *mark_continuations(flat, batches))
         struct.pack_into(entry, data, at, name, offset, size, zlib.crc32(bytes(data[offset:offset+size])), reserved)
     path.write_bytes(bytes(data))
 
@@ -270,7 +289,7 @@ def model(path):
     for k, (_, _, argb, j, w) in enumerate(vertices):
         # a follower's quantized position equals its leader's: the same float position
         out += struct.pack('<5h3B2BBI', *q[k], *uvq[k], *j, *w, 1 if follows[k] else 0, argb)
-    out += struct.pack(f'<{len(indices)}H', *indices)
+    out += struct.pack(f'<{len(indices)}H', *mark_continuations(indices, batches))
     if len(out) % 4:
         out += b'\0'*(4-len(out) % 4)
     for batch in batches:
