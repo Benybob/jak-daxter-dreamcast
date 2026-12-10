@@ -5439,3 +5439,19 @@ compared against the GOAL original, 0 mismatches. Jak's process (target)
 | citadel | 42.4 | 42.3 |
 | finalboss | 19.1 | 18.5 |
 | snow | 30.0 | 37.7 (timing sent Jak down Snow's slower path; 7055/7055 checks) |
+
+### ropebridge do-integration in C (AI-assisted)
+
+The rope bridge spring step (run once per 60 Hz tick, so three times a frame at
+20 fps) now runs as C with the same binary32 operations in the same order as
+the port's lowering of the GOAL VU code. Jungle: 2156 calls, the first 64 run
+against the GOAL method on the same points with every byte compared, 0
+mismatches. ropebridge-1 1.50 -> 1.10 ms. Robocave frame-500 shot differs only
+in particles (1789 px).
+
+| Level | was | now |
+|---|---|---|
+| jungle | 52.7 | 52.3 |
+| robocave | 55.1 | 54.9 |
+| citadel | 42.3 | 42.1 |
+| sunken | 48.9 | 48.9 |

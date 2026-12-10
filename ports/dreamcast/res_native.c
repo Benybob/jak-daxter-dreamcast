@@ -1632,6 +1632,95 @@ static int install_jmath(dc_goal_runtime *rt,dc_goal_cache_sync sync){
  if(!native || !dc_goal_method_set(rt,type,JMATH_METHOD,native,1))return 0;
  return dc_goal_get_method(rt,type,JMATH_METHOD)==native;
 }
+/* ropebridge do-integration (ropebridge.gc) in C (AI-assisted). The port's
+ * fix for lagging bridges runs it once per 60 Hz tick, so three times a frame
+ * at 20 fps, for every bridge awake. The GOAL code as this port lowers it,
+ * one binary32 operation per step, no fused multiply-add: vf9 is
+ * (0, 0+gravity, 0), vf12 (friction, 0+f, 0+f), vf14 (1/mass, 0+i, 0+i).
+ * For each inner point (a do-while over num-spring-points - 2) the force
+ * starts as extra-force + vf9, lane by lane; each neighbour's offset d (the
+ * neighbour minus this point) has s = (dx*dx + dy*dy) + dz*dz, and when
+ * 0 < s - desired-spring-len the force gains d * (1/s) * ((s - len) * k).
+ * vel = (vel + force * vf14) * vf12. Then each inner point's pos += vel * dt,
+ * dt being (seconds-per-frame, 0+dt, 0+dt). The w lanes are never stored.
+ * A basic's fields sit 4 below their offsets: tuning at +228, spring-point
+ * at +380 (48 bytes each: local-pos, vel, extra-force), *display*'s
+ * seconds-per-frame at +904. The first ROPE_CHECKED calls also run the GOAL
+ * method on the same points and compare every byte (dc_rope_native: calls,
+ * checked, mismatches). */
+enum {ROPE_METHOD=27,ROPE_CHECKED=64,ROPE_POINTS=36};
+volatile uint32_t dc_rope_native[3];
+static goal_fn1 rope_goal;
+static uint32_t rope_display_symbol;
+static float rope_before[ROPE_POINTS*12],rope_theirs[ROPE_POINTS*12];
+static void rope_integrate(uint32_t self){
+ const float *const tf=(const float *)(uintptr_t)gap_word(self+228u);
+ float *const sp=QUAT_AT(self+380u);
+ const int32_t n=((const int32_t *)tf)[1];
+ const float len=tf[5],k=tf[7];
+ const float gy=0.f+tf[6],fx=tf[9],fyz=0.f+tf[9];
+ const float ix=1.f/tf[8],iyz=0.f+ix;
+ float px=sp[0],py=sp[1],pz=sp[2],*a=sp+12;
+ int32_t c=n-2;
+ do{
+  const float cx=a[0],cy=a[1],cz=a[2];
+  float ex=a[8]+0.f,ey=a[9]+gy,ez=a[10]+0.f;
+  {float dx=px-cx,dy=py-cy,dz=pz-cz;
+   const float xx=dx*dx,yy=dy*dy,zz=dz*dz;float s=xx+yy;s=s+zz;
+   {const float f=s-len;
+    if(0.f<f){const float q=1.f/s,m=f*k;dx=dx*q;dy=dy*q;dz=dz*q;
+     {const float tx=dx*m,ty=dy*m,tz=dz*m;ex=ex+tx;ey=ey+ty;ez=ez+tz;}}}}
+  {float dx=a[12]-cx,dy=a[13]-cy,dz=a[14]-cz;
+   const float xx=dx*dx,yy=dy*dy,zz=dz*dz;float s=xx+yy;s=s+zz;
+   {const float f=s-len;
+    if(0.f<f){const float q=1.f/s,m=f*k;dx=dx*q;dy=dy*q;dz=dz*q;
+     {const float tx=dx*m,ty=dy*m,tz=dz*m;ex=ex+tx;ey=ey+ty;ez=ez+tz;}}}}
+  {const float tx=ex*ix,ty=ey*iyz,tz=ez*iyz;
+   float vx=a[4]+tx,vy=a[5]+ty,vz=a[6]+tz;
+   a[4]=vx*fx;a[5]=vy*fyz;a[6]=vz*fyz;}
+  px=cx;py=cy;pz=cz;a+=12;
+ }while(--c>0);
+ {const float dt=*(const float *)(uintptr_t)(gap_word(rope_display_symbol)+904u),dyz=0.f+dt;
+  a=sp+12;c=n-2;
+  do{
+   const float tx=a[4]*dt,ty=a[5]*dyz,tz=a[6]*dyz;
+   a[0]=a[0]+tx;a[1]=a[1]+ty;a[2]=a[2]+tz;a+=12;
+  }while(--c>0);}
+}
+static uint64_t rope_native(uint64_t self64){
+ const uint32_t self=(uint32_t)self64;
+ ++dc_rope_native[0];
+ if(dc_rope_native[1]<ROPE_CHECKED){
+  float *const sp=QUAT_AT(self+380u);
+  ++dc_rope_native[1];
+  memcpy(rope_before,sp,sizeof rope_before);
+  (void)rope_goal(self64);
+  memcpy(rope_theirs,sp,sizeof rope_theirs);
+  memcpy(sp,rope_before,sizeof rope_before);
+  rope_integrate(self);
+  if(memcmp(rope_theirs,sp,sizeof rope_theirs))++dc_rope_native[2];
+  return 0;
+ }
+ rope_integrate(self);
+ return 0;
+}
+static int install_rope(dc_goal_runtime *rt,dc_goal_cache_sync sync){
+ static unsigned char code[12]={1,0xd0,0x2b,0x40,9,0,9,0,0,0,0,0};
+ dc_goal_code_export function={"dc-native-ropebridge-do-integration",code,12,NULL,0};
+ dc_goal_module_result result;dc_goal_code_entry_info info;
+ uint32_t target=(uint32_t)(uintptr_t)rope_native,type,old,native,symbol;
+ enum dc_goal_error prior=rt->error;
+ symbol=dc_goal_find(rt,"ropebridge");type=symbol?dc_goal_symbol_value(rt,symbol):0;
+ rope_display_symbol=dc_goal_find(rt,"*display*");
+ old=type?dc_goal_get_method(rt,type,ROPE_METHOD):0;
+ if(rt->error!=DC_GOAL_OK || !type || !rope_display_symbol || !old || !dc_goal_code_entry(rt,old,&info)){rt->error=prior;return 0;}
+ rope_goal=(goal_fn1)(uintptr_t)old;
+ memcpy(code+8,&target,4);
+ if(!dc_goal_load_module(rt,&function,1,sync,NULL,&result))return 0;
+ symbol=dc_goal_find(rt,"dc-native-ropebridge-do-integration");native=symbol?dc_goal_symbol_value(rt,symbol):0;
+ if(!native || !dc_goal_method_set(rt,type,ROPE_METHOD,native,1))return 0;
+ return dc_goal_get_method(rt,type,ROPE_METHOD)==native;
+}
 int dc_res_native_install_decomp(dc_goal_runtime *rt,dc_goal_cache_sync sync){
  uint32_t a=0,b=0,g=0;
  if(!rebind(rt,sync,"decomp-fixed","dc-native-decomp-fixed",(uint32_t)(uintptr_t)decomp_fixed_native,&a))return 0;
@@ -1662,6 +1751,7 @@ int dc_res_native_install_decomp(dc_goal_runtime *rt,dc_goal_cache_sync sync){
  dc_ffg_native[4]=install_ffg(rt,sync)?0u:0xffffffffu;
  dc_spblock_native[1]=(uint32_t)install_spblock(rt,sync);
  dc_anim_lod[2]=(uint32_t)install_jmath(rt,sync);
+ (void)install_rope(rt,sync);
  {uint32_t m=0,c=0;
   if(rebind(rt,sync,"vector-matrix*!","dc-native-vector-matrix*!",(uint32_t)(uintptr_t)vmat_native,&m))vmat_goal=(vmat_fn)(uintptr_t)m;
   if(rebind(rt,sync,"matrix*!","dc-native-matrix*!",(uint32_t)(uintptr_t)mmul_native,&m))mmul_goal=(vmat_fn)(uintptr_t)m;
