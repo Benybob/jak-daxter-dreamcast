@@ -5333,3 +5333,33 @@ dc_cspace_native checked 256 calls with 0 mismatches. Robocave's display process
 | rolling | 18.7 | 18.6 | | | |
 
 Robocave's frame-500 shot against md1: 1804 px, bbox 160,99-476,240 (particles).
+
+### Joint decompressor: control nibbles walked, quaternion in registers (AI-assisted)
+
+The per-joint loop in `decomp()` now reads one 32-bit control word per eight
+joints and shifts out four bits at a time, and the quaternion blend keeps the
+four previous components and the four new ones in FPU registers instead of
+going through memory. The arithmetic order is unchanged. `dc_decomp_native`
+checked 256/256 calls with 0 mismatches in both Robocave runs. Robocave's
+display process went from 6.88 to 6.46 ms. An asm loop for `add_scaled` was
+also tried and was slower (6.63 ms), so it stays in C.
+
+| Level | was | now |
+|---|---|---|
+| beach | 19.1 | 18.9 |
+| jungle | 53.6 | 53.2 |
+| misty | 36.6 | 36.3 |
+| firecanyon | 20.2 | 20.1 |
+| village2 | 39.9 | 39.7 |
+| sunken | 50.8 | 50.4 |
+| swamp | 25.9 | 25.9 |
+| rolling | 18.6 | 18.4 |
+| ogre | 22.4 | 22.3 |
+| village3 | 38.7 | 38.6 |
+| snow | 38.3 | 30.1 (same 7055 checks; timing path) |
+| robocave | 55.7 | 55.1 |
+| lavatube | 23.4 | 23.3 |
+| citadel | 42.7 | 42.6 |
+| finalboss | 19.2 | 19.1 |
+
+Robocave frame-500 shot vs md1: 1688 px, particles only.

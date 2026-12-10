@@ -779,10 +779,15 @@ static void decomp(uint32_t out,uint32_t joints,const uint32_t *ctrl,uint32_t mb
  float *frame=(float *)(uintptr_t)out;
  if(((mbits&1u)!=0)==want){add_scaled(frame,(const float *)(uintptr_t)d64,amount);d64+=64;}
  if(((mbits&2u)!=0)==want){add_scaled(frame+16,(const float *)(uintptr_t)d64,amount);d64+=64;}
+ /* (AI-assisted) The control word walked a nibble a joint, and want folded
+  * into the three data bits once (decomp-fixed's data is where they are
+  * clear): GCC shifted by a variable amount and compared each bit with want. */
+ const uint32_t flip=want?0u:7u;uint32_t word=0;
  for(i=0;i<joints;++i){
-  const uint32_t c=(ctrl[i>>3]>>(4u*(i&7u)))&15u;
+  if(!(i&7u))word=ctrl[i>>3];
+  const uint32_t c=(word&15u)^flip;word>>=4;
   float *tq=frame+32+12*i;
-  if(((c&1u)!=0)==want){
+  if(c&1u){
    if(c&8u){
     tq[0]=tq[0]+amount**(const decomp_f32 *)(uintptr_t)d64;d64+=4;
     tq[1]=tq[1]+amount**(const decomp_f32 *)(uintptr_t)d64;d64+=4;
@@ -793,15 +798,20 @@ static void decomp(uint32_t out,uint32_t joints,const uint32_t *ctrl,uint32_t mb
     {const float t=amount*(float)*(const decomp_s16 *)(uintptr_t)d16;tq[2]=tq[2]+t*4.f;}d16+=2;
    }
   }
-  if(((c&2u)!=0)==want){
-   float t[4],dot;unsigned k;
-   for(k=0;k<4;++k){t[k]=(float)*(const decomp_s16 *)(uintptr_t)d64;d64+=2;}
-   {const float p0=t[0]*tq[4],p1=t[1]*tq[5],p2=t[2]*tq[6],p3=t[3]*tq[7];dot=p0+p1;dot=dot+p2;dot=dot+p3;}
-   if(dot<0.f){t[0]=t[0]*-1.f;t[1]=t[1]*-1.f;t[2]=t[2]*-1.f;t[3]=t[3]*-1.f;}
-   _Pragma("GCC unroll 4")
-   for(k=0;k<4;++k){const float a=amount*t[k];tq[4+k]=tq[4+k]+a*0.000030517578125f;}
+  if(c&2u){
+   /* the four words and the current quaternion in registers (AI-assisted):
+    * a loop through a stack array before */
+   const decomp_s16 *const w=(const decomp_s16 *)(uintptr_t)d64;d64+=8;
+   float t0=(float)w[0],t1=(float)w[1],t2=(float)w[2],t3=(float)w[3],dot;
+   const float q0=tq[4],q1=tq[5],q2=tq[6],q3=tq[7];
+   {const float p0=t0*q0,p1=t1*q1,p2=t2*q2,p3=t3*q3;dot=p0+p1;dot=dot+p2;dot=dot+p3;}
+   if(dot<0.f){t0=t0*-1.f;t1=t1*-1.f;t2=t2*-1.f;t3=t3*-1.f;}
+   {const float a=amount*t0;tq[4]=q0+a*0.000030517578125f;}
+   {const float a=amount*t1;tq[5]=q1+a*0.000030517578125f;}
+   {const float a=amount*t2;tq[6]=q2+a*0.000030517578125f;}
+   {const float a=amount*t3;tq[7]=q3+a*0.000030517578125f;}
   }
-  if(((c&4u)!=0)==want){
+  if(c&4u){
    {const float t=amount*(float)*(const decomp_s16 *)(uintptr_t)d32;tq[8]=tq[8]+t*0.000244140625f;}d32+=2;
    {const float t=amount*(float)*(const decomp_s16 *)(uintptr_t)d32;tq[9]=tq[9]+t*0.000244140625f;}d32+=2;
    {const float t=amount*(float)*(const decomp_s16 *)(uintptr_t)d16;tq[10]=tq[10]+t*0.000244140625f;}d16+=2;
