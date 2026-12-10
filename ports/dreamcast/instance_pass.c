@@ -389,15 +389,22 @@ static int draw(const dc_instance_package *pkg,const dc_instance_camera *cam,flo
        if(textured){u=s->u*(1.f/2048.f);v=s->v*(1.f/2048.f);}
        cache_put(c,px,py,inv,u,v,argb);}
      }
-     for(k=0;k<ni;k+=3){const uint16_t *ix=tri+k;
-      const struct vertex_cache *c0=&vertex_cache[ix[0]],*c1=&vertex_cache[ix[1]],*c2=&vertex_cache[ix[2]];
+     /* the store-queue toggle in a register copy and one loop per sidedness
+      * (AI-assisted): dr's address goes to pvr_dr_init, so GCC kept it, and
+      * single, on the stack, a load and a store a triangle */
+     {pvr_dr_state_t t=dr;const uint16_t *ix=tri;const uint16_t *const end=tri+ni;
       if(single){
-       const float area=(c1->px-c0->px)*(c2->py-c0->py)-(c1->py-c0->py)*(c2->px-c0->px);
-       if(area==0){++culled;continue;}
-       if(area<0){++culled;++back_faces;continue;}
+       for(;ix<end;ix+=3){const struct vertex_cache *c0=&vertex_cache[ix[0]],*c1=&vertex_cache[ix[1]],*c2=&vertex_cache[ix[2]];
+        const float area=(c1->px-c0->px)*(c2->py-c0->py)-(c1->py-c0->py)*(c2->px-c0->px);
+        if(area==0){++culled;continue;}
+        if(area<0){++culled;++back_faces;continue;}
+        emit_triangle(&t,c0,c1,c2);++submitted;
+       }
+      }else{
+       for(;ix<end;ix+=3)emit_triangle(&t,&vertex_cache[ix[0]],&vertex_cache[ix[1]],&vertex_cache[ix[2]]);
+       submitted=(ni+2u)/3u;
       }
-      emit_triangle(&dr,c0,c1,c2);++submitted;
-     }
+      dr=t;}
      st->triangles+=ni/3u;st->culled+=culled;st->submitted+=submitted;st->back_faces+=back_faces;
      continue;
     }

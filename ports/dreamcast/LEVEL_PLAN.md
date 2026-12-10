@@ -5263,3 +5263,23 @@ vertex instead of re-testing the shared edge. Unmarked bundles draw as before.
 | rolling | 19.1 | 18.8 | | | |
 
 Robocave's frame-500 shot against md1: 1604 px, bbox 160,98-476,238 (particles).
+
+### Wholly-inside scenery triangles: store-queue toggle in a register, one loop per sidedness (AI-assisted)
+
+instance_pass.c's wholly-inside triangle loop kept the direct-render state (its address goes to
+pvr_dr_init) and the single-sided flag on the stack, a load and a store every triangle. The loop now
+works on a register copy of the state and is split into a single-sided loop (the same area test and
+counts) and a double-sided loop that only sends triangles. The same triangles in the same order.
+
+| level | was | now | level | was | now |
+|---|---|---|---|---|---|
+| beach | 19.4 | 19.4 | ogre | 22.6 | 22.5 |
+| jungle | 54.2 | 53.9 | village3 | 38.9 | 38.8 |
+| misty | 37.3 | 36.9 | snow | 28.9 | 28.8 (chaos path) |
+| firecanyon | 20.7 | 20.4 | robocave | 56.3 | 55.7 |
+| village2 | 40.5 | 40.0 | lavatube | 23.7 | 23.5 |
+| sunken | 51.1 | 50.8 | citadel | 43.1 | 42.9 |
+| swamp | 26.4 | 26.2 | finalboss | 19.3 | 19.3 |
+| rolling | 18.8 | 18.6 | | | |
+
+Robocave's frame-500 shot against md1: 1688 px, bbox 160,98-478,238 (particles).
