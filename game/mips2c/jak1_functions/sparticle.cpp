@@ -503,58 +503,51 @@ static int sp2d_run(ExecutionContext* c, bool dry, int stage) {
     }
   at18:
     {
-      float r1[4], r2[4], r3[4], r4[4], r5[4], r6[4], r7[4];
-      __builtin_memcpy(r1, SP2D_AT(v, 16), 16);
-      __builtin_memcpy(r2, SP2D_AT(v + 16, 16), 16);
-      __builtin_memcpy(r3, SP2D_AT(v + 32, 16), 16);
-      __builtin_memcpy(r4, SP2D_AT(p + 16, 16), 16);
-      __builtin_memcpy(r5, SP2D_AT(p + 32, 16), 16);
-      __builtin_memcpy(r6, SP2D_AT(p + 48, 16), 16);
-      __builtin_memcpy(r7, SP2D_AT(p + 64, 16), 16);
-      float f0;
-      __builtin_memcpy(&f0, SP2D_AT(p + 96, 4), 4);
-      _Pragma("GCC unroll 4")
-      for (int k = 0; k < 4; ++k) r7[k] = r7[k] * fv9[2];
-      _Pragma("GCC unroll 4")
-      for (int k = 0; k < 3; ++k) r4[k] = r4[k] + r7[k];
-      if (sp2d_bits(f0) != 0) {
-        float w = 1.f - f0;
-        w = w * fv9[3];
-        w = 1.f - w;
-        _Pragma("GCC unroll 4")
-        for (int k = 0; k < 3; ++k) r4[k] = r4[k] * w;
-      }
-      float m;
-      _Pragma("GCC unroll 4")
-      for (int k = 0; k < 4; ++k) { m = r4[k] * fv9[1]; r1[k] = r1[k] + m; }
-      _Pragma("GCC unroll 4")
-      for (int k = 2; k < 4; ++k) { m = r5[k] * fv9[1]; r2[k] = r2[k] + m; }
-      _Pragma("GCC unroll 4")
-      for (int k = 0; k < 4; ++k) {
-        m = r6[k] * fv9[1];
-        r3[k] = r3[k] + m;
-        r3[k] = std::max(r3[k], 0.f);
-      }
-      __builtin_memcpy(SP2D_AT(p + 16, 16), r4, 16);
-      __builtin_memcpy(SP2D_AT(v, 16), r1, 16);
-      __builtin_memcpy(SP2D_AT(v + 16, 16), r2, 16);
-      __builtin_memcpy(SP2D_AT(v + 32, 16), r3, 16);
+      /* Lane by lane through the particle's own words (AI-assisted): the
+       * seven vectors copied to locals were more than the FPU's registers,
+       * and GCC spilled them to the stack and back. The same products and
+       * sums in the same order; the cpu record (p) and the vector record (v)
+       * are separate buffers. P: +16 velocity (P[4..7]), +32 (P[8..11]),
+       * +48 (P[12..15]), +64 acceleration (P[16..19]), +96 friction (P[24]);
+       * V: +0 (V[0..3]), +16 (V[4..7]), +32 (V[8..11]). */
+      float* __restrict const P = (float*)SP2D_AT(p, 16);
+      float* __restrict const V = (float*)SP2D_AT(v, 16);
+      const float s1 = fv9[1], s2 = fv9[2];
+      float a0 = P[4] + P[16] * s2, a1 = P[5] + P[17] * s2, a2 = P[6] + P[18] * s2;
+      const float a3 = P[7];
       {
-        s32 whole = (s32)r2[2];
+        const float f0 = P[24];
+        if (sp2d_bits(f0) != 0) {
+          float w = 1.f - f0;
+          w = w * fv9[3];
+          w = 1.f - w;
+          a0 = a0 * w; a1 = a1 * w; a2 = a2 * w;
+        }
+      }
+      P[4] = a0; P[5] = a1; P[6] = a2;
+      const float r10 = V[0] + a0 * s1, r11 = V[1] + a1 * s1, r12 = V[2] + a2 * s1, r13 = V[3] + a3 * s1;
+      const float r22 = V[6] + P[10] * s1, r23 = V[7] + P[11] * s1;
+      float r30 = V[8] + P[12] * s1, r31 = V[9] + P[13] * s1, r32 = V[10] + P[14] * s1, r33 = V[11] + P[15] * s1;
+      r30 = std::max(r30, 0.f); r31 = std::max(r31, 0.f); r32 = std::max(r32, 0.f); r33 = std::max(r33, 0.f);
+      V[0] = r10; V[1] = r11; V[2] = r12; V[3] = r13;
+      V[6] = r22; V[7] = r23;
+      V[8] = r30; V[9] = r31; V[10] = r32; V[11] = r33;
+      {
+        s32 whole = (s32)r22;
         float rounded = (float)(s32)(s16)whole;
-        __builtin_memcpy(SP2D_AT(v + 24, 4), &rounded, 4);
+        V[6] = rounded;
       }
       if (sp2d_lw(p + 104) & 128) {
         if (dry) { at = SP2D_AT_18; break; }  /* the check runs blocks without orbiters */
         sp2d_orbit(c, p, v);
       }
       s64 flags = sp2d_lw(p + 104);
-      u32 x3 = sp2d_bits(r3[0]), y3 = sp2d_bits(r3[1]), z3 = sp2d_bits(r3[2]), w3 = sp2d_bits(r3[3]);
+      u32 x3 = sp2d_bits(r30), y3 = sp2d_bits(r31), z3 = sp2d_bits(r32), w3 = sp2d_bits(r33);
       if ((flags & 2) && !x3 && !y3 && !z3) { at = SP2D_AT_30; break; }
       if ((flags & 4) && (w3 == 0 || (w3 & 0x80000000u))) { at = SP2D_AT_30; break; }
       if (flags & 1) {
-        if (sp2d_bits(r1[3]) & 0x80000000u) { at = SP2D_AT_30; break; }
-        if (sp2d_bits(r2[3]) & 0x80000000u) { at = SP2D_AT_30; break; }
+        if (sp2d_bits(r13) & 0x80000000u) { at = SP2D_AT_30; break; }
+        if (sp2d_bits(r23) & 0x80000000u) { at = SP2D_AT_30; break; }
       }
     }
   next:

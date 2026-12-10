@@ -5283,3 +5283,30 @@ counts) and a double-sided loop that only sends triangles. The same triangles in
 | rolling | 18.8 | 18.6 | | | |
 
 Robocave's frame-500 shot against md1: 1688 px, bbox 160,98-478,238 (particles).
+
+### 2D particles updated lane by lane (AI-assisted)
+
+sparticle.cpp's sp2d_run copied seven particle vectors into locals for the velocity, friction and
+position step; that is more than the SH-4's FPU registers, so GCC spilled them to the stack and read
+them back for every particle. The step now reads and writes the particle's own words lane by lane:
+the same products and sums in the same order (the build uses -ffp-contract=off, so no FMAC either
+way), and dc_sp2d's first-N comparison against the GOAL path still finds no mismatches. In Jungle
+sp2d_run fell from 2.5% to 1.9% of the frame's samples.
+
+Snow's row moved to its other path (the one a curve-only build also reached, see the Snow notes):
+an A/B build of the old file gives 28.8 ms with 7048 checks, this one 37.9 ms with 7055 checks and
+the same 28 cleared frames. Sunken and Robocave kept their check counts; their 0.2-0.3 ms are code
+layout, not the particle step.
+
+| level | was | now | level | was | now |
+|---|---|---|---|---|---|
+| beach | 19.4 | 19.2 | ogre | 22.5 | 22.4 |
+| jungle | 53.9 | 53.7 | village3 | 38.8 | 38.5 |
+| misty | 36.9 | 36.9 | snow | 28.8 | 37.9 (chaos path) |
+| firecanyon | 20.4 | 20.3 | robocave | 55.7 | 55.9 |
+| village2 | 40.0 | 40.0 | lavatube | 23.5 | 23.4 |
+| sunken | 50.8 | 51.1 | citadel | 42.9 | 42.9 |
+| swamp | 26.2 | 26.0 | finalboss | 19.3 | 19.2 |
+| rolling | 18.6 | 18.7 | | | |
+
+Robocave's frame-500 shot against md1: 1804 px, bbox 160,99-476,240 (particles).
