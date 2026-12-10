@@ -556,6 +556,55 @@ static int install_node(dc_goal_runtime *rt,dc_goal_cache_sync sync){
  if(!native || !dc_goal_method_set(rt,type,NODE_METHOD,native,1)){rt->error=prior;return 0;}
  return dc_goal_get_method(rt,type,NODE_METHOD)==native;
 }
+/* instance-sphere-box-intersect? (main-collide.gc) in C (AI-assisted). The
+ * instance-tie collide walk asks it of every collide fragment it reaches: is
+ * the fragment's bounding sphere, carried into the world by the tie's
+ * origin, inside *collide-work*'s box? The GOAL code as this port lowers it,
+ * lane by lane (x, y, z: ppach and the 16-bit shift drop the w lane):
+ * rows 0-2 of origin (a matrix4h, at +28 as a basic's fields sit 4 below
+ * their offsets) are int16s, itof then * 2^-12 (vitof12); row 3 is int16 * 64
+ * (pextlh with zero, pw.sra 10), itof, plus the tie's bsphere. With s the
+ * fragment's bsphere (+12): c = ((r0 sx + r1 sy) + r2 sz) + (row3 * 1), each
+ * step one binary32 operation, and the radius (max-scale, origin's
+ * halfword 3, itof * 2^-12) * sw. ftoi truncates (NaN and out of range give
+ * 0x80000000, as the lowering's threshold test does) and the box (min at 0,
+ * max at 16, int32s) misses on any lane where ftoi(c - r) > max or
+ * min > ftoi(c + r), signed. The first ISBI_CHECKED calls also run the GOAL
+ * function and compare the answers (dc_isbi_native: calls, checked,
+ * mismatches). */
+enum {ISBI_CHECKED=256};
+volatile uint32_t dc_isbi_native[3];
+static goal_fn3 isbi_goal;
+static uint32_t isbi_true,isbi_false;
+static int32_t isbi_ftoi(float f){
+ if(!(2147483648.f>f))return INT32_MIN;
+ if(f< -2147483648.f)return INT32_MIN;  /* FTRC saturates below too */
+ return (int32_t)f;
+}
+static uint64_t isbi_native(uint64_t frag,uint64_t tie,uint64_t box){
+ const int16_t *const o=(const int16_t *)(uintptr_t)((uint32_t)tie+28u);
+ const float *const tb=QUAT_AT((uint32_t)tie+12u),*const s=QUAT_AT((uint32_t)frag+12u);
+ const int32_t *const mn=(const int32_t *)(uintptr_t)(uint32_t)box,*const mx=mn+4;
+ const float k12=0.000244140625f;
+ float r;unsigned i;uint64_t answer=isbi_true;
+ {const float m=(float)(int32_t)*(const uint16_t *)(const void *)(o+3);r=m*k12;r=r*s[3];}
+ for(i=0;i<3;++i){
+  const float a=(float)(int32_t)o[i]*k12,b=(float)(int32_t)o[4+i]*k12,c=(float)(int32_t)o[8+i]*k12;
+  float acc,t,hi,lo;
+  t=(float)((int32_t)o[12+i]*64);t=t+tb[i];
+  acc=a*s[0];
+  {const float p=b*s[1];acc=acc+p;}
+  {const float p=c*s[2];acc=acc+p;}
+  {const float p=t*1.f;acc=acc+p;}
+  hi=acc+r;lo=acc-r;
+  if(isbi_ftoi(lo)>mx[i] || mn[i]>isbi_ftoi(hi)){answer=isbi_false;break;}
+ }
+ ++dc_isbi_native[0];
+ if(dc_isbi_native[1]<ISBI_CHECKED){
+  ++dc_isbi_native[1];if((uint32_t)isbi_goal(frag,tie,box)!=(uint32_t)answer)++dc_isbi_native[2];
+ }
+ return answer;
+}
 int dc_res_native_install_box_test(dc_goal_runtime *rt,dc_goal_cache_sync sync){
  uint32_t old=0,work=dc_goal_find(rt,"*collide-work*");
  if(!work || rt->error!=DC_GOAL_OK || !dc_goal_symbol_value(rt,work))return 0;
@@ -565,6 +614,9 @@ int dc_res_native_install_box_test(dc_goal_runtime *rt,dc_goal_cache_sync sync){
  box_goal=(goal_fn1)(uintptr_t)old;
  (void)install_node(rt,sync);  /* the walk stays GOAL's where it cannot be bound */
  (void)install_frustum(rt,sync);
+ {uint32_t i=0;isbi_false=rt->s7;isbi_true=rt->s7+DC_FIX_SYM_TRUE;
+  if(rebind(rt,sync,"instance-sphere-box-intersect?","dc-native-instance-sphere-box-intersect?",(uint32_t)(uintptr_t)isbi_native,&i))
+   isbi_goal=(goal_fn3)(uintptr_t)i;}
  return 1;
 }
 

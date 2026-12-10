@@ -5422,3 +5422,20 @@ only, bbox 160,98-476,238) as before the change.
 | lavatube | 23.3 | 23.3 |
 | citadel | 42.4 | 42.4 |
 | finalboss | 19.1 | 19.1 |
+
+### instance-sphere-box-intersect? in C (AI-assisted)
+
+The collision broad-phase test for TIE instances against a box now runs as C,
+doing the same int-to-float conversions, multiplies and adds in the same order
+as the port's lowering of the GOAL VU code. Jungle: 23127 calls, the first 256
+compared against the GOAL original, 0 mismatches. Jak's process (target)
+9.48 -> 9.00 ms. Robocave frame-500 shot differs only in particles (1764 px).
+
+| Level | was | now |
+|---|---|---|
+| jungle | 53.2 | 52.7 |
+| sunken | 49.9 | 48.9 |
+| robocave | 55.1 | 55.1 |
+| citadel | 42.4 | 42.3 |
+| finalboss | 19.1 | 18.5 |
+| snow | 30.0 | 37.7 (timing sent Jak down Snow's slower path; 7055/7055 checks) |
