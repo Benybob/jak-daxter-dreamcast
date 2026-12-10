@@ -110,6 +110,34 @@ def tfrag_area(glb):
     return q(xs, .002), q(zs, .002), q(xs, .998), q(zs, .998), q(ys, .5)
 
 
+# The runtime's bundle limit (level_models.c MAX_MODELS)
+MAX_MODELS = 80
+# A model's lower LODs are bundled when its first has at least this many
+# triangles: the original draws them past its LOD distances, and the runtime
+# picks one by the name the game chose (level_models.c find_model)
+LOD_MIN_TRIANGLES = 400
+
+
+def glb_triangles(path):
+    from convert_scene import read_glb
+    doc, _ = read_glb(path)
+    return sum(doc['accessors'][p['indices']]['count'] for m in doc.get('meshes', []) for p in m['primitives']) // 3
+
+
+def bundle_models(export, levels):
+    """Jak and Daxter, the level's merc models, the common pickups, then the
+    lower LODs of its heavy models while the bundle has room (AI-assisted)."""
+    common = export / 'levels/common'
+    models = [*(common / f'{c}-lod0.glb' for c in PLAYER), *sorted(levels.glob('*-lod0.glb')),
+              *sorted(levels.glob('*-geo.glb')), *(common / f'{c}-lod0.glb' for c in COMMON)]
+    lower = []
+    for lod0 in sorted(levels.glob('*-lod0.glb'), key=glb_triangles, reverse=True):
+        if glb_triangles(lod0) < LOD_MIN_TRIANGLES:
+            break
+        lower += [p for p in (lod0.with_name(lod0.name[:-9] + f'-lod{k}.glb') for k in (1, 2)) if p.exists()]
+    return models + lower[:max(0, MAX_MODELS - len(models))]
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('level', help='nickname, e.g. BEA')
@@ -119,6 +147,7 @@ def main():
     ap.add_argument('--half', type=float, default=9.0, help="terrain window half width (m)")
     ap.add_argument('--models-python', default=sys.executable, help='a Python with numpy and Pillow')
     ap.add_argument('--skip-code', action='store_true')
+    ap.add_argument('--models-only', action='store_true', help="only rebuild the level's MODELS.DSK into its staged folder")
     ap.add_argument('--vq', type=int, default=0, help='128: square opaque/masked base maps whose source reaches 128 pixels as VQ (make_level_render_assets.py --vq)')
     a = ap.parse_args()
     nick = a.level.upper()
@@ -129,6 +158,10 @@ def main():
     work.mkdir(parents=True, exist_ok=True)
     dgo = a.iso / 'DGO' / f'{nick}.DGO'
     levels = a.export / 'levels' / folder_name
+    if a.models_only:
+        run(['make_skin_models.py', *bundle_models(a.export, levels), '--out', work / 'MODELS.DSK'], python=a.models_python)
+        shutil.copy(work / 'MODELS.DSK', disc / ('GEYSER' if stem == 'TRAINING' else stem) / 'MODELS.DSK')
+        return
 
     if not a.skip_code:
         shared = (['villagep-obs'] if villagep else []) + BORROWED.get(nick, [])
@@ -170,9 +203,7 @@ def main():
                 raise
             cells = retry[reason][retry[reason].index(cells[0]) + 1:] if cells and cells[0] in retry[reason] else retry[reason]
             print(f'{reason}: {cells[0]} m sectors', flush=True)
-    models = [*(a.export / 'levels/common' / f'{c}-lod0.glb' for c in PLAYER), *sorted(levels.glob('*-lod0.glb')),
-              *sorted(levels.glob('*-geo.glb')), *(a.export / 'levels/common' / f'{c}-lod0.glb' for c in COMMON)]
-    run(['make_skin_models.py', *models, '--out', work / 'MODELS.DSK'], python=a.models_python)
+    run(['make_skin_models.py', *bundle_models(a.export, levels), '--out', work / 'MODELS.DSK'], python=a.models_python)
 
     folder = disc / ('GEYSER' if stem == 'TRAINING' else stem)
     if folder.exists():

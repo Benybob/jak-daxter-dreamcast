@@ -513,18 +513,48 @@ static int joints(dc_goal_runtime *rt,model *m,uint32_t proc,const float b[10],c
 }
 
 /* A vertex's view position: the weighted sum of its joints' transforms. */
+#if defined(__SH4__)||defined(__SH4_SINGLE__)||defined(__SH4_SINGLE_ONLY__)
+/* One joint's three rows against (x, y, z, 1) in fv8 (AI-assisted): twelve
+ * post-increment loads and three fipr, each row's product times the weight in
+ * fr0 and, unless FIRST, added to its sum: the same multiply and add, in the
+ * same order, as the C below. GCC loaded each matrix float with a reload of
+ * the row pointer and an add (fmov has no displacement form). */
+#define SKIN_ROWS(OP) \
+ "fmov @%[q]+,fr4\n\tfmov @%[q]+,fr5\n\tfmov @%[q]+,fr6\n\tfmov @%[q]+,fr7\n\tfipr fv8,fv4\n\tfmul fr0,fr7\n\t" OP(a) \
+ "fmov @%[q]+,fr4\n\tfmov @%[q]+,fr5\n\tfmov @%[q]+,fr6\n\tfmov @%[q]+,fr7\n\tfipr fv8,fv4\n\tfmul fr0,fr7\n\t" OP(b) \
+ "fmov @%[q]+,fr4\n\tfmov @%[q]+,fr5\n\tfmov @%[q]+,fr6\n\tfmov @%[q]+,fr7\n\tfipr fv8,fv4\n\tfmul fr0,fr7\n\t" OP(c)
+#define SKIN_SET(R) "fmov fr7,%[" #R "]\n\t"
+#define SKIN_ADD(R) "fadd fr7,%[" #R "]\n\t"
+#endif
 static inline __attribute__((always_inline)) void skin(const model *m,uint32_t i,float o[3]){
- const dsk_vertex *v=&m->v[i];float p[3];unsigned k;
- const unsigned w[3]={v->weight[0],v->weight[1],255u-v->weight[0]-v->weight[1]};
+ const dsk_vertex *v=&m->v[i];
+ /* signed weights: an unsigned int to float conversion goes through double
+  * precision (two FPSCR writes) on the SH-4 (AI-assisted) */
+ const int w0=v->weight[0],w1=v->weight[1],w2=255-w0-w1;
+#if defined(__SH4__)||defined(__SH4_SINGLE__)||defined(__SH4_SINGLE_ONLY__)
+ register float x __asm__("fr8")=v->x,y __asm__("fr9")=v->y,z __asm__("fr10")=v->z,one __asm__("fr11")=1.f;  /* centre and scale are in V (joints) */
+ register float a __asm__("fr12"),b __asm__("fr13"),c __asm__("fr14"),f __asm__("fr0");
+ const float *q;
+ if(w0){q=V[v->joint[0]];f=w0*(1.f/255.f);
+  __asm__(SKIN_ROWS(SKIN_SET):[q]"+r"(q),[a]"=&f"(a),[b]"=&f"(b),[c]"=&f"(c):"f"(f),"f"(x),"f"(y),"f"(z),"f"(one):"fr4","fr5","fr6","fr7");}
+ else a=b=c=0.f;
+ if(w1){q=V[v->joint[1]];f=w1*(1.f/255.f);
+  __asm__(SKIN_ROWS(SKIN_ADD):[q]"+r"(q),[a]"+f"(a),[b]"+f"(b),[c]"+f"(c):"f"(f),"f"(x),"f"(y),"f"(z),"f"(one):"fr4","fr5","fr6","fr7");}
+ if(w2){q=V[v->joint[2]];f=w2*(1.f/255.f);
+  __asm__(SKIN_ROWS(SKIN_ADD):[q]"+r"(q),[a]"+f"(a),[b]"+f"(b),[c]"+f"(c):"f"(f),"f"(x),"f"(y),"f"(z),"f"(one):"fr4","fr5","fr6","fr7");}
+ o[0]=a;o[1]=b;o[2]=c;
+#else
+ float p[3];unsigned k;
+ const int w[3]={w0,w1,w2};
  o[0]=o[1]=o[2]=0;
  p[0]=v->x;p[1]=v->y;p[2]=v->z;  /* centre and scale are in V (joints) */
- _Pragma("GCC unroll 4")for(k=0;k<3;++k){const float *q;float f;
+ for(k=0;k<3;++k){const float *q;float f;
   if(!w[k])continue;
   q=V[v->joint[k]];f=w[k]*(1.f/255.f);
-  /* one fipr per row: the SH-4's four-term inner product */
   o[0]+=f*__fipr(q[0],q[1],q[2],q[3],p[0],p[1],p[2],1.f);
   o[1]+=f*__fipr(q[4],q[5],q[6],q[7],p[0],p[1],p[2],1.f);
   o[2]+=f*__fipr(q[8],q[9],q[10],q[11],p[0],p[1],p[2],1.f);}
+#endif
 }
 /* The planes a view position is clearly outside of, by dc_render_clip_viewport's
  * own single-precision test (instance_pass.c clearly_outside). */
@@ -544,8 +574,11 @@ static inline __attribute__((always_inline)) void project(const model *m,uint32_
  float o[3];
  skin(m,i,o);++dc_level_model_metrics.skinned_verts;
  if(o[2]>=DC_SCENE_NEAR&&o[2]<=4e6f){float inv=1.f/o[2],px=320.f+390.f*o[0]*inv,py=260.f-390.f*o[1]*inv;
-  if(!(px< -1024.f)&&!(px>1664.f)&&!(py< -1024.f)&&!(py>1504.f)){  /* finite here: one compare each (AI-assisted) */
-   scratch[i][0]=px;scratch[i][1]=py;scratch[i][2]=inv;vertex_flags[i]=VERTEX_GUARD|VERTEX_DONE;return;}
+  /* the four bounds ANDed, not branched on (AI-assisted): the same
+   * !(a<b) tests, so a NaN passes as before */
+  const int in=(!(px< -1024.f))&(!(px>1664.f))&(!(py< -1024.f))&(!(py>1504.f));
+  scratch[i][0]=px;scratch[i][1]=py;scratch[i][2]=inv;  /* harmless when outside: read only for guard vertices */
+  if(in){vertex_flags[i]=VERTEX_GUARD|VERTEX_DONE;return;}
  }
  vertex_flags[i]=(uint8_t)(outside_planes(o[0],o[1],o[2])|VERTEX_DONE);
 }
@@ -559,6 +592,19 @@ static inline void header_out(pvr_dr_state_t *state,const void *header){
  pvr_dr_commit(out);
 }
 
+/* One vertex to the store queue (AI-assisted): on the SH-4, eight
+ * pre-decrement stores from the entry's end and its flush, where GCC built
+ * each float field's address with a move and an add. */
+static inline __attribute__((always_inline)) void sq_vertex(uint32_t sq,uint32_t flags,float x,float y,float z,float u,float v,uint32_t argb){
+#if defined(__SH4__)||defined(__SH4_SINGLE__)||defined(__SH4_SINGLE_ONLY__)
+ uint32_t *e=(uint32_t *)(sq+32u);
+ __asm__ volatile("mov.l %1,@-%0\n\tmov.l %2,@-%0\n\tfmov.s %3,@-%0\n\tfmov.s %4,@-%0\n\tfmov.s %5,@-%0\n\tfmov.s %6,@-%0\n\tfmov.s %7,@-%0\n\tmov.l %8,@-%0\n\tpref @%0"
+  :"+&r"(e):"r"(0u),"r"(argb),"f"(v),"f"(u),"f"(z),"f"(y),"f"(x),"r"(flags):"memory");
+#else
+ pvr_vertex_t *pv=(pvr_vertex_t *)sq;
+ pv->flags=flags;pv->x=x;pv->y=y;pv->z=z;pv->u=u;pv->v=v;pv->argb=argb;pv->oargb=0;pvr_dr_commit(pv);
+#endif
+}
 int dc_level_models_draw(dc_goal_runtime *rt,const dc_instance_camera *cam,int list){
  enum dc_goal_error prior=rt->error;int li=list_index(list);float b[10];unsigned e;uint32_t tris=0;
  pvr_dr_state_t dr;  /* a local: the store-queue toggle stays in a register */
@@ -599,8 +645,8 @@ int dc_level_models_draw(dc_goal_runtime *rt,const dc_instance_camera *cam,int l
     * of such triangles inside the guard band goes to the PVR as one strip, a
     * vertex a triangle after the first (the same triangles, culling off). */
    const uint32_t count=bt->count;
-#define EMIT_PLAIN(ID) do{const unsigned id_=(ID);const float *s=screen[id_];const dsk_vertex *v=&verts[id_];pvr_vertex_t *pv=pvr_dr_target(dr);      pv->flags=PVR_CMD_VERTEX;pv->x=s[0];pv->y=s[1];pv->z=s[2];pv->u=v->u*uv;pv->v=v->v*uv;pv->argb=v->argb;pv->oargb=0;pvr_dr_commit(pv);}while(0)
-#define EMIT(ID,EOL) do{const unsigned id_=(ID);const float *s=screen[id_];const dsk_vertex *v=&verts[id_];pvr_vertex_t *pv=pvr_dr_target(dr);      pv->flags=(EOL)?PVR_CMD_VERTEX_EOL:PVR_CMD_VERTEX;pv->x=s[0];pv->y=s[1];pv->z=s[2];      pv->u=v->u*uv;pv->v=v->v*uv;pv->argb=tinted?tint(v->argb,kp->mult):v->argb;pv->oargb=0;pvr_dr_commit(pv);}while(0)
+#define EMIT_PLAIN(ID) do{const unsigned id_=(ID);const float *s=screen[id_];const dsk_vertex *v=&verts[id_];sd^=32u;sq_vertex(MEM_AREA_SQ_BASE|sd,PVR_CMD_VERTEX,s[0],s[1],s[2],v->u*uv,v->v*uv,v->argb);}while(0)
+#define EMIT(ID,EOL) do{const unsigned id_=(ID);const float *s=screen[id_];const dsk_vertex *v=&verts[id_];sd^=32u;sq_vertex(MEM_AREA_SQ_BASE|sd,(EOL)?PVR_CMD_VERTEX_EOL:PVR_CMD_VERTEX,s[0],s[1],s[2],v->u*uv,v->v*uv,tinted?tint(v->argb,kp->mult):v->argb);}while(0)
    for(k=0;k<count;k+=3){
     const uint16_t *ix=first+k;dc_clip_vertex input[3],poly[DC_RENDER_CLIP_CAP];
     float px[DC_RENDER_CLIP_CAP],py[DC_RENDER_CLIP_CAP],pz[DC_RENDER_CLIP_CAP];unsigned j;int n,fan;
@@ -620,11 +666,13 @@ int dc_level_models_draw(dc_goal_runtime *rt,const dc_instance_camera *cam,int l
      for(q=ix;sent<run;++sent,q+=3){const unsigned i3=q[5];
       if(!(flags[i3]&VERTEX_DONE))project(m,i3);
       if(!(flags[i3]&VERTEX_GUARD))break;}
+     {uint32_t sd=dr;  /* the store-queue toggle in a register for the strip (AI-assisted) */
      EMIT(i0,0);EMIT(i1,0);
      q=ix;
      if(tinted)for(j=1;j<sent;++j,q+=3)EMIT(q[2],0);
      else for(j=1;j<sent;++j,q+=3)EMIT_PLAIN(q[2]);
      EMIT(q[2],1);
+     dr=sd;}
      tris+=sent;k+=3u*(sent-1u);
      continue;
     }

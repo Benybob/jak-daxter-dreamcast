@@ -129,16 +129,29 @@ def model(path):
         return np.array(accessor(doc, binary, i))
     nodes = doc['nodes']
     meshes = [n for n in nodes if 'mesh' in n]
-    if len(meshes) != 1 or 'skin' not in meshes[0]:
+    # A lower LOD (fisher-lod1) is exported as one mesh without a skin, its
+    # vertices in the same bind space with the same joint numbers as its
+    # first LOD's (AI-assisted): it takes that LOD's skin.
+    lod0 = path.with_name(path.name[:-len('-lod1.glb')]+'-lod0.glb') if path.name[-9:-5] == '-lod' and path.name[-5] in '12' else None
+    if len(meshes) == 1 and 'skin' not in meshes[0] and lod0 is not None and lod0.exists():
+        skin_doc, skin_binary = read_glb(lod0)
+        skin_nodes = [n for n in skin_doc['nodes'] if 'mesh' in n and 'skin' in n]
+        if len(skin_nodes) != 1:
+            raise ValueError(f'{path.name}: {lod0.name} has no single skinned mesh')
+        skin = skin_doc['skins'][skin_nodes[0]['skin']]
+        ibm_raw = np.array(accessor(skin_doc, skin_binary, skin['inverseBindMatrices']))
+    elif len(meshes) != 1 or 'skin' not in meshes[0]:
         raise ValueError(f'{path.name}: exactly one skinned mesh node required')
+    else:
+        skin = doc['skins'][meshes[0]['skin']]
+        ibm_raw = acc(skin['inverseBindMatrices'])
     node = meshes[0]
     if np.max(np.abs(np.array(node_matrix(node)).reshape(4, 4).T-np.eye(4))) > 1e-7:
         raise ValueError(f'{path.name}: transformed mesh node unsupported')
-    skin = doc['skins'][node['skin']]
     joint_count = len(skin['joints'])
     if not 3 <= joint_count <= MAX_JOINTS:
         raise ValueError(f'{path.name}: joint count {joint_count}')
-    ibm = acc(skin['inverseBindMatrices']).reshape(-1, 4, 4).transpose(0, 2, 1)  # column-vector M
+    ibm = ibm_raw.reshape(-1, 4, 4).transpose(0, 2, 1)  # column-vector M
     if len(ibm) != joint_count or not np.isfinite(ibm).all():
         raise ValueError(f'{path.name}: inverse bind matrices')
     rows = np.concatenate([ibm[:, :3, 0], ibm[:, :3, 1], ibm[:, :3, 2], ibm[:, :3, 3]], axis=1)

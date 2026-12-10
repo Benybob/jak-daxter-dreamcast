@@ -5174,3 +5174,25 @@ Both are small in Flycast (Robocave draw 26.9 to 26.7 ms); they save issue slots
 | rolling | 21.2 | 21.2 | | | |
 
 Robocave's frame-500 shot against md1: 1466 px, bbox 160,102-476,238 (particles).
+
+### Model skin by post-increment asm, strips by pre-decrement stores, lower LODs bundled (AI-assisted)
+
+level_models.c skins each vertex with one FIPR a matrix row, loading each row by post-increment
+fmov and keeping the position and sums in fixed FP registers (SH-4 inline asm, C fallback kept).
+Strip vertices go to the store queue through one helper of eight pre-decrement stores and a pref.
+The guard-band test in project() is branch-free. stage_level.py now bundles each heavy model's
+-lod1/-lod2 exports (400+ triangles, heaviest first, 80 models at most) so the game's own LOD
+choice finds them; make_skin_models.py borrows lod0's skin for lower LODs exported without one.
+
+| level | was | now | level | was | now |
+|---|---|---|---|---|---|
+| beach | 21.9 | 21.6 | ogre | 25.2 | 24.7 |
+| jungle | 61.7 | 59.6 | village3 | 42.7 | 42.1 |
+| misty | 41.5 | 41.0 | snow | 37.4 | 35.6 (chaos path) |
+| firecanyon | 23.1 | 22.8 | robocave | 60.4 | 59.9 |
+| village2 | 42.5 | 42.4 | lavatube | 26.2 | 25.8 |
+| sunken | 53.7 | 53.3 | citadel | 46.5 | 45.9 |
+| swamp | 28.8 | 28.5 | finalboss | 23.6 | 23.0 |
+| rolling | 21.2 | 20.9 | | | |
+
+Robocave's frame-500 shot against md1: 1466 px, bbox 160,102-476,238 (particles).
