@@ -19,7 +19,8 @@ then each model, 32-byte aligned:
   (rows 0-2 of the 3x3, then the translation in meters);
   vertices x 20 bytes: s16 x, y, z (centre + q * scale, meters, bind space),
   s16 u, v (1/1024), u8 joint[3], u8 weight[2] (the third is 255 minus both),
-  u8 0, u32 ARGB8888;
+  u8 flags (bit 0: the same position, joints and weights as the vertex
+  before it, so the runtime copies that vertex's skinned position), u32 ARGB8888;
   u16 indices, three a triangle, padded to 4 bytes;
   batches x 12 bytes: u32 first index, u32 index count, u16 texture (0xffff
   none), u16 flags (bit 0 punch-through, bit 1 translucent);
@@ -100,6 +101,42 @@ def top3(joints, weights):
     q1 = min(q1, 255-q0)
     j = [int(j[k]) if w[k] > 0 else int(j[0]) for k in range(3)]
     return j, [q0, q1]
+
+
+def group_order(skins):
+    """A vertex order with equal skins (position, joints, weights) adjacent
+    (AI-assisted): each group at its first member's place, members in their
+    order. Returns the order and whether each vertex follows an equal one."""
+    groups = {}
+    for k, key in enumerate(skins):
+        groups.setdefault(key, []).append(k)
+    order = [k for members in groups.values() for k in members]
+    follows = [k > 0 and skins[order[k]] == skins[order[k-1]] for k in range(len(order))]
+    return order, follows
+
+
+def group(path):
+    """An existing bundle's vertices grouped by skin (group_order), in place."""
+    data = bytearray(path.read_bytes())
+    _, version, count, _ = struct.unpack_from('<4s3I', data, 0)
+    entry = '<64s4I' if version == 2 else '<32s4I'  # version 1: 32-byte names
+    for e in range(count):
+        at = 16+struct.calcsize(entry)*e
+        name, offset, size, _, reserved = struct.unpack_from(entry, data, at)
+        _, _, joints, verts, nidx, _ = struct.unpack_from('<4s5I', data, offset)
+        vb = offset+48+48*joints
+        records = [bytearray(data[vb+20*k:vb+20*k+20]) for k in range(verts)]
+        order, follows = group_order([bytes(r[0:6]+r[10:15]) for r in records])
+        where = {old: new for new, old in enumerate(order)}
+        for new, old in enumerate(order):
+            r = records[old]
+            r[15] = 1 if follows[new] else 0
+            data[vb+20*new:vb+20*new+20] = r
+        ix = vb+20*verts
+        flat = struct.unpack_from(f'<{nidx}H', data, ix)
+        struct.pack_into(f'<{nidx}H', data, ix, *[where[i] for i in flat])
+        struct.pack_into(entry, data, at, name, offset, size, zlib.crc32(bytes(data[offset:offset+size])), reserved)
+    path.write_bytes(bytes(data))
 
 
 def restrip(path):
@@ -210,6 +247,10 @@ def model(path):
         batches.append((first, len(raw), slot, flags))
     if not 0 < len(vertices) <= MAX_VERTICES:
         raise ValueError(f'{path.name}: vertex budget {len(vertices)}')
+    order, follows = group_order([(v[0], v[3], v[4]) for v in vertices])
+    where = {old: new for new, old in enumerate(order)}
+    vertices = [vertices[k] for k in order]
+    indices = [where[i] for i in indices]
 
     p = np.array([v[0] for v in vertices])
     lo, hi = p.min(axis=0), p.max(axis=0)
@@ -227,7 +268,8 @@ def model(path):
                                 *centre, scale))
     out += rows.astype('<f4').tobytes()
     for k, (_, _, argb, j, w) in enumerate(vertices):
-        out += struct.pack('<5h3B2BBI', *q[k], *uvq[k], *j, *w, 0, argb)
+        # a follower's quantized position equals its leader's: the same float position
+        out += struct.pack('<5h3B2BBI', *q[k], *uvq[k], *j, *w, 1 if follows[k] else 0, argb)
     out += struct.pack(f'<{len(indices)}H', *indices)
     if len(out) % 4:
         out += b'\0'*(4-len(out) % 4)
@@ -275,7 +317,12 @@ def main():
     parser.add_argument('glb', type=Path, nargs='*')
     parser.add_argument('--out', type=Path, help='DSKB bundle to write (under build/)')
     parser.add_argument('--restrip', type=Path, nargs='+', help='put existing bundles in strip order, in place')
+    parser.add_argument('--group', type=Path, nargs='+', help="group existing bundles' vertices by skin, in place")
     args = parser.parse_args()
+    if args.group:
+        for path in args.group:
+            group(path)
+        return
     if args.restrip:
         for path in args.restrip:
             restrip(path)

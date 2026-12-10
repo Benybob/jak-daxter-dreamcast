@@ -25,7 +25,9 @@ enum {MAX_MODELS=80,MAX_KEPT=32,MAX_JOINTS=255,MAX_BATCHES=64,MAX_TEXTURES=64,MA
       MAX_VERTICES=32768,MAX_TEXTURE_BYTES=1024*1024*2,WALK_NODES=1024,WALK_DEPTH=64};
 volatile dc_level_model_metrics_t dc_level_model_metrics;
 
-typedef struct {int16_t x,y,z,u,v;uint8_t joint[3],weight[2],pad;uint32_t argb;} dsk_vertex;
+/* same: bit 0 set when the vertex before has the same position, joints and
+ * weights (make_skin_models.py group_order), its skinned result copied */
+typedef struct {int16_t x,y,z,u,v;uint8_t joint[3],weight[2],same;uint32_t argb;} dsk_vertex;
 typedef struct {uint32_t first,count;uint16_t texture,flags;} dsk_batch;
 typedef struct {
  char name[64];uint32_t offset,bytes,crc;
@@ -216,6 +218,8 @@ static int load(model *m){
  for(i=0;i<m->joints*12u;++i)if(!isfinite(m->ibm[i]))FAIL;
  for(i=0;i<m->verts;++i){const dsk_vertex *v=&m->v[i];unsigned k;
   if(v->weight[0]+v->weight[1]>255)FAIL;
+  if(v->same){const dsk_vertex *p=v-1;  /* a follower matches its leader, or the bundle is refused */
+   if(v->same!=1u || !i || p->x!=v->x || p->y!=v->y || p->z!=v->z || memcmp(p->joint,v->joint,5))FAIL;}
   for(k=0;k<3;++k){if(v->joint[k]>=m->joints)FAIL;m->used[v->joint[k]>>5]|=1u<<(v->joint[k]&31u);}
  }
  for(i=0;i<m->indices;++i)if(m->ix[i]>=m->verts)FAIL;
@@ -640,7 +644,12 @@ int dc_level_models_draw(dc_goal_runtime *rt,const dc_instance_camera *cam,int l
     * joints load) instead of skinning them again (AI-assisted) */
    /* every vertex skinned and projected in one pass (AI-assisted): the
     * triangle loops then test no vertex for it */
-   {uint32_t vi;for(vi=0;vi<m->verts;++vi)project(m,vi);}
+   /* a vertex with its leader's skin (same) copies the leader's result
+    * instead of skinning it again: the same inputs, the same floats (AI-assisted) */
+   {uint32_t vi;const dsk_vertex *const vs=m->v;float (*const sc)[3]=scratch;uint8_t *const fl=vertex_flags;
+    for(vi=0;vi<m->verts;++vi){
+     if(vs[vi].same){sc[vi][0]=sc[vi-1][0];sc[vi][1]=sc[vi-1][1];sc[vi][2]=sc[vi-1][2];fl[vi]=fl[vi-1];}
+     else project(m,vi);}}
    dc_level_model_metrics.skinned_verts+=m->verts;
   }
   start=(uint32_t)timer_us_gettime64();

@@ -158,6 +158,13 @@ class SkinModelTest(unittest.TestCase):
         starts = sum(1 for k in range(0, len(out), 3) if not (k and out[k] == out[k-2] and out[k+1] == out[k-1]))
         self.assertLess(starts, len(flat)//3//2)
 
+    def test_group_order_puts_equal_skins_together(self):
+        # vertices 0 and 2 share a skin, 1 and 3 another: each group at its
+        # first member's place, followers marked
+        order, follows = msm.group_order(["a", "b", "a", "b", "c"])
+        self.assertEqual(order, [0, 2, 1, 3, 4])
+        self.assertEqual(follows, [False, True, False, True, False])
+
 
 if __name__ == "__main__":
     unittest.main()

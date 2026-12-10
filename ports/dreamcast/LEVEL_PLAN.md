@@ -5218,3 +5218,25 @@ the punch-through list so the model is skinned once.
 | rolling | 20.9 | 19.9 | | | |
 
 Robocave's frame-500 shot against md1: 1853 px, bbox 159,98-476,238 (sparkles and torch smoke only).
+
+### Model vertices with the same skin skinned once (AI-assisted)
+
+46% of Jungle's model vertices (24,551 of 52,880) repeat another vertex's position, joints and
+weights, differing only in UV or colour. make_skin_models.py now orders each model's vertices so
+equal skins sit together and marks each follower in the vertex's spare byte (bit 0 of `same`);
+`--group` does the same to built bundles in place (the staged ones were regrouped). level_models.c
+copies a follower's projected position and flags from the vertex before instead of skinning it,
+and refuses a bundle whose follower differs from its leader. Old bundles (byte 0) draw as before.
+
+| level | was | now | level | was | now |
+|---|---|---|---|---|---|
+| beach | 20.6 | 19.8 | ogre | 23.7 | 22.9 |
+| jungle | 57.4 | 55.0 | village3 | 40.8 | 39.0 |
+| misty | 39.5 | 37.9 | snow | 41.2 | 38.9 (chaos path) |
+| firecanyon | 21.8 | 21.1 | robocave | 58.3 | 56.9 |
+| village2 | 41.5 | 40.8 | lavatube | 24.9 | 24.1 |
+| sunken | 52.6 | 51.8 | citadel | 44.4 | 43.6 |
+| swamp | 27.4 | 26.6 | finalboss | 21.4 | 19.7 |
+| rolling | 19.9 | 19.1 | | | |
+
+Robocave's frame-500 shot against md1: 1804 px, bbox 160,99-476,240 (particles).
