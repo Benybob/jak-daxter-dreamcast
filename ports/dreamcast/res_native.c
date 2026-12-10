@@ -585,15 +585,62 @@ static float divs_accurate(float a,float b){
  if(b==0)return a<0?-__FLT_MAX__:__FLT_MAX__;
  return a/b;
 }
+/* One row of the bone: o[i] = ((p[i]*x + p[4+i]*y) + p[8+i]*z) + p[12+i]*w
+ * for the four lanes, each a binary32 multiply or add in that order
+ * (AI-assisted). On the SH-4 as sixteen post-increment loads and four
+ * pre-decrement stores: GCC built each of the matrix's addresses with a
+ * move and an add (fmov has no displacement form) and spilled the rest. */
+static inline __attribute__((always_inline)) void cspace_row(float *o,const float *p,float x,float y,float z,float w){
+#if defined(__SH4__)||defined(__SH4_SINGLE__)||defined(__SH4_SINGLE_ONLY__)
+ float *e=o+4;
+ __asm__ volatile(
+  "fmov.s @%1+,fr0\n\tfmul %3,fr0\n\tfmov.s @%1+,fr1\n\tfmul %3,fr1\n\t"
+  "fmov.s @%1+,fr2\n\tfmul %3,fr2\n\tfmov.s @%1+,fr3\n\tfmul %3,fr3\n\t"
+  "fmov.s @%1+,fr4\n\tfmul %4,fr4\n\tfadd fr4,fr0\n\tfmov.s @%1+,fr4\n\tfmul %4,fr4\n\tfadd fr4,fr1\n\t"
+  "fmov.s @%1+,fr4\n\tfmul %4,fr4\n\tfadd fr4,fr2\n\tfmov.s @%1+,fr4\n\tfmul %4,fr4\n\tfadd fr4,fr3\n\t"
+  "fmov.s @%1+,fr4\n\tfmul %5,fr4\n\tfadd fr4,fr0\n\tfmov.s @%1+,fr4\n\tfmul %5,fr4\n\tfadd fr4,fr1\n\t"
+  "fmov.s @%1+,fr4\n\tfmul %5,fr4\n\tfadd fr4,fr2\n\tfmov.s @%1+,fr4\n\tfmul %5,fr4\n\tfadd fr4,fr3\n\t"
+  "fmov.s @%1+,fr4\n\tfmul %6,fr4\n\tfadd fr4,fr0\n\tfmov.s @%1+,fr4\n\tfmul %6,fr4\n\tfadd fr4,fr1\n\t"
+  "fmov.s @%1+,fr4\n\tfmul %6,fr4\n\tfadd fr4,fr2\n\tfmov.s @%1,fr4\n\tfmul %6,fr4\n\tfadd fr4,fr3\n\t"
+  "fmov.s fr3,@-%0\n\tfmov.s fr2,@-%0\n\tfmov.s fr1,@-%0\n\tfmov.s fr0,@-%0"
+  :"+&r"(e),"+&r"(p),"=m"(*(float (*)[4])o)
+  :"f"(x),"f"(y),"f"(z),"f"(w),"m"(*(const float (*)[16])p)
+  :"fr0","fr1","fr2","fr3","fr4");
+#else
+ unsigned i;
+ for(i=0;i<4;++i){float a=p[i]*x;{const float b=p[4+i]*y;a=a+b;}{const float b=p[8+i]*z;a=a+b;}{const float b=p[12+i]*w;o[i]=a+b;}}
+#endif
+}
+/* The translation row: the same with w 1, where p[12+i]*1 is p[12+i]
+ * exactly (GCC folded the multiply too). */
+static inline __attribute__((always_inline)) void cspace_row_t(float *o,const float *p,float x,float y,float z){
+#if defined(__SH4__)||defined(__SH4_SINGLE__)||defined(__SH4_SINGLE_ONLY__)
+ float *e=o+4;
+ __asm__ volatile(
+  "fmov.s @%1+,fr0\n\tfmul %3,fr0\n\tfmov.s @%1+,fr1\n\tfmul %3,fr1\n\t"
+  "fmov.s @%1+,fr2\n\tfmul %3,fr2\n\tfmov.s @%1+,fr3\n\tfmul %3,fr3\n\t"
+  "fmov.s @%1+,fr4\n\tfmul %4,fr4\n\tfadd fr4,fr0\n\tfmov.s @%1+,fr4\n\tfmul %4,fr4\n\tfadd fr4,fr1\n\t"
+  "fmov.s @%1+,fr4\n\tfmul %4,fr4\n\tfadd fr4,fr2\n\tfmov.s @%1+,fr4\n\tfmul %4,fr4\n\tfadd fr4,fr3\n\t"
+  "fmov.s @%1+,fr4\n\tfmul %5,fr4\n\tfadd fr4,fr0\n\tfmov.s @%1+,fr4\n\tfmul %5,fr4\n\tfadd fr4,fr1\n\t"
+  "fmov.s @%1+,fr4\n\tfmul %5,fr4\n\tfadd fr4,fr2\n\tfmov.s @%1+,fr4\n\tfmul %5,fr4\n\tfadd fr4,fr3\n\t"
+  "fmov.s @%1+,fr4\n\tfadd fr4,fr0\n\tfmov.s @%1+,fr4\n\tfadd fr4,fr1\n\t"
+  "fmov.s @%1+,fr4\n\tfadd fr4,fr2\n\tfmov.s @%1,fr4\n\tfadd fr4,fr3\n\t"
+  "fmov.s fr3,@-%0\n\tfmov.s fr2,@-%0\n\tfmov.s fr1,@-%0\n\tfmov.s fr0,@-%0"
+  :"+&r"(e),"+&r"(p),"=m"(*(float (*)[4])o)
+  :"f"(x),"f"(y),"f"(z),"m"(*(const float (*)[16])p)
+  :"fr0","fr1","fr2","fr3","fr4");
+#else
+ unsigned i;
+ for(i=0;i<4;++i){float a=p[i]*x;{const float b=p[4+i]*y;a=a+b;}{const float b=p[8+i]*z;a=a+b;}o[i]=a+p[12+i]*1.f;}
+#endif
+}
 void dc_native_cspace_ptq(uint32_t cspace,uint32_t transformq,float out[20]){
  const uint32_t parent=*(const uint32_t *)(uintptr_t)cspace;
  const float *pm=QUAT_AT(*(const uint32_t *)(uintptr_t)(parent+16u));  /* t0: the parent's bone */
  const float *tq=QUAT_AT(transformq);
- float q[4],sc[4],tr[4],six[4],r[3][4],inv[3],m[16];uint32_t flag;unsigned i,k;
+ float q[4],sc[4],tr[4],six[4],r[3][4],inv[3];uint32_t flag;unsigned i,k;
  _Pragma("GCC unroll 16")
  _Pragma("GCC unroll 16")for(i=0;i<4;++i){tr[i]=tq[i];q[i]=tq[4+i];sc[i]=tq[8+i];}
- _Pragma("GCC unroll 16")
- for(i=0;i<16;++i)m[i]=pm[i];
  __builtin_memcpy(&flag,pm+19,4);
  _Pragma("GCC unroll 16")
  _Pragma("GCC unroll 16")for(i=0;i<4;++i)six[i]=q[i]+q[i];
@@ -618,20 +665,13 @@ void dc_native_cspace_ptq(uint32_t cspace,uint32_t transformq,float out[20]){
   __builtin_memcpy(v16,bits,16);
   for(k=0;k<3;++k)_Pragma("GCC unroll 16")for(i=0;i<4;++i)r[k][i]=r[k][i]*v16[i];
  }
- _Pragma("GCC unroll 16")
- for(k=0;k<3;++k)_Pragma("GCC unroll 16")for(i=0;i<4;++i){
-  float acc=m[i]*r[k][0];
-  {const float p=m[4+i]*r[k][1];acc=acc+p;}
-  {const float p=m[8+i]*r[k][2];acc=acc+p;}
-  {const float p=m[12+i]*r[k][3];out[4*k+i]=acc+p;}
- }
- _Pragma("GCC unroll 16")
- _Pragma("GCC unroll 16")for(i=0;i<4;++i){
-  float acc=m[i]*tr[0];
-  {const float p=m[4+i]*tr[1];acc=acc+p;}
-  {const float p=m[8+i]*tr[2];acc=acc+p;}
-  {const float p=m[12+i]*1.f;out[12+i]=acc+p;}
- }
+ /* The parent's matrix read in place, four lanes at a time (AI-assisted):
+  * a copy of it in locals, with q, r and the rest, was more than the FPU's
+  * sixteen registers and GCC spilled them. Each lane's products and sums
+  * are the same and in the same order; out is the joint's own bone, never
+  * the parent's. */
+ for(k=0;k<3;++k)cspace_row(out+4*k,pm,r[k][0],r[k][1],r[k][2],r[k][3]);
+ cspace_row_t(out+12,pm,tr[0],tr[1],tr[2]);
  _Pragma("GCC unroll 16")
  _Pragma("GCC unroll 16")for(i=0;i<4;++i)out[16+i]=sc[i];
 }

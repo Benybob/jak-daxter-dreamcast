@@ -5310,3 +5310,26 @@ layout, not the particle step.
 | rolling | 18.6 | 18.7 | | | |
 
 Robocave's frame-500 shot against md1: 1804 px, bbox 160,99-476,240 (particles).
+
+### Joint bones: the parent matrix product as post-increment rows (AI-assisted)
+
+res_native.c's cspace<-parented-transformq-joint! (every joint of every animated actor, about 527
+calls a frame in Robocave) copied the parent bone's matrix into locals alongside the rotation, more
+than the FPU's sixteen registers, and GCC built each matrix address with a move and an add. The
+four output rows are now an SH-4 asm block each: sixteen post-increment loads, the same binary32
+multiplies and adds per lane in the same order, four pre-decrement stores (the translation row adds
+p[12+i] directly, as GCC had folded its times-one). The function went from 1416 to 776 bytes;
+dc_cspace_native checked 256 calls with 0 mismatches. Robocave's display process 7.11 -> 6.88 ms.
+
+| level | was | now | level | was | now |
+|---|---|---|---|---|---|
+| beach | 19.2 | 19.1 | ogre | 22.4 | 22.4 |
+| jungle | 53.7 | 53.6 | village3 | 38.5 | 38.7 |
+| misty | 36.9 | 36.6 | snow | 37.9 | 38.3 (same path, 7055 checks) |
+| firecanyon | 20.3 | 20.2 | robocave | 55.9 | 55.7 |
+| village2 | 40.0 | 39.9 | lavatube | 23.4 | 23.4 |
+| sunken | 51.1 | 50.8 | citadel | 42.9 | 42.7 |
+| swamp | 26.0 | 25.9 | finalboss | 19.2 | 19.2 |
+| rolling | 18.7 | 18.6 | | | |
+
+Robocave's frame-500 shot against md1: 1804 px, bbox 160,99-476,240 (particles).
