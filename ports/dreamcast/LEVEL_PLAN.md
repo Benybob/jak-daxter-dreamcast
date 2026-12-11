@@ -5455,3 +5455,20 @@ in particles (1789 px).
 | robocave | 55.1 | 54.9 |
 | citadel | 42.3 | 42.1 |
 | sunken | 48.9 | 48.9 |
+
+### collide-mesh populate-cache! in C (AI-assisted)
+
+The collision mesh triangle cache fill now runs as C with the same lane-by-lane
+binary32 operations as the port's lowering of the GOAL VU code (vertex
+transform, outer-product normal, 1/sqrt, compare-and-select bbox, ftoi). The
+first 256 calls run both and compare a hash of every output byte: Jungle 881
+calls 0 mismatches, Sunken 69 of 69 checked, 0 mismatches. The ropebridge check
+now borrows dc_check_scratch instead of its own 3.4 KB (Jungle KOS heap low
+water 101528 -> 103576).
+
+| Level | was | now |
+|---|---|---|
+| jungle | 52.3 | 51.9 |
+| sunken | 48.9 | 49.8 (different path: other sunkenfisha spawns and a plat-62 appear; target 5.0 -> 5.5 ms of extra collision) |
+| robocave | 54.9 | 55.2 |
+| snow | 37.5 | 29.9 (back on the faster path) |

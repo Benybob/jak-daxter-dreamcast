@@ -1652,7 +1652,10 @@ enum {ROPE_METHOD=27,ROPE_CHECKED=64,ROPE_POINTS=36};
 volatile uint32_t dc_rope_native[3];
 static goal_fn1 rope_goal;
 static uint32_t rope_display_symbol;
-static float rope_before[ROPE_POINTS*12],rope_theirs[ROPE_POINTS*12];
+/* The checks' copies share dc_check_scratch (AI-assisted). */
+#define rope_before ((float *)(void *)dc_check_scratch)
+#define rope_theirs ((float *)(void *)(dc_check_scratch+ROPE_POINTS*48))
+typedef char rope_scratch_fits[(2*ROPE_POINTS*48<=DC_CHECK_SCRATCH_BYTES)?1:-1];
 static void rope_integrate(uint32_t self){
  const float *const tf=(const float *)(uintptr_t)gap_word(self+228u);
  float *const sp=QUAT_AT(self+380u);
@@ -1690,16 +1693,16 @@ static void rope_integrate(uint32_t self){
 static uint64_t rope_native(uint64_t self64){
  const uint32_t self=(uint32_t)self64;
  ++dc_rope_native[0];
- if(dc_rope_native[1]<ROPE_CHECKED){
+ if(dc_rope_native[1]<ROPE_CHECKED && !dc_check_scratch_taken){
   float *const sp=QUAT_AT(self+380u);
-  ++dc_rope_native[1];
-  memcpy(rope_before,sp,sizeof rope_before);
+  dc_check_scratch_taken=1;++dc_rope_native[1];
+  memcpy(rope_before,sp,ROPE_POINTS*48);
   (void)rope_goal(self64);
-  memcpy(rope_theirs,sp,sizeof rope_theirs);
-  memcpy(sp,rope_before,sizeof rope_before);
+  memcpy(rope_theirs,sp,ROPE_POINTS*48);
+  memcpy(sp,rope_before,ROPE_POINTS*48);
   rope_integrate(self);
-  if(memcmp(rope_theirs,sp,sizeof rope_theirs))++dc_rope_native[2];
-  return 0;
+  if(memcmp(rope_theirs,sp,ROPE_POINTS*48))++dc_rope_native[2];
+  dc_check_scratch_taken=0;return 0;
  }
  rope_integrate(self);
  return 0;
@@ -1720,6 +1723,100 @@ static int install_rope(dc_goal_runtime *rt,dc_goal_cache_sync sync){
  symbol=dc_goal_find(rt,"dc-native-ropebridge-do-integration");native=symbol?dc_goal_symbol_value(rt,symbol):0;
  if(!native || !dc_goal_method_set(rt,type,ROPE_METHOD,native,1))return 0;
  return dc_goal_get_method(rt,type,ROPE_METHOD)==native;
+}
+/* collide-mesh populate-cache! (collide-mesh.gc) in C (AI-assisted). Every
+ * collide-shape-prim-mesh near a mover fills its triangle cache with it. The
+ * GOAL code as this port lowers it, lane by lane, one binary32 operation per
+ * step: each vertex goes to *fake-scratchpad-data* as ((m3 + m0 x) + m1 y)
+ * + m2 z on all four lanes (the GOAL loop also transforms up to three
+ * vertices past the end, which nothing reads). For each triangle (vertex
+ * indexes in bytes 0-2 of its 8-byte record, pat at 4): the three scratchpad
+ * vertices are copied, e1 = v1 - v0 and e2 = v2 - v0, the outer product
+ * (a then b) gives n = (e1y e2z - e2y e1z, e1z e2x - e2z e1x, e1x e2y -
+ * e2x e1y), s = (nx nx + ny ny) + nz nz, Q = 1 / sqrt(s) and the normal is
+ * n * Q with pat as its w. The bbox4w is ftoi of min(min(v0, v1), v2) and
+ * max(max(v0, v1), v2), where min(a, b) is a if a < b else b (max likewise,
+ * as the lowering's compare and select) and ftoi truncates with NaN and out
+ * of range giving 0x80000000. A basic's fields sit 4 below their offsets:
+ * num-tris +4, num-verts +8, vertex-data +12, tris +28. The first
+ * PCACHE_CHECKED calls whose output fits the check buffer also run the GOAL
+ * method and compare every output byte (dc_pcache_native: calls, checked,
+ * mismatches). */
+enum {PCACHE_METHOD=13,PCACHE_CHECKED=256};
+volatile uint32_t dc_pcache_native[5];
+static goal_fn3 pcache_goal;
+static uint32_t pcache_spad_symbol;
+static void pcache_fill(uint32_t mesh,uint32_t out,uint32_t mat){
+ const uint32_t nv=gap_word(mesh+8u),nt=gap_word(mesh+4u);
+ const float *const m=QUAT_AT(mat);
+ float *const sp=QUAT_AT(gap_word(pcache_spad_symbol));
+ uint32_t i;
+ {const float *v=QUAT_AT(gap_word(mesh+12u));float *o=sp;
+  for(i=0;i<nv;++i,v+=4,o+=4){
+   const float x=v[0],y=v[1],z=v[2];unsigned l;
+   for(l=0;l<4;++l){
+    float acc=m[12+l];
+    {const float t=m[l]*x;acc=acc+t;}
+    {const float t=m[4+l]*y;acc=acc+t;}
+    {const float t=m[8+l]*z;acc=acc+t;}
+    o[l]=acc;}}}
+ {const uint8_t *t=(const uint8_t *)(uintptr_t)(mesh+28u);float *c=QUAT_AT(out);
+  for(i=0;i<nt;++i,t+=8,c+=24){
+   const float *const a=sp+4u*t[0],*const b=sp+4u*t[1],*const d=sp+4u*t[2];
+   int32_t *const box=(int32_t *)(void *)(c+16);
+   float e1x,e1y,e1z,e2x,e2y,e2z;unsigned l;
+   for(l=0;l<4;++l){
+    const float va=a[l],vb=b[l],vd=d[l];
+    float lo=va<vb?va:vb,hi=va>vb?va:vb;
+    lo=lo<vd?lo:vd;hi=hi>vd?hi:vd;
+    c[l]=va;c[4+l]=vb;c[8+l]=vd;
+    box[l]=isbi_ftoi(lo);box[4+l]=isbi_ftoi(hi);}
+   e1x=b[0]-a[0];e1y=b[1]-a[1];e1z=b[2]-a[2];
+   e2x=d[0]-a[0];e2y=d[1]-a[1];e2z=d[2]-a[2];
+   {const float ax=e1y*e2z,ay=e1z*e2x,az=e1x*e2y;
+    const float bx=e2y*e1z,by=e2z*e1x,bz=e2x*e1y;
+    const float nx=ax-bx,ny=ay-by,nz=az-bz;
+    const float xx=nx*nx,yy=ny*ny,zz=nz*nz;
+    float s=xx+yy;s=s+zz;
+    {const float q=1.f/__builtin_sqrtf(s);
+     c[12]=nx*q;c[13]=ny*q;c[14]=nz*q;}
+    memcpy(c+15,t+4,4);}}}
+}
+static uint64_t pcache_native(uint64_t mesh,uint64_t out,uint64_t mat){
+ const uint32_t bytes=96u*gap_word((uint32_t)mesh+4u);
+ ++dc_pcache_native[0];
+ if(dc_pcache_native[1]<PCACHE_CHECKED){
+  /* Both write every byte of every triangle, so hashing each result needs
+   * no copy (AI-assisted). */
+  const uint32_t *const o=(const uint32_t *)(uintptr_t)(uint32_t)out;
+  uint32_t i,h1=2166136261u,h2=2166136261u;
+  ++dc_pcache_native[1];
+  pcache_fill((uint32_t)mesh,(uint32_t)out,(uint32_t)mat);
+  for(i=0;i<bytes/4u;++i)h1=(h1^o[i])*16777619u;
+  (void)pcache_goal(mesh,out,mat);
+  for(i=0;i<bytes/4u;++i)h2=(h2^o[i])*16777619u;
+  if(h1!=h2){++dc_pcache_native[2];dc_pcache_native[3]=gap_word((uint32_t)mesh+4u);dc_pcache_native[4]=gap_word((uint32_t)mesh+8u);}
+  return 0;
+ }
+ pcache_fill((uint32_t)mesh,(uint32_t)out,(uint32_t)mat);
+ return 0;
+}
+static int install_pcache(dc_goal_runtime *rt,dc_goal_cache_sync sync){
+ static unsigned char code[12]={1,0xd0,0x2b,0x40,9,0,9,0,0,0,0,0};
+ dc_goal_code_export function={"dc-native-collide-mesh-populate-cache!",code,12,NULL,0};
+ dc_goal_module_result result;dc_goal_code_entry_info info;
+ uint32_t target=(uint32_t)(uintptr_t)pcache_native,type,old,native,symbol;
+ enum dc_goal_error prior=rt->error;
+ symbol=dc_goal_find(rt,"collide-mesh");type=symbol?dc_goal_symbol_value(rt,symbol):0;
+ pcache_spad_symbol=dc_goal_find(rt,"*fake-scratchpad-data*");
+ old=type?dc_goal_get_method(rt,type,PCACHE_METHOD):0;
+ if(rt->error!=DC_GOAL_OK || !type || !pcache_spad_symbol || !old || !dc_goal_code_entry(rt,old,&info)){rt->error=prior;return 0;}
+ pcache_goal=(goal_fn3)(uintptr_t)old;
+ memcpy(code+8,&target,4);
+ if(!dc_goal_load_module(rt,&function,1,sync,NULL,&result))return 0;
+ symbol=dc_goal_find(rt,"dc-native-collide-mesh-populate-cache!");native=symbol?dc_goal_symbol_value(rt,symbol):0;
+ if(!native || !dc_goal_method_set(rt,type,PCACHE_METHOD,native,1))return 0;
+ return dc_goal_get_method(rt,type,PCACHE_METHOD)==native;
 }
 int dc_res_native_install_decomp(dc_goal_runtime *rt,dc_goal_cache_sync sync){
  uint32_t a=0,b=0,g=0;
@@ -1752,6 +1849,7 @@ int dc_res_native_install_decomp(dc_goal_runtime *rt,dc_goal_cache_sync sync){
  dc_spblock_native[1]=(uint32_t)install_spblock(rt,sync);
  dc_anim_lod[2]=(uint32_t)install_jmath(rt,sync);
  (void)install_rope(rt,sync);
+ (void)install_pcache(rt,sync);
  {uint32_t m=0,c=0;
   if(rebind(rt,sync,"vector-matrix*!","dc-native-vector-matrix*!",(uint32_t)(uintptr_t)vmat_native,&m))vmat_goal=(vmat_fn)(uintptr_t)m;
   if(rebind(rt,sync,"matrix*!","dc-native-matrix*!",(uint32_t)(uintptr_t)mmul_native,&m))mmul_goal=(vmat_fn)(uintptr_t)m;
