@@ -349,6 +349,7 @@ void dc_level_models_close(void){
 static inline uint32_t rd(dc_goal_runtime *rt,uint32_t at){
  const void *p=dc_goal_resolve(rt,at,4);return p?dc_goal_load_word(p):0;
 }
+static inline float rdf_(dc_goal_runtime *rt,uint32_t at){uint32_t w=rd(rt,at);float f;memcpy(&f,&w,4);return f;}
 static int ptr(dc_goal_runtime *rt,uint32_t v){return v>4u && v!=rt->s7 && !(v&3u);}
 static uint32_t named(dc_goal_runtime *rt,const char *name){
  uint32_t s=dc_goal_find(rt,name);return s?dc_goal_symbol_value(rt,s):0;
@@ -408,6 +409,7 @@ static void fate(unsigned n,int index,uint32_t what,const float *o){
  if(o){dc_level_model_fates.row[n].origin[0]=o[0]/4096.f;dc_level_model_fates.row[n].origin[1]=o[1]/4096.f;dc_level_model_fates.row[n].origin[2]=o[2]/4096.f;}
 }
 volatile uint32_t dc_level_models_was_drawn=1,dc_level_models_undrawn;
+#define ACTOR_LOD_BIAS 3.f
 /* Whether a type descends from process-drawable, remembered by the type's
  * address while no type is defined (dc_goal_type_generation) and the
  * ancestor is the same (AI-assisted): the walk asks for every node of the
@@ -464,6 +466,18 @@ int dc_level_models_frame(dc_goal_runtime *rt,const dc_instance_camera *cam){
    /* the origin is the skeleton's, not the bind-space centre: twice the radius */
    if(dc_instance_sphere_outside(c,2.f*m->radius*0.25f)){
     ++dc_level_model_metrics.culled;fate(row,index,4,o);continue;}
+   /* A trade-off for speed (AI-assisted, asked for 2026-12-11): an actor
+    * other than Jak takes its next LOD at 1/ACTOR_LOD_BIAS of the original's
+    * LOD distances (lod-set at draw-control 28, max-lod 60, force-lod 61,
+    * cur-lod 62: 4 below in a basic), measured from the eye to its origin;
+    * a LOD the bundle lacks keeps the one chosen. */
+   if(node!=target){const uint32_t w4=rd(rt,draw+56u);const int max=(int8_t)(w4&255u),force=(int8_t)(w4>>8),cur=(int8_t)(w4>>16);
+    if(force<0 && cur>=0 && cur<max && max<4){const float d=4096.f*sqrtf(c[0]*c[0]+c[1]*c[1]+c[2]*c[2]);int lod=cur;
+     while(lod<max && rdf_(rt,draw+28u+8u*(uint32_t)lod)*(1.f/ACTOR_LOD_BIAS)<d)++lod;
+     if(lod>cur){const uint32_t g=rd(rt,draw+24u+8u*(uint32_t)lod);const int ni=ptr(rt,g)?find_model(rt,g):-1;
+      if(ni>=0 && ni!=index){model *n=&models[ni];n->last_used=dc_level_model_metrics.frames;
+       if(!n->state && !load(n) && evict_idle(n)){n->state=0;load(n);}
+       if(n->state>0){index=ni;++dc_level_model_metrics.lod_swaps;}}}}}
    fate(row,index,1,o);
   }
   if(kept_count<MAX_KEPT){

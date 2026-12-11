@@ -33,6 +33,7 @@ typedef struct {
  uint32_t daxter_frames; /* frames that drew the sidekick (Daxter on Jak's shoulder) */
  uint32_t vram_geometry; /* model loads whose geometry went to VRAM (no KOS heap room) */
  uint32_t skins,skinned_verts,skin_us; /* model skins, their vertices and their time, summed */
+ uint32_t lod_swaps; /* actors drawn at a lower LOD than the original chose (ACTOR_LOD_BIAS) */
 } dc_level_model_metrics_t;
 extern volatile dc_level_model_metrics_t dc_level_model_metrics;
 

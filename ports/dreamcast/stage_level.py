@@ -160,6 +160,7 @@ def main():
     levels = a.export / 'levels' / folder_name
     if a.models_only:
         run(['make_skin_models.py', *bundle_models(a.export, levels), '--out', work / 'MODELS.DSK'], python=a.models_python)
+        run(['make_skin_models.py', '--flatten', work / 'MODELS.DSK'], python=a.models_python)  # one-colour flat grids merged
         shutil.copy(work / 'MODELS.DSK', disc / ('GEYSER' if stem == 'TRAINING' else stem) / 'MODELS.DSK')
         return
 
@@ -204,6 +205,7 @@ def main():
             cells = retry[reason][retry[reason].index(cells[0]) + 1:] if cells and cells[0] in retry[reason] else retry[reason]
             print(f'{reason}: {cells[0]} m sectors', flush=True)
     run(['make_skin_models.py', *bundle_models(a.export, levels), '--out', work / 'MODELS.DSK'], python=a.models_python)
+    run(['make_skin_models.py', '--flatten', work / 'MODELS.DSK'], python=a.models_python)  # one-colour flat grids merged
 
     folder = disc / ('GEYSER' if stem == 'TRAINING' else stem)
     if folder.exists():

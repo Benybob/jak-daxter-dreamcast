@@ -69,7 +69,7 @@ static char root[40]="/cd/GEYSER";
 enum {TARGET_DISTANCE_M=12,DRAW_DISTANCE_M=45,WINDOW_MARGIN_M=4,WINDOW_AHEAD_M=10};
 /* The terrain window's half width: the level's own (LEVEL.DRH version 2), 14 m before. */
 #define WINDOW_HALF_M ((double)window_half)
-#define LOD_BIAS 3.f
+#define LOD_BIAS 4.f
 /* A trade-off for speed (AI-assisted, asked for 2026-12-11): scenery whose
  * bounding spheres all lie past 35 m is not drawn; the cells still load to 45. */
 #define SIZED_DISTANCE_M 35.f

@@ -5492,3 +5492,26 @@ alone ~1565), no object missing by eye.
 | misty | 36.4 | 34.4 |
 | citadel | 42.3 | 40.9 |
 | snow | 29.9 | 37.2 (slow path again) |
+
+### Flat one-colour water merged; scenery LOD 4; actor LOD sooner (AI-assisted)
+
+- make_skin_models.py --flatten (run by stage_level.py after each bundle):
+  a model with one batch, one vertex colour, one skin, one height and a
+  one-colour texture is a flat grid whose texture coordinates cannot show;
+  its full cells are merged into rectangles. Exact in look (Robocave shot vs
+  the build before: 1 pixel). Spider Cave's main pool (texture solid black)
+  1946 -> 86 triangles; Sunken's five water pieces, four Spider Cave entrance
+  pools and the final boss's dark eco pool too.
+- Trade-off: scenery LOD_BIAS 3 -> 4 (Robocave -0.7 ms, no visible change at
+  frame 500).
+- Trade-off: actors other than Jak take their next LOD at a third of the
+  original's LOD distances (ACTOR_LOD_BIAS, level_models.c), when the bundle
+  has it. A bias of 4 swapped the pool to its 2-triangle LOD, a black
+  rectangle: rejected.
+
+| Level | was | now |
+|---|---|---|
+| jungle | 48.5 | 47.7 |
+| sunken | 48.5 | 49.4 (timing path) |
+| robocave | 53.1 | 50.8 |
+| snow | 37.2 | 27.9 |

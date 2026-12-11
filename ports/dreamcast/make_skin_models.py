@@ -178,6 +178,146 @@ def restrip(path):
     path.write_bytes(bytes(data))
 
 
+def flatten_blob(blob):
+    """A flat grid model drawn in one colour, as fewer triangles (AI-assisted).
+
+    A model qualifies when it has one batch, every vertex has the same colour,
+    joints and weights and the same height (quantized y), and its texture (if
+    any) is one colour, so texture coordinates cannot show: Spider Cave's main
+    pool, a 1946-triangle grid textured solid black. Its full grid cells are
+    merged into rectangles (two triangles each); cells only half covered keep
+    their triangle. Winding is free: level_models.c draws with culling off.
+    Returns the new blob, or None when the model does not
+    qualify or is not a grid of axis-aligned cells.
+    """
+    _, version, joints, verts, nidx, nbatch, ntex, tbytes = struct.unpack_from('<4s7I', blob, 0)
+    head = blob[:48]
+    if nbatch != 1 or ntex > 1:
+        return None
+    vb = 48+48*joints
+    recs = [struct.unpack_from('<5h3B2BBI', blob, vb+20*k) for k in range(verts)]
+    if len({r[1] for r in recs}) != 1 or len({r[5:10] for r in recs}) != 1 or len({r[11] for r in recs}) != 1:
+        return None
+    ix = vb+20*verts
+    flat = [i & 0x7fff for i in struct.unpack_from(f'<{nidx}H', blob, ix)]
+    b = ix+2*nidx+(-(2*nidx)) % 4
+    first, count, slot, bflags = struct.unpack_from('<IIHH', blob, b)
+    tex = blob[b+12:]
+    if ntex:
+        w, h, fmt, nb = struct.unpack_from('<HHII', tex, 0)
+        pixels = tex[12:12+nb]
+        if len(set(struct.unpack_from(f'<{nb//2}H', pixels, 0))) != 1:
+            return None
+    if first != 0 or count != nidx:
+        return None
+    xs = sorted({r[0] for r in recs})
+    zs = sorted({r[2] for r in recs})
+    xi = {v: k for k, v in enumerate(xs)}
+    zi = {v: k for k, v in enumerate(zs)}
+    cells = {}
+    sign = None
+    for t in range(0, nidx, 3):
+        p = [(recs[flat[t+k]][0], recs[flat[t+k]][2]) for k in range(3)]
+        cross = (p[1][0]-p[0][0])*(p[2][1]-p[0][1])-(p[1][1]-p[0][1])*(p[2][0]-p[0][0])
+        if cross == 0:
+            return None
+        if sign is None:
+            sign = cross > 0  # the runtime draws models without culling: any winding
+        i0, i1 = xi[min(q[0] for q in p)], xi[max(q[0] for q in p)]
+        j0, j1 = zi[min(q[1] for q in p)], zi[max(q[1] for q in p)]
+        if i1 != i0+1 or j1 != j0+1:
+            return None
+        cells.setdefault((i0, j0), []).append(p)
+    full = set()
+    partial = []
+    for c, tris in cells.items():
+        corners = {q for p in tris for q in p}
+        if len(tris) == 2 and len(corners) == 4:
+            full.add(c)
+        elif len(tris) == 1:
+            partial.append(tris[0])
+        else:
+            return None
+    used = set()
+    rects = []
+    for j in range(len(zs)-1):
+        for i in range(len(xs)-1):
+            if (i, j) not in full or (i, j) in used:
+                continue
+            i1 = i
+            while (i1+1, j) in full and (i1+1, j) not in used:
+                i1 += 1
+            j1 = j
+            while all((k, j1+1) in full and (k, j1+1) not in used for k in range(i, i1+1)):
+                j1 += 1
+            for jj in range(j, j1+1):
+                for k in range(i, i1+1):
+                    used.add((k, jj))
+            rects.append((xs[i], zs[j], xs[i1+1], zs[j1+1]))
+    y = recs[0][1]
+    keep = recs[0]
+    vertices = {}
+    indices = []
+
+    def vert(x, z):
+        if (x, z) not in vertices:
+            vertices[(x, z)] = len(vertices)
+        return vertices[(x, z)]
+
+    def tri(p):
+        cross = (p[1][0]-p[0][0])*(p[2][1]-p[0][1])-(p[1][1]-p[0][1])*(p[2][0]-p[0][0])
+        if (cross > 0) != sign:
+            p = [p[0], p[2], p[1]]
+        indices.extend(vert(*q) for q in p)
+    for x0, z0, x1, z1 in rects:
+        tri([(x0, z0), (x1, z0), (x1, z1)])
+        tri([(x0, z0), (x1, z1), (x0, z1)])
+    for p in partial:
+        tri(p)
+    indices = strip_order(indices)
+    if len(indices) >= nidx:
+        return None
+    out = bytearray(head)
+    struct.pack_into('<II', out, 12, len(vertices), len(indices))
+    out += blob[48:vb]
+    for (x, z) in vertices:
+        out += struct.pack('<5h3B2BBI', x, y, z, 0, 0, *keep[5:10], 0, keep[11])
+    out += struct.pack(f'<{len(indices)}H', *mark_continuations(indices, [(0, len(indices))]))
+    if len(out) % 4:
+        out += b'\0'*(4-len(out) % 4)
+    out += struct.pack('<IIHH', 0, len(indices), slot, bflags)
+    out += tex
+    return bytes(out)
+
+
+def flatten(path):
+    """An existing bundle with its flat one-colour grid models merged (flatten_blob), rewritten."""
+    data = path.read_bytes()
+    _, version, count, _ = struct.unpack_from('<4s3I', data, 0)
+    entry = '<64s4I' if version == 2 else '<32s4I'
+    size_e = struct.calcsize(entry)
+    blobs = []
+    for e in range(count):
+        name, offset, size, _, reserved = struct.unpack_from(entry, data, 16+size_e*e)
+        blob = data[offset:offset+size]
+        new = flatten_blob(blob)
+        if new is not None:
+            print(f"{name.rstrip(bytes(1)).decode()}: {struct.unpack_from('<I', blob, 16)[0]//3} -> {struct.unpack_from('<I', new, 16)[0]//3} triangles")
+            blob = new
+        blobs.append((name, blob, reserved))
+    header = bytearray(struct.pack('<4s3I', b'DSKB', version, count, 0))
+    offset = (len(header)+size_e*count+31) & ~31
+    entries = bytearray()
+    body = bytearray()
+    for name, blob, reserved in blobs:
+        entries += struct.pack(entry, name, offset+len(body), len(blob), zlib.crc32(blob), reserved)
+        body += blob
+        body += bytes((-len(body)) % 32)
+    out = header+entries
+    out += bytes(offset-len(out))
+    path.write_bytes(bytes(out+body))
+
+
 def model(path):
     doc, binary = read_glb(path)
 
@@ -337,7 +477,12 @@ def main():
     parser.add_argument('--out', type=Path, help='DSKB bundle to write (under build/)')
     parser.add_argument('--restrip', type=Path, nargs='+', help='put existing bundles in strip order, in place')
     parser.add_argument('--group', type=Path, nargs='+', help="group existing bundles' vertices by skin, in place")
+    parser.add_argument('--flatten', type=Path, nargs='+', help='merge flat one-colour grid models of existing bundles, in place')
     args = parser.parse_args()
+    if args.flatten:
+        for path in args.flatten:
+            flatten(path)
+        return
     if args.group:
         for path in args.group:
             group(path)
