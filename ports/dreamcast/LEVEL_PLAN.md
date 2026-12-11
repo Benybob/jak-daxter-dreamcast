@@ -5472,3 +5472,23 @@ water 101528 -> 103576).
 | sunken | 48.9 | 49.8 (different path: other sunkenfisha spawns and a plat-62 appear; target 5.0 -> 5.5 ms of extra collision) |
 | robocave | 54.9 | 55.2 |
 | snow | 37.5 | 29.9 (back on the faster path) |
+
+### Scenery trade-off: earlier LOD and a size-aware cutoff (AI-assisted)
+
+Visual trade-offs were allowed on 2026-12-11 to reach 20 fps. Scenery (TIE
+instances) now switches to its lower LODs at a third of the package's LOD
+distances (LOD_BIAS 2 -> 3), and an instance is skipped when every LOD-0
+geometry's bounding sphere lies wholly past 35 m horizontally from the target
+(SIZED_DISTANCE_M); cells still load to 45 m. A plain 35 m origin cutoff was
+tried and rejected: it removed a large rock beside Robocave's bridge (11832 px).
+25 m sized also removed it. Robocave frame-500 shot vs md1: 2721 px (particles
+alone ~1565), no object missing by eye.
+
+| Level | was | now |
+|---|---|---|
+| jungle | 51.9 | 48.5 |
+| sunken | 49.8 | 48.5 |
+| robocave | 55.2 | 53.1 |
+| misty | 36.4 | 34.4 |
+| citadel | 42.3 | 40.9 |
+| snow | 29.9 | 37.2 (slow path again) |

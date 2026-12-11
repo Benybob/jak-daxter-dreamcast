@@ -309,6 +309,21 @@ static inline __attribute__((always_inline)) uint32_t clearly_outside(float x,fl
 /* Geometries drawn by the wholly-inside path, checked, and checked ones with a
  * vertex the original test puts outside the guard band (AI-assisted). */
 volatile uint32_t dc_instance_whole[3];
+/* Every LOD-0 geometry's bounding sphere, carried by the instance's matrix,
+ * wholly past sized_distance horizontally (AI-assisted). The radius takes the
+ * largest row length, which bounds the matrix's stretch along any axis only
+ * for rows that are orthogonal, so it is padded to the Frobenius norm. */
+static int beyond(const dc_instance_package *pkg,const dc_instance *in,const dc_instance_camera *cam){
+ const float *m=in->m,lim=cam->sized_distance;uint32_t g,first,n;
+ const float scale=__builtin_sqrtf(m[0]*m[0]+m[1]*m[1]+m[2]*m[2]+m[3]*m[3]+m[4]*m[4]+m[5]*m[5]+m[6]*m[6]+m[7]*m[7]+m[8]*m[8]);
+ if(pkg->lods){const dc_instance_lod *l=&pkg->lods[in->proto];first=l->geometry[0];n=1u+l->count[0];}
+ else{first=in->proto;n=1;}
+ for(g=first;g<first+n;++g){const float *s=pkg->bounds[g];
+  const float wx=s[0]*m[0]+s[1]*m[3]+s[2]*m[6]+m[9]-cam->tx,wz=s[0]*m[2]+s[1]*m[5]+s[2]*m[8]+m[11]-cam->tz;
+  const float reach=lim+s[3]*scale;
+  if(wx*wx+wz*wz<=reach*reach)return 0;}
+ return 1;
+}
 static int draw(const dc_instance_package *pkg,const dc_instance_camera *cam,float (*view)[3],dc_instance_stats *st,
                 int list,const dc_instance_material *materials,uint32_t material_count) {
  float b[10];uint32_t i;const void *current=NULL;pvr_poly_cxt_t cxt;int counting=list==PVR_LIST_OP_POLY;
@@ -325,6 +340,7 @@ static int draw(const dc_instance_package *pkg,const dc_instance_camera *cam,flo
   uint32_t first,g;unsigned lod,count;int composed=0;
   if(counting)++st->instances;
   if(d2>cam->draw_distance*cam->draw_distance)continue;
+  if(cam->sized_distance>0 && pkg->bounds && d2>cam->sized_distance*cam->sized_distance && beyond(pkg,in,cam))continue;
   if(lighting)table=lighting->tables?lighting->tables[i]:lighting->data+rd32(lighting->data+lighting->resident+4*i);
   first=dc_instance_run(pkg,in,cam->lod_bias>1.f?d2*cam->lod_bias*cam->lod_bias:d2,&lod,&count);
   if(counting){++st->drawn_instances;++st->lod_instances[lod];}

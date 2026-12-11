@@ -80,7 +80,10 @@ void dc_instance_palette_bind(const dc_instance_package *,const dc_instance_pale
 const char *dc_instance_package_open(const void *data,size_t size,dc_instance_package *out);
 
 /* lod_bias: the LOD planes are divided by it (0 or 1: the package's own planes). */
-typedef struct {float tx,ty,tz,yaw,pitch,distance,draw_distance,lod_bias;} dc_instance_camera;
+/* sized_distance (AI-assisted): when above 0, an instance is also skipped when
+ * every LOD-0 geometry's bounding sphere lies wholly past it, horizontally from
+ * the target; draw_distance (the origin's) still bounds the cells. */
+typedef struct {float tx,ty,tz,yaw,pitch,distance,draw_distance,lod_bias,sized_distance;} dc_instance_camera;
 typedef struct {uint32_t instances,drawn_instances,triangles,submitted,near_clipped,culled,invalid,lod_instances[4],
  sphere_culled,back_faces;} dc_instance_stats;
 

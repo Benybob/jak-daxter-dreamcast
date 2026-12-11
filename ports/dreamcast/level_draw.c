@@ -69,7 +69,10 @@ static char root[40]="/cd/GEYSER";
 enum {TARGET_DISTANCE_M=12,DRAW_DISTANCE_M=45,WINDOW_MARGIN_M=4,WINDOW_AHEAD_M=10};
 /* The terrain window's half width: the level's own (LEVEL.DRH version 2), 14 m before. */
 #define WINDOW_HALF_M ((double)window_half)
-#define LOD_BIAS 2.f
+#define LOD_BIAS 3.f
+/* A trade-off for speed (AI-assisted, asked for 2026-12-11): scenery whose
+ * bounding spheres all lie past 35 m is not drawn; the cells still load to 45. */
+#define SIZED_DISTANCE_M 35.f
 int dc_level_draw_check(uint64_t,uint64_t,const char *);
 int dc_level_draw_release_boot(uint32_t *vram_available);
 extern volatile uint32_t dc_arena_slab_live,dc_arena_slab_high_water,dc_arena_slab_failures;
@@ -434,7 +437,7 @@ static int draw_frame(dc_goal_runtime *rt){
  if(dc_level_draw_metrics.frames<=192u){unsigned k;for(k=0;k<3;++k)dc_level_draw_metrics.eye[dc_level_draw_metrics.frames-1u][k]=c.eye[k];}
  if(!ready && !initialize())return 0;
  rc=(dc_render_camera){{c.target[0],c.target[1],c.target[2]},c.yaw,c.pitch,c.distance};
- ic=(dc_instance_camera){c.target[0],c.target[1],c.target[2],c.yaw,c.pitch,c.distance,DRAW_DISTANCE_M,LOD_BIAS};
+ ic=(dc_instance_camera){c.target[0],c.target[1],c.target[2],c.yaw,c.pitch,c.distance,DRAW_DISTANCE_M,LOD_BIAS,SIZED_DISTANCE_M};
  query=(dc_render_query){(double)c.target[0]-WINDOW_HALF_M,(double)c.target[2]-WINDOW_HALF_M,
                          (double)c.target[0]+WINDOW_HALF_M,(double)c.target[2]+WINDOW_HALF_M};
  time_at=timer_us_gettime64();
