@@ -148,7 +148,7 @@ int dc_render_base_draw(const dc_render_base_bank *bank,const dc_render_base_fra
    for(j=0;j<3;++j) {
     if(shared) {
      const unsigned char *p=frame->draw->vertices+(size_t)shared[j]*DC_RENDER_DRAW_VERTEX_BYTES;
-     dc_view_vertex v=frame->draw->view[shared[j]];
+     dc_view_vertex v=dc_render_draw_window_view(frame->draw,shared[j]);
      if(v.z>=DC_SCENE_NEAR)++front;
      input[j]=(dc_clip_vertex){v.x,v.y,v.z,read_float(p+12),read_float(p+16),read32(p+20)};
     }else {
@@ -234,18 +234,16 @@ int dc_render_base_draw_fast(const dc_render_base_bank *bank,const dc_render_bas
   base_header(&dr,&bank->headers[material]);
   for(index=frame->first[material];index<frame->first[material+1];++index) {
    const uint16_t *shared=frame->draw->faces[frame->order[index]].v;
-   const dc_view_vertex *view=frame->draw->view;const unsigned char *vertices=frame->draw->vertices;
-   float px[3]={0},py[3]={0},pz[3]={0};unsigned inside=0;  /* zeroed: unrolled, GCC cannot see inside==3 sets them */
+   const dc_view_vertex *screen=frame->draw->screen;const unsigned char *vertices=frame->draw->vertices;
    ++stats->faces;
-   /* one compare a bound for z (AI-assisted): !(z<near) is z>=near for any z
-    * the second test passes; z<4e6 fails for NaN as z<=4e6 did, and differs
-    * from it only at 4e6 itself, which then takes the clipper path */
-   _Pragma("GCC unroll 3")for(j=0;j<3;++j){const dc_view_vertex *v=&view[shared[j]];
-    if(!(v->z<DC_SCENE_NEAR)&&v->z<4e6f){float inv=1.f/v->z;px[j]=320.f+390.f*v->x*inv;py[j]=260.f-390.f*v->y*inv;pz[j]=inv;
-     inside+=!(px[j]< -1024.f)&&!(px[j]>1664.f)&&!(py[j]< -1024.f)&&!(py[j]>1504.f);}}
-   /* one compare a bound (AI-assisted): !(px<-1024) is px>=-1024 but for a
-    * NaN, and a NaN px or py makes the area NaN, so area==area sends such a
-    * face to the clipper path below, as the >= tests did */
+   /* each corner's screen position and 1/z from prepare (AI-assisted), z 0
+    * unless it was in front and inside the guard band: the same values the
+    * per-corner projection here made */
+   const dc_view_vertex *s0=&screen[shared[0]],*s1=&screen[shared[1]],*s2=&screen[shared[2]];
+   const float px[3]={s0->x,s1->x,s2->x},py[3]={s0->y,s1->y,s2->y},pz[3]={s0->z,s1->z,s2->z};
+   const unsigned inside=(pz[0]>0)+(pz[1]>0)+(pz[2]>0);
+   /* a NaN px or py (the guard band tests pass it) makes the area NaN, so
+    * area==area sends such a face to the clipper path below, as before */
    {const float area=(px[1]-px[0])*(py[2]-py[0])-(py[1]-py[0])*(px[2]-px[0]);
    if(inside==3&&area==area){
     if(area==0||(single&&area<0)){++stats->culled;continue;}
@@ -260,11 +258,12 @@ int dc_render_base_draw_fast(const dc_render_base_bank *bank,const dc_render_bas
     ++stats->triangles;++dc_render_base_fast[0];
     continue;
    }}
-   {const dc_view_vertex *a=&view[shared[0]],*b=&view[shared[1]],*c=&view[shared[2]];
-    if(base_outside(a->x,a->y,a->z)&base_outside(b->x,b->y,b->z)&base_outside(c->x,c->y,c->z)&31u){++stats->culled;++dc_render_base_fast[1];continue;}}
+   const dc_view_vertex a=dc_render_draw_window_view(frame->draw,shared[0]),b=dc_render_draw_window_view(frame->draw,shared[1]),
+                         c=dc_render_draw_window_view(frame->draw,shared[2]);
+    if(base_outside(a.x,a.y,a.z)&base_outside(b.x,b.y,b.z)&base_outside(c.x,c.y,c.z)&31u){++stats->culled;++dc_render_base_fast[1];continue;}
    ++dc_render_base_fast[2];
    {dc_clip_vertex input[3],poly[8];dc_projected_vertex projected[8];int n,fan;unsigned front=0;
-    for(j=0;j<3;++j){const unsigned char *p=vertices+(size_t)shared[j]*DC_RENDER_DRAW_VERTEX_BYTES;dc_view_vertex v=view[shared[j]];
+    for(j=0;j<3;++j){const unsigned char *p=vertices+(size_t)shared[j]*DC_RENDER_DRAW_VERTEX_BYTES;dc_view_vertex v=j==0?a:j==1?b:c;
      if(v.z>=DC_SCENE_NEAR)++front;
      input[j]=(dc_clip_vertex){v.x,v.y,v.z,read_float(p+12),read_float(p+16),read32(p+20)};}
     n=dc_render_clip_viewport(input,poly);

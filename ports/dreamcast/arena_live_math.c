@@ -78,9 +78,9 @@ static int point_matches(const dc_live_pose *p,const float world[3],const float 
 }
 int dc_live_terrain_matches(const dc_live_pose *p,const dc_render_draw_window *w){
  dc_game_camera c;uint32_t i;int off_axis=0;
- if(!w||!w->valid||!w->prepared||!w->vertices||!w->view||w->vertex_count<3||!dc_live_convert(p,0,&c))return 0;
+ if(!w||!w->valid||!w->prepared||!w->vertices||!w->screen||w->vertex_count<3||!dc_live_convert(p,0,&c))return 0;
  for(i=0;i<w->vertex_count;++i){
-  float world[3],actual[3]={w->view[i].x,w->view[i].y,w->view[i].z};
+  const dc_view_vertex view=dc_render_draw_window_view(w,i);float world[3],actual[3]={view.x,view.y,view.z};
   memcpy(world,w->vertices+(size_t)i*DC_RENDER_DRAW_VERTEX_BYTES,12);
   if(!point_matches(p,world,actual))return 0;
   if(fabsf(actual[0])>1||fabsf(actual[1])>1)off_axis=1;
@@ -110,7 +110,7 @@ int dc_live_camera_matches(const dc_live_pose *p,const dc_game_camera *c){
  for(i=0;i<3;++i)if(!dc_live_bounded(c->eye[i],1000000)||
     fabsf(c->eye[i]-p->trans[i]/4096.f)>.0001f||!dc_live_bounded(c->target[i],1000000)||
     fabsf(c->target[i]-(p->trans[i]/4096.f+p->inv[8+i]*c->distance))>.0001f)return 0;
- submitted=(dc_instance_camera){c->target[0],c->target[1],c->target[2],c->yaw,c->pitch,c->distance,80,1};
+ submitted=(dc_instance_camera){c->target[0],c->target[1],c->target[2],c->yaw,c->pitch,c->distance,80,1,0};
  return dc_live_instance_matches(p,&submitted);
 }
 /* Query received by the terrain cache, compared with raw original lanes.

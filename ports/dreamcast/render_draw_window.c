@@ -24,23 +24,23 @@ static int target32(float value) {
 const char *dc_render_draw_window_make(dc_render_draw_window *out,uint32_t face_cap,
     uint32_t vertex_cap,uint32_t remap_cap) {
  dc_render_draw_window made;
- if(!out||out->faces||out->vertices||out->view||out->order||out->remap)return "draw window owned output";
+ if(!out||out->faces||out->vertices||out->screen||out->order||out->remap)return "draw window owned output";
  if(!face_cap||face_cap>65535u||!vertex_cap||vertex_cap>65535u||!remap_cap||remap_cap>65535u)return "draw window capacity";
  memset(&made,0,sizeof made);
  made.face_cap=face_cap;made.vertex_cap=vertex_cap;made.remap_cap=remap_cap;
  made.faces=ALLOC((size_t)face_cap*sizeof(*made.faces));
  made.vertices=ALLOC((size_t)vertex_cap*DC_RENDER_DRAW_VERTEX_BYTES);
- made.view=ALLOC((size_t)vertex_cap*sizeof(*made.view));
+ made.screen=ALLOC((size_t)vertex_cap*sizeof(*made.screen));
  made.order=ALLOC((size_t)face_cap*sizeof(*made.order));
  made.remap=ALLOC((size_t)remap_cap*sizeof(*made.remap));
- if(!made.faces||!made.vertices||!made.view||!made.order||!made.remap) {
+ if(!made.faces||!made.vertices||!made.screen||!made.order||!made.remap) {
   dc_render_draw_window_free(&made);return "draw window allocation";
  }
  *out=made;return NULL;
 }
 void dc_render_draw_window_free(dc_render_draw_window *window) {
  if(!window)return;
- FREE(window->faces);FREE(window->vertices);FREE(window->view);FREE(window->order);FREE(window->remap);
+ FREE(window->faces);FREE(window->vertices);FREE(window->screen);FREE(window->order);FREE(window->remap);
  memset(window,0,sizeof(*window));
 }
 int dc_render_draw_window_prepare(dc_render_draw_window *window,const dc_render_camera *camera) {
@@ -56,10 +56,12 @@ int dc_render_draw_window_prepare(dc_render_draw_window *window,const dc_render_
  m[4]=sp*sy*scale;m[5]=cp*scale;m[6]=-sp*cy*scale;m[7]=0;
  m[8]=-cp*sy*scale;m[9]=sp*scale;m[10]=cp*cy*scale;m[11]=camera->distance*scale;
  point=window->vertices;
+ for(i=0;i<12;++i)window->m[i]=m[i];
+ window->tx=camera->target.x;window->ty=camera->target.y;window->tz=camera->target.z;
  /* the target in locals: the view stores could alias the camera (AI-assisted) */
  const float tx=camera->target.x,ty=camera->target.y,tz=camera->target.z;
  for(i=0;i<window->vertex_count;++i,point+=DC_RENDER_DRAW_VERTEX_BYTES) {
-  float p[3],x,y,z;dc_view_vertex *out=&window->view[i];
+  float p[3],x,y,z,vx,vy,vz,px=0,py=0,pz=0;dc_view_vertex *out=&window->screen[i];
   /* three word loads (AI-assisted): the vertex buffer is malloc'd and its
    * records are 24 bytes, so word aligned; the copy was a memcpy call a
    * vertex under -fno-builtin */
@@ -69,7 +71,12 @@ int dc_render_draw_window_prepare(dc_render_draw_window *window,const dc_render_
    * zero or a zero, add a signed zero to a finite value, which changes no
    * bits unless the sum is itself zero, and then only that zero's sign,
    * which projection and culling ignore. Four operations a vertex fewer. */
-  out->x=m[0]*x+m[2]*z;out->y=m[4]*x+m[5]*y+m[6]*z;out->z=m[8]*x+m[9]*y+m[10]*z+m[11];
+  vx=m[0]*x+m[2]*z;vy=m[4]*x+m[5]*y+m[6]*z;vz=m[8]*x+m[9]*y+m[10]*z+m[11];
+  /* projected here once (AI-assisted), as render_base.c's fast path did for
+   * each face corner: the same tests and arithmetic */
+  if(!(vz<DC_SCENE_NEAR)&&vz<4e6f){const float inv=1.f/vz;px=320.f+390.f*vx*inv;py=260.f-390.f*vy*inv;
+   if(!(px< -1024.f)&&!(px>1664.f)&&!(py< -1024.f)&&!(py>1504.f))pz=inv;}
+  out->x=px;out->y=py;out->z=pz;
  }
  window->prepared=1;return 1;
 }

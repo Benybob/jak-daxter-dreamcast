@@ -77,10 +77,10 @@ int dc_arena_game_write(dc_goal_runtime *rt,uint32_t camera,uint32_t type,const 
  * Checking real off-axis geometry makes a flipped draw orientation observable. */
 int dc_arena_game_terrain_matches(const dc_game_camera_pose *p,const dc_render_draw_window *w){
  dc_game_camera c;uint32_t i;unsigned axis;int off_axis=0;
- if(!w||!w->valid||!w->prepared||!w->vertices||!w->view||w->vertex_count<3||
+ if(!w||!w->valid||!w->prepared||!w->vertices||!w->screen||w->vertex_count<3||
     !dc_arena_game_convert(p,0,&c))return 0;
  for(i=0;i<w->vertex_count;++i){
-  float point[3],delta[3],actual[3]={w->view[i].x,w->view[i].y,w->view[i].z};
+  const dc_view_vertex view=dc_render_draw_window_view(w,i);float point[3],delta[3],actual[3]={view.x,view.y,view.z};
   memcpy(point,w->vertices+(size_t)i*DC_RENDER_DRAW_VERTEX_BYTES,sizeof point);
   for(axis=0;axis<3;++axis){
    if(!bounded(point[axis],1000000.f))return 0;
@@ -254,7 +254,7 @@ static int game_camera(dc_render_camera *rc,dc_instance_camera *ic,dc_render_que
  CHECK(!memcmp(&original,&script,sizeof script),1,"arena game original fields match script");
  CHECK(dc_arena_game_convert(&original,fly_distance,&c),1,"arena game camera converted to world meters");
  *rc=(dc_render_camera){{c.target[0],c.target[1],c.target[2]},c.yaw,c.pitch,c.distance};
- *ic=(dc_instance_camera){c.target[0],c.target[1],c.target[2],c.yaw,c.pitch,c.distance,fly_draw_distance,1};
+ *ic=(dc_instance_camera){c.target[0],c.target[1],c.target[2],c.yaw,c.pitch,c.distance,fly_draw_distance,1,0};
  half=(float)((fly_frames[0].query.x1-fly_frames[0].query.x0)*.5);
  CHECK(bounded(half,128.f) && half>0 && bounded(fly_draw_distance,128.f) && fly_draw_distance>0,1,
        "arena game bounded streaming radius");

@@ -5515,3 +5515,24 @@ alone ~1565), no object missing by eye.
 | sunken | 48.5 | 49.4 (timing path) |
 | robocave | 53.1 | 50.8 |
 | snow | 37.2 | 27.9 |
+
+## Terrain projected once a vertex (exact)
+
+Terrain prepare now projects each shared vertex to screen once (px, py, 1/z,
+z 0 when behind the near plane or outside the guard band) instead of every
+triangle corner redoing the divide. The clip and plane-cull paths recompute the
+view position with the same expressions (`dc_render_draw_window_view`), so the
+results are bit-identical: an in-build check compared 990,669 faces old vs new
+with 0 mismatches. Robocave draw 18.2 -> 17.7 ms (PT 13.7 -> 12.7).
+
+Also fixed the arena builds' missing `sized_distance` initializers.
+
+| Level | was | now |
+|---|---|---|
+| jungle | 47.7 | 47.5 |
+| sunken | 49.4 | 48.5 |
+| robocave | 50.8 | 48.3 |
+| snow | 27.9 | 36.8 (timing path) |
+
+Robocave's 48.3 run took the fast logic path (30.7 ms); on the usual
+path (~32.7) it is ~50.3.
