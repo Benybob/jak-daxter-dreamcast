@@ -5573,3 +5573,37 @@ boot check 438 once .bss grows.
 | sunken | 48.5 | 48.9 |
 | robocave | 48.3 (fast logic path) | 50.8 (usual path, logic 33.2) |
 | snow | 36.8 | 27.8 (timing path) |
+
+## HUD and menu sprites draw (AI-assisted)
+
+The pause menu's frame, button badges, level dots and selector, and the HUD's
+counters, are screen-space particles: group 1 of `*sp-particle-system-2d*`.
+level_sprites.c now draws them, where it used to skip them, with the
+original's HUD matrix (sprite.gc `sprite-add-matrix-data` mode 1). It follows
+OpenGOAL's sprite3_3d.vert, rendermode 2:
+
+- **Centre:** Q = 1/(60 f0), with f0 = -1.9996 perspective[0].x. The centre is
+  (x/60, -(py/px) y/60) plus the hvdf offset: (2048, 2048) for matrix 0, else
+  `*sprite-hvdf-data*` entry `matrix`.
+- **Size:** each scale is max(s Q, min-scale).
+- **Alpha:** alpha is scaled by min(area, 1).
+- **Screen:** GS pixels map to the screen as the text's do. Depth starts at
+  2048, under the text (4096) and over the scene.
+
+The 40 m spawn cull now passes screen-space launch groups
+(`sparticle-launch-group` flags bit 2) straight to the original.
+
+SPRITES.DSK gains the Hud page (the menu frame halves at half size, 64x256 and
+128x256) and four icons from common, for 61 textures and 403 KB of VRAM:
+
+    python make_sprite_textures.py GAME.CGO build/decomp-tex/jak1/textures --out build/level-disc/GEYSER/SPRITES.DSK --page 2 --page 1032 --page-max 1032:256 --extra 463:powercell-icon --extra 463:egg-icon --extra 463:buzzerfly-icon --extra 463:checkpoint
+
+Module loads used to fail with OUT_OF_MEMORY when the KOS heap had no room
+for the 256 KB symbol-table rollback snapshot. That margin broke boot whenever
+the ELF grew about 1.5 KB. A non-temporary load now falls back to the arena:
+the temporary region is widened over 256 KB just under it for the load, which
+needs at least as much again free. The play ELF's boot takes this path once,
+for the vf fixture (`dc_goal_arena_snapshots` = 1).
+
+Still missing: the 3D icons (dma-add-process-drawable-hud) and the background
+dim.

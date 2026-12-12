@@ -2,6 +2,12 @@
 
     python make_sprite_textures.py GAME.CGO TEXTURE_PNGS --out build/level-disc/GEYSER/SPRITES.DSK [--page 2]
 
+The HUD and progress menu add the Hud page (1032, its menu frame at half size)
+and four icons from common (463):
+
+    ... --page 2 --page 1032 --page-max 1032:256 --extra 463:powercell-icon
+        --extra 463:egg-icon --extra 463:buzzerfly-icon --extra 463:checkpoint
+
 The particle system names its textures by texture-id (page, index). This reads
 the retail texture-page objects in GAME.CGO (and any further DGOs given with
 --dgo) for the names in each page, takes each named texture's PNG from the
@@ -57,11 +63,18 @@ def twiddle(x, y, w, h):
     return block * m * m + r
 
 
-def argb4444(image):
+def argb4444(image, limit=None):
+    """limit: the longer side's cap, the aspect kept (the HUD's menu frame);
+    otherwise each side is capped at 128 on its own."""
     from PIL import Image
     w, h = image.size
     side = lambda n: max(8, min(128, 1 << max(0, (n - 1).bit_length())))  # noqa: E731
     tw, th = side(w), side(h)
+    if limit:
+        pow2 = lambda n: max(8, 1 << max(0, (n - 1).bit_length()))  # noqa: E731
+        tw, th = pow2(w), pow2(h)
+        while max(tw, th) > limit:
+            tw, th = max(8, tw // 2), max(8, th // 2)
     if (tw, th) != (w, h):
         image = image.resize((tw, th), Image.LANCZOS)
     px = image.convert('RGBA').load()
@@ -81,19 +94,29 @@ def main():
     ap.add_argument('pngs', type=Path, help='the decompiler texture export (jak1/textures)')
     ap.add_argument('--dgo', type=Path, action='append', default=[])
     ap.add_argument('--page', type=int, action='append', help='texture page ids to pack (default 2, effects)')
+    ap.add_argument('--page-max', action='append', default=[], metavar='PAGE:SIDE',
+                    help="a page's longer-side cap, aspect kept (default: 128 a side)")
+    ap.add_argument('--extra', action='append', default=[], metavar='PAGE:NAME',
+                    help='one more texture from a page not packed whole')
     ap.add_argument('--out', type=Path, required=True)
     a = ap.parse_args()
     if not a.out.resolve().is_relative_to((PORT / 'build').resolve()):
         raise SystemExit('retail-derived output must be under ports/dreamcast/build/')
     pages = page_names([a.game_cgo] + a.dgo)
     entries, blobs = [], []
-    for pid in a.page or [2]:
+    limits = {int(k): int(v) for k, v in (x.split(':') for x in a.page_max)}
+    extra = {}
+    for x in a.extra:
+        k, v = x.split(':', 1)
+        extra.setdefault(int(k), set()).add(v)
+    wanted = [(pid, None) for pid in a.page or [2]] + sorted(extra.items())
+    for pid, only in wanted:
         pname, names = pages[pid]
         for index, name in enumerate(names):
             png = a.pngs / pname / f'{name}.png' if name else None
-            if not png or not png.exists():
+            if not png or not png.exists() or (only is not None and name not in only):
                 continue
-            w, h, data = argb4444(Image.open(png))
+            w, h, data = argb4444(Image.open(png), limits.get(pid))
             entries.append((pid, index, w, h, name))
             blobs.append(data)
     at = (8 + 16 * len(entries) + 31) & ~31

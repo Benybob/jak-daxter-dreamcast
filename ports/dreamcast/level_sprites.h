@@ -24,6 +24,7 @@ typedef struct {
   float sample[12];uint32_t sample_texture,sample_alpha;float sample_view[3],pad2;  /* one drawn particle, for tests */
   uint16_t live[64],shown[64];  /* this frame's valid particles by texture number, and those drawn */
   uint32_t unresolved;  /* frames whose particle arrays did not resolve: no sprites drawn */
+  uint32_t screen_drawn,screen_skipped;  /* group-1 (HUD) sprites drawn; skipped for want of their hvdf entry */
 } dc_level_sprite_metrics_t;
 extern volatile dc_level_sprite_metrics_t dc_level_sprite_metrics;
 

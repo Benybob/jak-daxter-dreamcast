@@ -292,6 +292,8 @@ int dc_goal_load_module_data(dc_goal_runtime *rt,const dc_goal_code_export *func
                               dc_goal_cache_sync sync,void *context,dc_goal_module_result *result) {
   return dc_goal_load_module_temporary(rt,functions,count,data,data_count,NULL,sync,context,result);
 }
+/* loads whose rollback snapshot was taken in the arena, for tests (AI-assisted) */
+volatile uint32_t dc_goal_arena_snapshots;
 int dc_goal_load_module_temporary(dc_goal_runtime *rt,const dc_goal_code_export *functions,uint32_t count,
                                   const dc_goal_data_export *data,uint32_t data_count,const char *temporary,
                                   dc_goal_cache_sync sync,void *context,dc_goal_module_result *result) {
@@ -313,6 +315,11 @@ int dc_goal_load_module_temporary(dc_goal_runtime *rt,const dc_goal_code_export 
   enum {JOURNAL_MAX=8u};
   uint32_t journal_symbol[JOURNAL_MAX],journal_value[JOURNAL_MAX];
   int journal;
+  /* When the KOS heap has no room for the pieces, the arena may: the snapshot
+   * then sits just under the temporary region, which is widened over it for
+   * the load (so nothing the load allocates can reach it) and narrowed after.
+   * Not for a temporary load, which itself takes the temporary region. */
+  uint32_t in_arena=0;
   uint32_t i,j,total_code=0,total_data=0,*data_addresses=NULL;
   if (result) memset(result,0,sizeof(*result));
   if (!rt || !rt->memory || !result || !valid_exports(functions,count) || !valid_data(data,data_count)) {
@@ -348,9 +355,20 @@ int dc_goal_load_module_temporary(dc_goal_runtime *rt,const dc_goal_code_export 
       else memcpy(snapshot[i],table+at,n);
     }
     if (short_of_memory) {
-      for (i=0;i<SNAPSHOT_PIECES;++i) dc_goal_scratch_free(rt,snapshot[i]);
-      dc_goal_scratch_free(rt,data_addresses);
-      rt->error=DC_GOAL_OUT_OF_MEMORY; return 0;
+      enum {NEED=(DC_GOAL_SYMBOL_BYTES+15u)&~15u};
+      for (i=0;i<SNAPSHOT_PIECES;++i) {dc_goal_scratch_free(rt,snapshot[i]);snapshot[i]=NULL;}
+      if (data_count && !data_addresses) { rt->error=DC_GOAL_OUT_OF_MEMORY; return 0; }
+      /* the arena keeps at least as much again free for the load itself */
+      if (temporary || rt->scratch_end || rt->temporary>rt->capacity || rt->used>rt->capacity-rt->temporary ||
+          rt->capacity-rt->temporary-rt->used<2u*NEED) {
+        dc_goal_scratch_free(rt,data_addresses);
+        rt->error=DC_GOAL_OUT_OF_MEMORY; return 0;
+      }
+      rt->temporary+=NEED;in_arena=NEED;
+      {unsigned char *at=rt->memory+(rt->capacity-rt->temporary);
+       memcpy(at,table,DC_GOAL_SYMBOL_BYTES);
+       for (i=0;i<SNAPSHOT_PIECES;++i) snapshot[i]=at+i*SNAPSHOT_PIECE;}
+      ++dc_goal_arena_snapshots;
     }
   }
   /* Publish every code address before resolving mutual function references. */
@@ -434,7 +452,8 @@ int dc_goal_load_module_temporary(dc_goal_runtime *rt,const dc_goal_code_export 
   result->functions=count; result->code_bytes=total_code;
   result->arena_bytes=rt->used-saved.used; result->temporary_bytes=DC_GOAL_SYMBOL_BYTES+data_count*4u;
   result->data_objects=data_count; result->data_bytes=total_data;
-  for (i=0;i<SNAPSHOT_PIECES;++i) dc_goal_scratch_free(rt,snapshot[i]);
+  if (in_arena) rt->temporary-=in_arena;
+  else for (i=0;i<SNAPSHOT_PIECES;++i) dc_goal_scratch_free(rt,snapshot[i]);
   dc_goal_scratch_free(rt,data_addresses); rt->error=DC_GOAL_OK; return 1;
 rollback:
   {
@@ -444,9 +463,9 @@ rollback:
       uint32_t at=i*SNAPSHOT_PIECE,n=DC_GOAL_SYMBOL_BYTES-at<SNAPSHOT_PIECE?DC_GOAL_SYMBOL_BYTES-at:SNAPSHOT_PIECE;
       memcpy(saved.memory+(saved.table-saved.base)+at,snapshot[i],n);
     }
-    *rt=saved; rt->error=error;
+    *rt=saved; rt->error=error;  /* the temporary region as it was */
   }
-  for (i=0;i<SNAPSHOT_PIECES;++i) dc_goal_scratch_free(rt,snapshot[i]);
+  if (!in_arena) for (i=0;i<SNAPSHOT_PIECES;++i) dc_goal_scratch_free(rt,snapshot[i]);
   dc_goal_scratch_free(rt,data_addresses); return 0;
 }
 
