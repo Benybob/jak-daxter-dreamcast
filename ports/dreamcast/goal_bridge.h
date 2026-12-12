@@ -128,6 +128,8 @@ int dc_goal_install_catch_bridge(dc_goal_runtime *,dc_goal_cache_sync,dc_goal_mo
  * extension region (dc_goal_register_extension). Placed count, and their bytes. */
 int dc_goal_place_in_extension(dc_goal_runtime *rt,const char *type_name,uint32_t min_bytes);
 uint32_t dc_goal_extension_placed(uint32_t *bytes);
+int dc_goal_grow_next_global(dc_goal_runtime *rt,const char *type_name,uint32_t extra);
+uint32_t dc_goal_grown_global(uint32_t *extra);
 /* IOP-side DGO loading and the C linker (AI-assisted). Original rpc-call,
  * link-begin and link-resume are bound in every ELF; they forward to these
  * hooks when set. Without a hook rpc-call answers 0 as before (no IOP), and

@@ -511,6 +511,26 @@ int dc_goal_place_in_extension(dc_goal_runtime *rt,const char *type_name,uint32_
   strcpy(placement_type,type_name);placement_min=min_bytes;placed_objects=placed_bytes=0;return 1;
 }
 uint32_t dc_goal_extension_placed(uint32_t *bytes){if(bytes)*bytes=placed_bytes;return placed_objects;}
+/* The next global basic of a named type gets extra bytes past the size its
+ * new method asked for (AI-assisted). The actor heap: *nk-dead-pool* is one
+ * allocation ending in its process heap, followed at once by the kernel's next
+ * globals, so the boot asks for room here and then raises the still empty
+ * heap's top over it (kernel_boot_cases.c). Once only; NULL name clears. */
+static char grow_type[32];static uint32_t grow_extra,grown_object;
+int dc_goal_grow_next_global(dc_goal_runtime *rt,const char *type_name,uint32_t extra){
+  if(!rt || !type_name || !type_name[0] || strlen(type_name)>=sizeof grow_type || !extra || (extra&15u)){
+    if(rt){DC_GOAL_NOTE_SITE(1);rt->error=DC_GOAL_BAD_ARGUMENT;}
+    return 0;
+  }
+  strcpy(grow_type,type_name);grow_extra=extra;grown_object=0;return 1;
+}
+uint32_t dc_goal_grown_global(uint32_t *extra){if(extra)*extra=grown_object?grow_extra:0;return grown_object;}
+static int grow_matches(dc_goal_runtime *rt,uint32_t type){
+  uint32_t symbol;enum dc_goal_error prior=rt->error;
+  if(!grow_type[0] || grown_object)return 0;
+  symbol=dc_goal_find(rt,grow_type);rt->error=prior;
+  return symbol && dc_goal_symbol_value(rt,symbol)==type;
+}
 static uint32_t global_basic_new(dc_goal_runtime *rt,uint32_t type,uint32_t bytes) {
   int configured=dc_goal_process_spans_registered(rt),tracked=0;uint32_t result;
   if(configured<0)return 0;
@@ -527,7 +547,12 @@ static uint32_t global_basic_new(dc_goal_runtime *rt,uint32_t type,uint32_t byte
     ++placed_objects;placed_bytes+=bytes;
     return allocation+4u;
   }
-  result=dc_goal_new_basic(rt,type,bytes);
+  if(grow_matches(rt,type)){
+    if(bytes>UINT32_MAX-grow_extra){(DC_GOAL_NOTE_SITE(1),rt->error=DC_GOAL_BAD_ARGUMENT);return 0;}
+    result=dc_goal_new_basic(rt,type,bytes+grow_extra);
+    if(!result)return 0;
+    grown_object=result;bytes+=grow_extra;
+  } else result=dc_goal_new_basic(rt,type,bytes);
   if(result && tracked && !dc_goal_process_span_note(rt,result,bytes,NULL))return 0;
   return result;
 }
@@ -1718,7 +1743,17 @@ static dc_goal_fiber *import_spawned(dc_goal_runtime *rt,uint32_t thread) {
    * by up to 15 bytes (see reset_and_call). */
   if(kernel_stack_bytes && top>=kernel_stack_base+kernel_stack_bytes && top-(kernel_stack_base+kernel_stack_bytes)<16u){
     base=kernel_stack_base;bytes=kernel_stack_bytes;
-  } else if(!base || (base&15u) || top!=base+32u*1024u)return NULL;
+  } else if(!base || (base&15u) || top!=base+32u*1024u) {
+    /* The pause menu (activate-progress) spawns progress with :stack
+     * *progress-stack-top*, the end of its own #x3800-byte global block
+     * (progress.gc), so its init can spawn the icons' manipy processes on the
+     * scratchpad stack. That block is the menu's stack here too (AI-assisted). */
+    uint32_t menu=dc_goal_find(rt,"*progress-stack*"),menu_base=menu?dc_goal_symbol_value(rt,menu):0;
+    rt->error=prior;
+    if(!menu_base || menu_base==rt->s7 || (menu_base&15u) || top!=menu_base+0x3800u ||
+       !dc_goal_resolve(rt,menu_base,0x3800u)){rt->error=prior;return NULL;}
+    base=menu_base;bytes=0x3800u;
+  }
   if(process<4 || !(p=dc_goal_resolve(rt,process+68,4)))return NULL;
   memcpy(&length,p,4);
   if(length>UINT32_MAX-112u)return NULL;

@@ -128,3 +128,20 @@ replaces both `#cond` branches of an in-file constant and is recorded, and that 
 stale entry is reported. This keeps the original bug from returning silently.
 
 No hardware claims. Everything is verified in Flycast.
+
+## The play ELF's actor heap: 984 KiB + 64 KiB (2026-12-12, AI-assisted)
+
+Pausing in Robot Cave crashed. `*nk-dead-pool*` (the original 984 KiB actor
+heap) held 346 processes with 13 KB free and no gap over 9.5 KB. The progress
+menu's sixth 3D icon (manipy, ~16.5 KB with its 16 KB stack) found no room.
+Its `#f` handle then let `adjust-icons` write -256.0 into the symbol type
+object, and later code lookups failed as BAD_MODULE.
+
+The play ELF (`jak-dc-level-play.elf`, `DC_LEVEL_PLAY`) now gives that heap
+64 KiB more. `dc_goal_grow_next_global` (goal_bridge.c) adds the bytes to the
+next global `dead-pool-heap`'s allocation. The boot checks that the heap is
+still the empty original 984 KiB and raises its top over the extra room.
+Robot Cave's lowest arena room went from 735,520 to 669,984 bytes.
+
+The other ELFs keep 984 KiB. The Jak-player builds lend part of the arena
+during boot, and the extra 64 KiB does not fit before GAME.CGO's checks end.

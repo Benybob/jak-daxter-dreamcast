@@ -53,6 +53,7 @@ LUA = r'''
 local OUT=OUTDIR
 local BACKEND,METRICS,GOTO,TRACE=BACKEND_ADDR,METRICS_ADDR,GOTO_ADDR,TRACE_ADDR
 local WALK=WALK_POINT
+local PRESSES=PRESS_LIST
 local function rf(a) return string.unpack('<f',string.pack('<I4',flycast.memory.read32(a))) end
 local GOAL,GOTOF,STOPF,STALL=GOAL_NAME,GOTO_FRAME,STOP_FRAME,STALL_VBLANKS
 local DUMPS=DUMP_LIST
@@ -112,6 +113,9 @@ local function vblank()
     flycast.memory.write8(GOTO+#GOAL,0); flycast.memory.write8(GOTO,GOAL:byte(1))
   end
   for _,n in ipairs(SHOTS) do if f>=n and not shot[n] then shot[n]=true; capture('shot-'..n) end end
+  for _,p in ipairs(PRESSES) do
+    if f>=p[1] and f<p[1]+p[3] and not p.down then p.down=true; flycast.input.pressButtons(1,p[2]) end
+    if f>=p[1]+p[3] and p.down and not p.up then p.up=true; flycast.input.releaseButtons(1,p[2]) end end
   if f>=STOPF then flycast.input.pressButtons(1,END_CHORD) end
 end
 -- --walk: steer Jak toward a point (game units / 4096) with the stick, jumping
@@ -273,6 +277,8 @@ def main():
                         help="capture what Flycast plays to sdlaudio.raw (SDL's disk driver: 16-bit stereo 44.1 kHz)")
     parser.add_argument('--poke', nargs=2, action='append', default=[], metavar=('SYMBOL[:OFFSET]', 'VALUE'),
                         help='write a 32-bit word once the game counts frames')
+    parser.add_argument('--press', action='append', default=[], metavar='FRAME:BUTTONS[:FRAMES]',
+                        help='hold flycast buttons (Start 8, A 4, B 2, X 1024, Y 512, D-pad up 16, down 32) from game frame FRAME, 4 frames by default')
     parser.add_argument('--dump', nargs=2, action='append', default=[], metavar=('SYMBOL', 'BYTES'))
     parser.add_argument('--time-from', type=int, default=0,
                         help='draw frame where dc_level_frame_timing starts; prints its report')
@@ -324,6 +330,7 @@ def main():
            .replace('GOTO_ADDR', str(table['dc_level_goto'][0]))
            .replace('TRACE_ADDR', str(table['dc_level_target_trace'][0]))
            .replace('WALK_POINT', '{%s}' % args.walk if args.walk else 'nil')
+           .replace('PRESS_LIST', '{' + ','.join('{%d,%d,%d}' % tuple(int(v, 0) for v in (p.split(':') + ['4'])[:3]) for p in args.press) + '}')
            .replace('GOAL_NAME', json.dumps(args.goal)).replace('GOTO_FRAME', str(args.goto_frame))
            .replace('STOP_FRAME', str(args.stop_frame)).replace('STALL_VBLANKS', str(args.stall))
            .replace('END_CHORD', str(END_CHORD))

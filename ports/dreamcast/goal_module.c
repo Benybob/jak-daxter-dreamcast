@@ -304,6 +304,15 @@ int dc_goal_load_module_temporary(dc_goal_runtime *rt,const dc_goal_code_export 
    * 4 KiB one after the C collide-shape-prim-mesh method 12. */
   enum {SNAPSHOT_PIECE=2048u,SNAPSHOT_PIECES=(DC_GOAL_SYMBOL_BYTES+SNAPSHOT_PIECE-1u)/SNAPSHOT_PIECE};
   unsigned char *snapshot[SNAPSHOT_PIECES];
+  /* A module of a few functions with no data and no relocations (the native
+   * installs' 12-byte stubs) changes the table only by interning its names
+   * and setting their values. Its names are interned first, outside the
+   * transaction (an interned name a failed load leaves is harmless), and a
+   * rollback restores just those values: no 256 KiB copy, which once a level
+   * is loaded the KOS heap may not have (AI-assisted). */
+  enum {JOURNAL_MAX=8u};
+  uint32_t journal_symbol[JOURNAL_MAX],journal_value[JOURNAL_MAX];
+  int journal;
   uint32_t i,j,total_code=0,total_data=0,*data_addresses=NULL;
   if (result) memset(result,0,sizeof(*result));
   if (!rt || !rt->memory || !result || !valid_exports(functions,count) || !valid_data(data,data_count)) {
@@ -321,9 +330,16 @@ int dc_goal_load_module_temporary(dc_goal_runtime *rt,const dc_goal_code_export 
      (!rt->code_registry_head)!=(rt->code_registry_count==0)) {
     rt->error=DC_GOAL_BAD_MODULE;return 0;
   }
+  journal=!data_count && !temporary && count<=JOURNAL_MAX;
+  for (i=0;journal && i<count;++i) journal=!functions[i].relocation_count;
+  for (i=0;journal && i<count;++i) {
+    if (!(journal_symbol[i]=dc_goal_intern(rt,functions[i].name))) return 0;
+    journal_value[i]=dc_goal_symbol_value(rt,journal_symbol[i]);
+    if (rt->error!=DC_GOAL_OK) return 0;
+  }
   saved=*rt;
   memset(snapshot,0,sizeof snapshot);
-  {
+  if (!journal) {
     const unsigned char *table=dc_goal_resolve(rt,rt->table,DC_GOAL_SYMBOL_BYTES);
     int short_of_memory=data_count && !(data_addresses=dc_goal_scratch(rt,data_count*4u,0));
     for (i=0;i<SNAPSHOT_PIECES && !short_of_memory;++i) {
@@ -423,7 +439,8 @@ int dc_goal_load_module_temporary(dc_goal_runtime *rt,const dc_goal_code_export 
 rollback:
   {
     enum dc_goal_error error=rt->error==DC_GOAL_OK?DC_GOAL_BAD_MODULE:rt->error;
-    for (i=0;i<SNAPSHOT_PIECES;++i) {
+    if (journal) for (i=count;i-->0;) memcpy(saved.memory+(journal_symbol[i]-saved.base),&journal_value[i],4);
+    else for (i=0;i<SNAPSHOT_PIECES;++i) {
       uint32_t at=i*SNAPSHOT_PIECE,n=DC_GOAL_SYMBOL_BYTES-at<SNAPSHOT_PIECE?DC_GOAL_SYMBOL_BYTES-at:SNAPSHOT_PIECE;
       memcpy(saved.memory+(saved.table-saved.base)+at,snapshot[i],n);
     }

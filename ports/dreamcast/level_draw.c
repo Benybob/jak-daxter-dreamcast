@@ -31,6 +31,7 @@
 #include "level_prefetch.h"
 #include "level_ocean.h"
 #include "level_sprites.h"
+#include "level_hud.h"
 /* Room above the staged caps. Caps measured on a ring of sixteen targets need a
  * wide allowance; caps swept over the whole staged rectangle (FLY_SWEPT, from
  * make_level_render_assets.py --area) are already the level's maxima on an 8 m
@@ -163,11 +164,13 @@ static uint32_t profile_goal(const dc_goal_runtime *rt,uint32_t pc){
 }
 static dc_goal_runtime *profile_rt;
 static void profile_stop(dc_goal_runtime *rt){
- static uint32_t at_goal[PROFILE_SLOTS];static uint16_t slot_of[PROFILE_SLOTS];
- unsigned n=0,i,j;uint32_t record=rt->code_registry_head,walked;enum dc_goal_error prior=rt->error;
+ /* the sort's 12 KB from the heap at the run's end, not the ELF's: without
+  * them GOAL samples stay unnamed */
+ uint32_t *at_goal=malloc(PROFILE_SLOTS*6u);uint16_t *slot_of=at_goal?(uint16_t *)(void *)(at_goal+PROFILE_SLOTS):NULL;
+ unsigned n=0,i,j;uint32_t record=at_goal?rt->code_registry_head:0,walked;enum dc_goal_error prior=rt->error;
  timer_stop(TMU1);timer_disable_ints(TMU1);
  /* the GOAL buckets, by address */
- for(i=0;i<PROFILE_SLOTS;++i){uint32_t g;
+ for(i=0;at_goal && i<PROFILE_SLOTS;++i){uint32_t g;
   if(!dc_level_profile_pcs.key[i] || (dc_level_profile_pcs.key[i]>>31) || !(g=profile_goal(rt,dc_level_profile_pcs.key[i]<<5)))continue;
   for(j=n;j && at_goal[j-1]>g;--j){at_goal[j]=at_goal[j-1];slot_of[j]=slot_of[j-1];}
   at_goal[j]=g;slot_of[j]=(uint16_t)i;++n;
@@ -195,6 +198,7 @@ static void profile_stop(dc_goal_runtime *rt){
   record=r[3];
  }
  for(i=0;i<n;++i)dc_level_profile.unnamed+=dc_level_profile_pcs.count[slot_of[i]];
+ free(at_goal);
  /* what is left in the table is native code (and unnamed GOAL buckets, now 0) */
  rt->error=prior;
  dc_level_profile.state=2;
@@ -352,7 +356,8 @@ static int initialize(void){
   snprintf(path,sizeof path,"%s/MODELS.DSK",root);
   CHECK(dc_level_models_open(path),1,"level draw model bundle opens from the disc");
   /* particle textures are the game's, not a level's: opened once */
-  if(!sprites_opened){snprintf(path,sizeof path,"%s/SPRITES.DSK",root);dc_level_sprites_open(path);sprites_opened=1;}}  /* particles; a disc without it draws none */
+  if(!sprites_opened){snprintf(path,sizeof path,"%s/SPRITES.DSK",root);dc_level_sprites_open(path);
+   dc_level_hud_open("/cd/FONTS.DSK");sprites_opened=1;}}  /* the font is the game's: at the disc's root */  /* particles; a disc without it draws none */
  dc_level_heap_mark_load(root+4,dc_level_draw_metrics.frames);  /* past "/cd/" */
  ready=1;return 1;
 }
@@ -494,7 +499,7 @@ static int draw_frame(dc_goal_runtime *rt){
    if(lists[i]==PVR_LIST_OP_POLY){unsigned k;for(k=0;k<4;++k)dc_level_frame_timing.lods[k]+=inst.lod_instances[k];}dc_level_frame_timing.triangles[i]+=inst.triangles-t0;}
   {uint64_t m0=timer_us_gettime64();uint32_t us;
    ok&=dc_level_models_draw(rt,&ic,lists[i]);
-   if(lists[i]==PVR_LIST_TR_POLY)ok&=dc_level_sprites_draw(rt,&ic);
+   if(lists[i]==PVR_LIST_TR_POLY)ok&=dc_level_sprites_draw(rt,&ic)&dc_level_hud_draw(rt);
    us=(uint32_t)(timer_us_gettime64()-m0);dc_level_frame_timing.sum_us[13]+=us;
    if(us>dc_level_frame_timing.max_us[13])dc_level_frame_timing.max_us[13]=us;}
   ok&=pvr_list_finish()==0;

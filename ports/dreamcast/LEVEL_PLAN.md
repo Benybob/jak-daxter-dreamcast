@@ -5536,3 +5536,40 @@ Also fixed the arena builds' missing `sized_distance` initializers.
 
 Robocave's 48.3 run took the fast logic path (30.7 ms); on the usual
 path (~32.7) it is ~50.3.
+
+## Pause menu runs; HUD and menu text draw (AI-assisted)
+
+Start in a level used to crash (BAD_MODULE), at HEAD as well. There were two
+causes:
+
+- **The actor heap was full.** See MEMORY_BUDGET.md: the play ELF's actor heap
+  is now 64 KiB larger.
+- **The menu process never ran.** The progress process runs on its own stack
+  (`*progress-stack*`, #x3800 bytes). The fiber import only accepted the
+  scratchpad stack or the kernel stack, so the menu sat in waiting-to-run with
+  no state. `import_spawned` (goal_bridge.c) now accepts that block.
+
+Text is drawn by the original `draw-string` (mips2c, built for SH-4). level_hud.c
+records its GS packets and draws the glyphs on the PVR, in the translucent list,
+with the game's font. The font textures come from the decompiler's texture
+export:
+
+    python make_font_textures.py TEXTURE_PNGS --out build/level-disc/GEYSER/FONTS.DSK
+
+In Robot Cave with the menu open, the counters, level name, options and
+completion text draw. Still missing: the menu frame (screen-space particles),
+the 3D icons and the background dim. A Robot Cave run with Start pressed at
+frame 300 (`level_trip.py --press 300:8`) drew up to 74 glyphs a frame, at
+0.42 ms of draw time.
+
+Module loads of stub-only objects (no data, no relocations, at most 8
+functions) now journal the symbols they set, instead of copying the whole
+256 KB symbol table for rollback. That copy no longer fits in the KOS heap at
+boot check 438 once .bss grows.
+
+| Level | was | now |
+|---|---|---|
+| jungle | 47.5 | 47.6 |
+| sunken | 48.5 | 48.9 |
+| robocave | 48.3 (fast logic path) | 50.8 (usual path, logic 33.2) |
+| snow | 36.8 | 27.8 (timing path) |

@@ -47,7 +47,10 @@ HOT_FLAGS = ['-O2', '-fno-tree-loop-distribute-patterns']
 # ocean's renderer, text, textures); GAME.CGO's lookups of their functions get
 # the stub that fails explicitly if one is ever called. About 420 KiB of code.
 LEVEL_FILES = ('collide_cache', 'collide_edge_grab', 'collide_mesh', 'ripple', 'collide_func', 'collide_probe',
-               'joint', 'ocean_vu0', 'sparticle', 'sparticle_launcher', 'time_of_day')
+               'joint', 'ocean_vu0', 'sparticle', 'sparticle_launcher', 'time_of_day', 'draw_string')
+# Text for the HUD and menus (level_hud.c reads what it writes): called a few
+# dozen times a frame, so it stays at -Os, 13.5 KiB, not the level's -O2.
+LEVEL_SMALL_FILES = ('draw_string',)
 # The level's library is a third of the full one, so all of it builds at -O2 with
 # GCC's inlining limits raised: the accessors of ExecutionContext inline into the
 # translated functions instead of being called once per MIPS instruction.
@@ -347,7 +350,7 @@ def main():
     objects = []
     for source in sources + [port / 'mips2c_dc.cpp']:
         obj = out / (source.stem + '.o')
-        result = subprocess.run([str(args.gxx), *flags, *(LEVEL_FLAGS if args.level else HOT_FLAGS if source.stem in HOT_FILES else []), '-c', str(source), '-o', str(obj)],
+        result = subprocess.run([str(args.gxx), *flags, *(([] if source.stem in LEVEL_SMALL_FILES else LEVEL_FLAGS) if args.level else HOT_FLAGS if source.stem in HOT_FILES else []), '-c', str(source), '-o', str(obj)],
                                 capture_output=True, text=True)
         if result.returncode:
             sys.exit(f'{source.name} failed:\n' + '\n'.join(result.stderr.splitlines()[:20]))

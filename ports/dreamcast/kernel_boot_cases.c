@@ -141,6 +141,7 @@ static void method_set_depth(dc_goal_runtime *rt,int32_t delta){
   dc_goal_set_symbol(rt,symbol,dc_goal_symbol_value(rt,symbol)+(uint32_t)delta);
   rt->error=prior;  /* intern resets the error; the load's result stays */
 }
+enum {ACTOR_HEAP_EXTRA=64u*1024u};
 static uint32_t word(dc_goal_runtime *rt,uint32_t p,unsigned off){uint32_t v=0;const void *q=dc_goal_resolve(rt,p+off,4);if(q)memcpy(&v,q,4);return v;}
 static uint32_t typed(dc_goal_runtime *rt,const char *global,const char *type_name){
   uint32_t value=entry(rt,global),type=entry(rt,type_name);
@@ -176,6 +177,12 @@ uint32_t dc_kernel_boot_cases(void *memory,uint32_t capacity,dc_runtime_check ch
   STEP(dc_goal_install_pc_services(&rt,sync_code,&r),"PC-port services with desktop's no-display answers");
   CHECK(dc_goal_set_symbol(&rt,dc_goal_intern(&rt,"*debug-segment*"),rt.s7),1,"no debug segment, as a non-debug kernel");
   dc_goal_format_capture_clear();before=rt.used;
+  /* The actor heap, 64 KiB over the original 984 KiB (MEMORY_BUDGET.md): in
+   * Robot Cave the pause menu's sixth icon found 13 KB free and no 16.5 KB
+   * gap, and its #f handle took adjust-icons' -256.0 into the symbol type. */
+#ifdef DC_LEVEL_PLAY  /* only the play ELF has the room and the pause menu */
+  CHECK(dc_goal_grow_next_global(&rt,"dead-pool-heap",ACTOR_HEAP_EXTRA),1,"the actor heap's allocation is asked 64 KiB more");
+#endif
   method_set_depth(&rt,1);
 #ifdef DC_KERNEL_DGO
   /* Native counterpart of the C++ kernel's load_and_link_dgo("KERNEL.CGO"). */
@@ -232,6 +239,19 @@ uint32_t dc_kernel_boot_cases(void *memory,uint32_t capacity,dc_runtime_check ch
   CHECK(typed(&rt,"*camera-master-dead-pool*","dead-pool"),1,"camera-master process pool");
   CHECK(typed(&rt,"*nk-dead-pool*","dead-pool-heap"),1,"shared actor process heap");
   CHECK(entry(&rt,"*default-dead-pool*"),entry(&rt,"*nk-dead-pool*"),"default pool is the actor heap");
+  /* dead-pool-heap: kheap (base, top, current, top-base: the first top) at +60,
+   * alive-list next at +84 */
+#ifdef DC_LEVEL_PLAY
+  {uint32_t pool=entry(&rt,"*nk-dead-pool*"),extra=0,top;unsigned char *heap;
+   CHECK(dc_goal_grown_global(&extra)==pool && extra==ACTOR_HEAP_EXTRA,1,"the actor heap's allocation took the extra room");
+   top=word(&rt,pool,64);
+   CHECK(top-word(&rt,pool,60),984u*1024u,"the original 984 KiB actor heap");
+   CHECK(word(&rt,pool,72),top,"its top is its first top");
+   CHECK(word(&rt,pool,84),rt.s7,"it is still empty");
+   heap=dc_goal_resolve(&rt,pool+60,16);top+=extra;
+   if(heap){memcpy(heap+4,&top,4);memcpy(heap+12,&top,4);}
+   CHECK(word(&rt,pool,64)-word(&rt,pool,60),984u*1024u+ACTOR_HEAP_EXTRA,"its top is raised over the extra room");}
+#endif
   CHECK(entry(&rt,"*debug-dead-pool*")==0 || entry(&rt,"*debug-dead-pool*")==rt.s7,1,"no debug pool without a debug segment");
   CHECK(dc_goal_type_of(&rt,entry(&rt,"*dead-pool-list*")),rt.pair_type,"original dead-pool list");
   CHECK(typed(&rt,"*active-pool*","process-tree"),1,"original active process tree");
@@ -257,7 +277,7 @@ uint32_t dc_kernel_boot_cases(void *memory,uint32_t capacity,dc_runtime_check ch
     /* The PC port's mips2c functions built for SH-4 (build_mips2c.py): every
      * registration links, and GAME.CGO's lookups of them get native functions. */
 #ifdef DC_LEVEL_LOGIC
-    CHECK(dc_mips2c_install(&rt),39,"the 39 functions of the level's 11 mips2c files link natively");
+    CHECK(dc_mips2c_install(&rt),40,"the 40 functions of the level's 12 mips2c files link natively");
 #else
     CHECK(dc_mips2c_install(&rt),94,"the 94 functions of the 24 built mips2c files link natively");
 #endif
@@ -298,7 +318,7 @@ uint32_t dc_kernel_boot_cases(void *memory,uint32_t capacity,dc_runtime_check ch
        rt.error=DC_GOAL_OK;}
 #ifdef DC_LEVEL_LOGIC
       /* the rest get the stub that fails explicitly if a frame ever calls one */
-      CHECK(dc_goal_mips2c_native(),39,"GAME.CGO's lookups of the level's mips2c functions return native code");
+      CHECK(dc_goal_mips2c_native(),40,"GAME.CGO's lookups of the level's mips2c functions return native code");
 #else
       CHECK(dc_goal_mips2c_native(),76,"all 76 of GAME.CGO's mips2c lookups return native code");
 #endif
@@ -547,6 +567,9 @@ uint32_t dc_kernel_boot_cases(void *memory,uint32_t capacity,dc_runtime_check ch
         CHECK(particles && dc_goal_symbol_value(&rt,particles)!=rt.s7,1,"original particle enable found, on");}
        {extern int dc_level_sprites_install(dc_goal_runtime *,dc_goal_cache_sync);
         CHECK(dc_level_sprites_install(&rt,sync_code),1,"particle textures are recorded for the sprite pass");}
+       /* HUD and menu text: the original draw-string's packets, drawn by level_hud.c */
+       {extern int dc_level_hud_install(dc_goal_runtime *,dc_goal_cache_sync);
+        CHECK(dc_level_hud_install(&rt,sync_code),1,"draw-string's text is recorded for the HUD pass");}
 #endif
        before=word(&rt,entry(&rt,"*display*"),REAL_INTEGRAL_FRAMES);
 #ifdef DC_LEVEL_LOGIC  /* the level ELF */
