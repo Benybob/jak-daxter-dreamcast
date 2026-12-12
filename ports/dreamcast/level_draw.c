@@ -499,7 +499,7 @@ static int draw_frame(dc_goal_runtime *rt){
    if(lists[i]==PVR_LIST_OP_POLY){unsigned k;for(k=0;k<4;++k)dc_level_frame_timing.lods[k]+=inst.lod_instances[k];}dc_level_frame_timing.triangles[i]+=inst.triangles-t0;}
   {uint64_t m0=timer_us_gettime64();uint32_t us;
    ok&=dc_level_models_draw(rt,&ic,lists[i]);
-   if(lists[i]==PVR_LIST_TR_POLY)ok&=dc_level_sprites_draw(rt,&ic)&dc_level_hud_draw(rt);
+   if(lists[i]==PVR_LIST_TR_POLY)ok&=dc_level_sprites_draw(rt,&ic)&dc_level_hud_draw(rt)&dc_level_fade_draw(rt);
    us=(uint32_t)(timer_us_gettime64()-m0);dc_level_frame_timing.sum_us[13]+=us;
    if(us>dc_level_frame_timing.max_us[13])dc_level_frame_timing.max_us[13]=us;}
   ok&=pvr_list_finish()==0;

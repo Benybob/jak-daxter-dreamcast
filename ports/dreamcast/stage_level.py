@@ -46,7 +46,8 @@ LEVELS = {
     'FIN': ('finalboss', 'finalboss', False), 'TIT': ('title', 'title', False), 'INT': ('intro', 'intro', False),
 }
 PLAYER = ['eichar', 'sidekick']  # Jak and Daxter, in every level's bundle
-COMMON = ['crate-wood', 'crate-steel', 'crate-iron', 'money', 'fuel-cell', 'buzzer']
+COMMON = ['crate-wood', 'crate-steel', 'crate-iron', 'money', 'fuel-cell', 'buzzer',
+          'fuelcell-naked']  # the HUD's and progress menu's power cell icon
 # The game's seams, in level_logic.c's seams[] order: the seam of (a, b) is
 # <A><B>.DGO by their nicknames (slice_level.py A B).
 SEAMS = [('BEA', 'VI1'), ('CIT', 'FIN'), ('CIT', 'LAV'), ('DAR', 'MAI'), ('FIC', 'VI1'), ('FIC', 'VI2'),

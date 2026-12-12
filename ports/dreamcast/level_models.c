@@ -46,7 +46,9 @@ typedef struct {
  uint32_t geometry_bytes;
 } model;
 /* mult: the draw control's color-mult (r, g, b, a), 256 for 1.0; tinted when it is not all ones. */
-typedef struct {uint32_t proc;unsigned model;int target,drawn;uint16_t mult[4];int tinted;} kept;
+/* hud: drawn by dma-add-process-drawable-hud (a HUD or progress menu icon),
+ * its joints through hud_view instead of the world camera */
+typedef struct {uint32_t proc;unsigned model;int target,drawn;uint16_t mult[4];int tinted,hud;} kept;
 
 static FILE *bundle;
 static model models[MAX_MODELS];
@@ -425,6 +427,34 @@ static int is_drawable_type(dc_goal_runtime *rt,uint32_t type,uint32_t ancestor)
   drawable_memo[slot].generation=dc_goal_type_generation;drawable_memo[slot].answer=(uint32_t)answer;}
  return answer;
 }
+/* HUD icons (AI-assisted). dma-add-process-drawable-hud draws a model through
+ * draw-bones-hud, whose bone calculation (bncfl01) uses the identity matrix as
+ * the camera: the joints' own transforms are camera space, the root at the
+ * icon's screen offset (hud.gc draw-icons: x - 256, y - screen-sy) and depth
+ * (progress.gc: 0.5 m). Merc then projects with the math camera (merc.gc low
+ * memory, merc2.vert): GS x = 2048 + X px pfog0 / w, y = 2048 + Y py pfog0 / w,
+ * w = Z p2w + p3w. The rows here give that position through this file's own
+ * projection (320 + 390 x / z, 260 - 390 y / z) with GS mapped to the screen
+ * as level_sprites.c's HUD sprites (x 1.25, y 480/224 about 1936): depth s Z
+ * view units, s = HUD_DEPTH, in front of all but the nearest scenery (the
+ * near plane is 0.05). False when the math camera gives no usable values. */
+#define HUD_DEPTH 0.25f
+static float hud_view[10];
+static int hud_view_make(dc_goal_runtime *rt){
+ uint32_t mc=named(rt,"*math-camera*");const float *pr;float px,py,p2w,p3w,fog,kx,ky;
+ if(!ptr(rt,mc) || !(pr=dc_goal_resolve(rt,mc+156u,64u)))return 0;  /* perspective at +160 */
+ px=pr[0];py=pr[5];p2w=pr[11];p3w=pr[15];fog=rdf_(rt,mc+828u);  /* pfog0 at +832 */
+ if(!dc_float_finite(px) || !dc_float_finite(py) || !dc_float_finite(p2w) || !dc_float_finite(fog) ||
+    p2w==0.f || p3w!=0.f)return 0;
+ kx=px*fog/p2w*1.25f;ky=py*fog/p2w*(480.f/224.f);
+ memset(hud_view,0,sizeof hud_view);
+ hud_view[0]=HUD_DEPTH*kx/390.f;
+ hud_view[4]=-HUD_DEPTH*ky/390.f;hud_view[5]=HUD_DEPTH*20.f/390.f;
+ hud_view[8]=HUD_DEPTH;
+ return dc_float_finite(hud_view[0]) && dc_float_finite(hud_view[4]);
+}
+static uint32_t hud_func_symbol;
+volatile uint32_t dc_level_model_hud_drawn,dc_level_model_hud_seen;
 int dc_level_models_frame(dc_goal_runtime *rt,const dc_instance_camera *cam){
  enum dc_goal_error prior=rt->error;
  uint32_t stack[WALK_DEPTH],pd=named(rt,"process-drawable"),dc=named(rt,"draw-control"),root=named(rt,"*active-pool*");
@@ -433,6 +463,9 @@ int dc_level_models_frame(dc_goal_runtime *rt,const dc_instance_camera *cam){
  dc_level_model_metrics.last_missing=0;
  if(!pd || !dc || !ptr(rt,root) || !model_count){rt->error=prior;return 1;}
  dc_instance_view(cam,b);
+ if(!hud_func_symbol)hud_func_symbol=dc_goal_find(rt,"dma-add-process-drawable-hud");
+ const uint32_t hud_func=hud_func_symbol?dc_goal_symbol_value(rt,hud_func_symbol):0;
+ const int hud_ok=hud_func && hud_view_make(rt);
  stack[depth++]=root;
  while(depth && visits<WALK_NODES){
   uint32_t node=stack[--depth],next,draw,mgeo;int index;
@@ -454,6 +487,20 @@ int dc_level_models_frame(dc_goal_runtime *rt,const dc_instance_camera *cam){
   index=find_model(rt,mgeo);
   if(index==-2){++missing;continue;}
   if(index<0)continue;
+  if(hud_func && rd(rt,draw+16u)==hud_func){  /* dma-add-func at +20 */
+   model *m=&models[index];unsigned k;
+   ++dc_level_model_hud_seen;
+   if(!hud_ok || kept_count>=MAX_KEPT)continue;
+   m->last_used=dc_level_model_metrics.frames;
+   if(!m->state && !load(m) && evict_idle(m)){m->state=0;load(m);}
+   if(m->state<=0)continue;
+   kept *kp=&frame_kept[kept_count++];
+   *kp=(kept){node,(unsigned)index,0,0,{256,256,256,256},0,1};
+   {const float *cm=dc_goal_resolve(rt,draw+140u,16);
+    for(k=0;cm && k<4u;++k){float f=cm[k];if(!(f>=0)){f=0;}if(f>2.f){f=2.f;}
+     kp->mult[k]=(uint16_t)(f*256.f+.5f);if(kp->mult[k]!=256u)kp->tinted=1;}}
+   continue;
+  }
   row=rows++;
   {const float *o=dc_goal_resolve(rt,draw+108u,12);float w[3],c[3],dx,dz;model *m=&models[index];
    if(!o || !dc_float_finite(o[0]) || !dc_float_finite(o[1]) || !dc_float_finite(o[2]))continue;
@@ -482,7 +529,7 @@ int dc_level_models_frame(dc_goal_runtime *rt,const dc_instance_camera *cam){
   }
   if(kept_count<MAX_KEPT){
    const float *cm=dc_goal_resolve(rt,draw+140u,16);kept *kp=&frame_kept[kept_count++];unsigned k;
-   *kp=(kept){node,(unsigned)index,node==target,0,{256,256,256,256},0};
+   *kp=(kept){node,(unsigned)index,node==target,0,{256,256,256,256},0,0};
    for(k=0;cm && k<4u;++k){float f=cm[k];
     if(!(f>=0)){f=0;}
     if(f>2.f){f=2.f;}
@@ -654,7 +701,8 @@ int dc_level_models_draw(dc_goal_runtime *rt,const dc_instance_camera *cam,int l
   if(!(m->lists&(1u<<li)))continue;
   if(kp!=skinned){
    skinned=NULL;
-   if(!joints(rt,m,kp->proc,b,cam)){++dc_level_model_metrics.joint_misses;continue;}
+   {static const dc_instance_camera origin={0};
+    if(!(kp->hud?joints(rt,m,kp->proc,hud_view,&origin):joints(rt,m,kp->proc,b,cam))){++dc_level_model_metrics.joint_misses;continue;}}
    skinned=kp;
    /* its vertices' flags cleared only for a model just skinned: Jak, drawn
     * last in the opaque list and first in punch-through, keeps the positions
@@ -671,6 +719,7 @@ int dc_level_models_draw(dc_goal_runtime *rt,const dc_instance_camera *cam,int l
    dc_level_model_metrics.skinned_verts+=m->verts;
   }
   start=(uint32_t)timer_us_gettime64();
+  if(!kp->drawn && kp->hud)++dc_level_model_hud_drawn;
   if(!kp->drawn){kp->drawn=1;++dc_level_model_metrics.drawn;if(kp->target)frame_jak=1;else frame_actor=1;
    if(!strcmp(m->name,SIDEKICK_MODEL))frame_daxter=1;}
   for(i=0;i<m->batch_count;++i){

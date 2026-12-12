@@ -30,4 +30,7 @@ int dc_level_hud_install(dc_goal_runtime *rt,dc_goal_cache_sync sync);
 int dc_level_hud_open(const char *path);
 /* This frame's text, in the translucent list (it is open), over everything. */
 int dc_level_hud_draw(dc_goal_runtime *rt);
+/* The screen fade (settings.gc bg-a, the PS2's PCRTC merge) as a full-screen
+ * quad over everything, in the translucent list; nothing when there is none. */
+int dc_level_fade_draw(dc_goal_runtime *rt);
 #endif

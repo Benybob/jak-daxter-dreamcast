@@ -290,6 +290,45 @@ def flatten_blob(blob):
     return bytes(out)
 
 
+def append(path, glbs, limit):
+    """An existing bundle with more models added (AI-assisted): a model it
+    already has is replaced. Past LIMIT models, its last lower LODs (-lod1,
+    -lod2: optional, the runtime keeps the LOD it has) are dropped to make room."""
+    data = path.read_bytes()
+    _, version, count, _ = struct.unpack_from('<4s3I', data, 0)
+    if version != 2:
+        raise SystemExit(f'{path}: version {version}, append needs 2')
+    blobs = []
+    for e in range(count):
+        name, offset, size, _, reserved = struct.unpack_from('<64s4I', data, 16+80*e)
+        blobs.append([name.rstrip(bytes(1)).decode(), data[offset:offset+size], reserved])
+    for glb in glbs:
+        blob, _ = model(glb)
+        old = [b for b in blobs if b[0] == glb.stem]
+        if old:
+            old[0][1] = blob
+        else:
+            blobs.append([glb.stem, blob, 0])
+    added = {g.stem for g in glbs}
+    while len(blobs) > limit:
+        lower = [i for i, b in enumerate(blobs) if b[0][-5:] in ('-lod1', '-lod2') and b[0] not in added]
+        if not lower:
+            raise SystemExit(f'{path}: {len(blobs)} models, no lower LOD left to drop for the limit {limit}')
+        print(f'{path}: dropped {blobs[lower[-1]][0]}')
+        del blobs[lower[-1]]
+    header = bytearray(struct.pack('<4s3I', b'DSKB', 2, len(blobs), 0))
+    offset = (len(header)+80*len(blobs)+31) & ~31
+    entries = bytearray()
+    body = bytearray()
+    for name, blob, reserved in blobs:
+        entries += struct.pack('<64s4I', name.encode(), offset+len(body), len(blob), zlib.crc32(blob), reserved)
+        body += blob
+        body += bytes((-len(body)) % 32)
+    out = header+entries
+    out += bytes(offset-len(out))
+    path.write_bytes(bytes(out+body))
+
+
 def flatten(path):
     """An existing bundle with its flat one-colour grid models merged (flatten_blob), rewritten."""
     data = path.read_bytes()
@@ -478,7 +517,12 @@ def main():
     parser.add_argument('--restrip', type=Path, nargs='+', help='put existing bundles in strip order, in place')
     parser.add_argument('--group', type=Path, nargs='+', help="group existing bundles' vertices by skin, in place")
     parser.add_argument('--flatten', type=Path, nargs='+', help='merge flat one-colour grid models of existing bundles, in place')
+    parser.add_argument('--append', type=Path, help='add the GLB models to this existing bundle, in place')
+    parser.add_argument('--limit', type=int, default=80, help="the runtime's model cap (level_models.c MAX_MODELS)")
     args = parser.parse_args()
+    if args.append:
+        append(args.append, args.glb, args.limit)
+        return
     if args.flatten:
         for path in args.flatten:
             flatten(path)

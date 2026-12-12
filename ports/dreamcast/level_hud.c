@@ -151,3 +151,35 @@ int dc_level_hud_draw(dc_goal_runtime *rt){
   rt->error=prior;
   return 1;
 }
+
+/* The screen fade (AI-assisted). settings.gc writes the PCRTC's merge alpha,
+ * pmode alp = 255 (1 - a) with a = bg-a-force when it is not zero, else bg-a,
+ * over the background colour (bg-r, g, b): the PS2's video output shows
+ * alp of the frame and the rest of that colour, text and HUD included (the
+ * blackout of loads, deaths and warps). Here a full-screen quad of that colour
+ * at alpha a, deeper in front than any text (4096 up) or sprite (2048 up).
+ * setting-control: current (setting-data) at +16, bg-r +96, bg-a +108,
+ * bg-a-force +116; less the basic's type word. */
+volatile uint32_t dc_level_fade_frames,dc_level_fade_last;
+int dc_level_fade_draw(dc_goal_runtime *rt){
+  static uint32_t symbol;static pvr_poly_hdr_t hdr;static int compiled;
+  uint32_t sc;const float *f;float a,r,g,b;
+  if(!symbol)symbol=dc_goal_find(rt,"*setting-control*");
+  sc=symbol?dc_goal_symbol_value(rt,symbol):0;
+  if(!sc || sc==rt->s7 || (sc&3u) || !(f=dc_goal_resolve(rt,sc+12u+96u,24u)))return 1;
+  r=f[0];g=f[1];b=f[2];a=f[5]!=0.f?f[5]:f[3];
+  if(!(a>1.f/512.f))return 1;  /* also NaN */
+  if(a>1.f)a=1.f;
+  r=r>0.f?(r<1.f?r:1.f):0.f;g=g>0.f?(g<1.f?g:1.f):0.f;b=b>0.f?(b<1.f?b:1.f):0.f;
+  if(!compiled){pvr_poly_cxt_t cxt;
+    pvr_poly_cxt_col(&cxt,PVR_LIST_TR_POLY);
+    cxt.gen.culling=PVR_CULLING_NONE;cxt.depth.write=PVR_DEPTHWRITE_DISABLE;cxt.depth.comparison=PVR_DEPTHCMP_ALWAYS;
+    pvr_poly_compile(&hdr,&cxt);compiled=1;}
+  {static const float xy[4][2]={{0,0},{640,0},{0,480},{640,480}};unsigned j;
+   uint32_t argb=(uint32_t)(a*255.f+.5f)<<24|(uint32_t)(r*255.f+.5f)<<16|(uint32_t)(g*255.f+.5f)<<8|(uint32_t)(b*255.f+.5f);
+   pvr_prim(&hdr,sizeof hdr);
+   for(j=0;j<4;++j){pvr_vertex_t v={j==3?PVR_CMD_VERTEX_EOL:PVR_CMD_VERTEX,xy[j][0],xy[j][1],65536.f,0,0,argb,0};pvr_prim(&v,sizeof v);}
+   dc_level_fade_last=argb;}
+  ++dc_level_fade_frames;
+  return 1;
+}

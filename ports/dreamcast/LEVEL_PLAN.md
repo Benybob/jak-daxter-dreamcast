@@ -5607,3 +5607,43 @@ for the vf fixture (`dc_goal_arena_snapshots` = 1).
 
 Still missing: the 3D icons (dma-add-process-drawable-hud) and the background
 dim.
+
+## HUD 3D icons and the screen fade (AI-assisted)
+
+HUD and progress-menu icons (orbs, scout flies, the power cell) are manipys
+whose draw-control's dma-add-func is `dma-add-process-drawable-hud`. Its
+`draw-bones-hud` computes the bones with the identity matrix as the camera
+(bone-calc flag bncfl01), so the joints are already camera space: the root sits
+at the icon's screen offset (hud.gc draw-icons: x - 256, y - screen-sy) at a
+depth such as 0.5 m (progress.gc). Merc then projects with the math camera
+(merc.gc low memory, merc2.vert):
+
+    GS x = 2048 + X px pfog0 / w,  GS y = 2048 + Y py pfog0 / w,  w = Z p2w (+ p3w, zero)
+
+level_models.c recognises those draw-controls, keeps them out of the world
+culls and LOD swaps, and skins them through view rows built from those values,
+so the file's own projection (320 + 390 x / z, 260 - 390 y / z) lands them where
+the GS mapping of the HUD sprites (x 1.25, y 480/224 about 1936) would. Their
+depth is 0.25 Z view units, in front of everything but scenery nearer than
+about 0.12 (the near plane is 0.05). Only the walk's was-drawn and hidden
+tests apply. Robocave with the menu open (`--press 300:8 --shot 400`): 518 icon
+draws, the orb and scout-fly icons in place beside the square and triangle
+badges.
+
+Every level's MODELS.DSK gained `fuelcell-naked-lod0`
+(`make_skin_models.py GLB --append BUNDLE`, which drops the last lower LOD
+past the runtime's 80-model cap; Citadel lost `citb-arm-b-lod1`).
+stage_level.py's COMMON list names it for future stagings. The decompiler's
+export of that model is one quad (`fuel-cell-inside`) with every position at
+zero, so it draws nothing yet. The cell itself is the `hud-powercell`
+particle, drawn additively, which comes out pale over bright fog.
+
+The fade: settings.gc writes the PCRTC merge alpha, alp = 255 (1 - a) with
+a = bg-a-force, else bg-a, over bg-r/g/b. On the PS2 that blends the whole output
+(HUD and text included) towards that colour: the blackouts of loads, deaths and
+warps. `dc_level_fade_draw` (level_hud.c) draws a full-screen quad of that
+colour at alpha a in the translucent list, deeper in front than any text or
+sprite. Robocave's start fades for 19 frames.
+
+Still missing from the menu: the power cell's inner quad (a decompiler export
+problem) and VMU save/load.
