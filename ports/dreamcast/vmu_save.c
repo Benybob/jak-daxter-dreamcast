@@ -212,22 +212,41 @@ static int load_slot(maple_device_t *dev){
   free(buf);
   return r;
 }
+/* The worker's stack use: the free part is filled at the start and scanned at
+ * the end. dc_vmu_stack: most bytes used by any card operation, stack size. */
+volatile uint32_t dc_vmu_stack[2];
+static void stack_fill(void){
+  kthread_t *t=thd_get_current();uint8_t *base=t->stack,*sp=(uint8_t *)__builtin_frame_address(0)-512;
+  if(base && sp>base)memset(base,0xa5,(size_t)(sp-base));
+}
+static void stack_scan(void){
+  kthread_t *t=thd_get_current();const uint8_t *base=t->stack,*q=base;uint32_t used;
+  if(!base)return;
+  while(q<base+t->stack_size && *q==0xa5)++q;
+  used=(uint32_t)(base+t->stack_size-q);
+  if(used>dc_vmu_stack[0])dc_vmu_stack[0]=used;
+  dc_vmu_stack[1]=(uint32_t)t->stack_size;
+}
 static void *worker(void *unused){
   const uint64_t t0=timer_ms_gettime64();maple_device_t *dev=card_dev;int r=MC_OK;
   (void)unused;
+  stack_fill();
   switch(op){
     case OP_SCAN:scan(dev);card.known=1;++dc_vmu_stats[0];break;
     case OP_SAVE:r=dev?save_slot(dev):MC_NO_CARD;++dc_vmu_stats[1];break;
     case OP_LOAD:r=dev?load_slot(dev):MC_NO_CARD;++dc_vmu_stats[2];break;
   }
   dc_vmu_stats[7]=(uint32_t)(timer_ms_gettime64()-t0);
+  stack_scan();
   if(op!=OP_SCAN){result=r;dc_vmu_stats[3]=(uint32_t)r;}
   op=OP_NONE;worker_busy=0;
   return NULL;
 }
+/* 8 KB: a scan, save and load together used at most 2,280 bytes
+ * (dc_vmu_stack), and the stack is part of the KOS heap a save borrows. */
 static void start_worker(void){
   kthread_attr_t attr;
-  memset(&attr,0,sizeof attr);attr.create_detached=true;attr.stack_size=16384;attr.label="vmu";
+  memset(&attr,0,sizeof attr);attr.create_detached=true;attr.stack_size=8192;attr.label="vmu";
   worker_busy=1;
   if(!thd_create_ex(&attr,worker,NULL)){worker_busy=0;if(op!=OP_SCAN){result=MC_INTERNAL_ERROR;}op=OP_NONE;}
 }

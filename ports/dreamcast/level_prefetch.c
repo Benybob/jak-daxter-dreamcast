@@ -14,6 +14,10 @@
 uint32_t dc_level_heap_free(void);  /* level_models.c */
 
 enum {SLOTS=24,PATH_BYTES=64,BUDGET=160*1024,STALE_FRAMES=240};
+/* How long the draw waits for a read in progress before it opens the file
+ * itself (AI-assisted): in the level suite the reader once stopped after it
+ * took a slot and the draw waited on it for good. */
+enum {TAKE_WAIT_MS=500};
 /* Staging is optional (a file not staged is read when it is opened), so it
  * leaves the KOS heap this much free, above the models' floor (96 KiB): it
  * held 148 KB with 41 KB free in Sandover, and models were refused. */
@@ -86,7 +90,7 @@ void dc_level_prefetch_request(const char *path){
  mutex_unlock(&lock);
 }
 int dc_level_prefetch_take(const char *path,unsigned char **data,uint32_t *bytes){
- unsigned i;
+ unsigned i;uint64_t give_up=0;
  if(!reader||!path)return 0;
  for(;;){
   int wait=0;
@@ -102,6 +106,9 @@ int dc_level_prefetch_take(const char *path,unsigned char **data,uint32_t *bytes
   }
   mutex_unlock(&lock);
   if(!wait){++dc_level_prefetch.missed;return 0;}
+  /* The slot stays the reader's: a late read is staged and goes stale. */
+  if(!give_up)give_up=timer_ms_gettime64()+TAKE_WAIT_MS;
+  else if(timer_ms_gettime64()>=give_up){++dc_level_prefetch.abandoned;return 0;}
   ++dc_level_prefetch.waited;thd_sleep(1);
  }
 }

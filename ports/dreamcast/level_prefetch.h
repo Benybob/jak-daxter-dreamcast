@@ -5,9 +5,10 @@
 /* requested: files queued; staged: read whole; taken: opened from memory;
  * missed: opened from the disc (not asked for, or not begun); waited: 1 ms
  * waits for a read in progress; dropped: too big or over the budget; stale:
- * staged and not opened or asked for again in 240 frames.
- * --dump dc_level_prefetch 28 */
-typedef struct {uint32_t requested,staged,taken,missed,waited,dropped,stale;} dc_level_prefetch_counts;
+ * staged and not opened or asked for again in 240 frames; abandoned: reads
+ * waited on for TAKE_WAIT_MS and then opened from the disc instead.
+ * --dump dc_level_prefetch 32 */
+typedef struct {uint32_t requested,staged,taken,missed,waited,dropped,stale,abandoned;} dc_level_prefetch_counts;
 extern volatile dc_level_prefetch_counts dc_level_prefetch;
 /* Once a draw frame: ages the staged files. */
 void dc_level_prefetch_frame(void);

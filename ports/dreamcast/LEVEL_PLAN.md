@@ -5646,4 +5646,84 @@ colour at alpha a in the translucent list, deeper in front than any text or
 sprite. Robocave's start fades for 19 frames.
 
 Still missing from the menu: the power cell's inner quad (a decompiler export
-problem) and VMU save/load.
+problem). VMU save/load: see the next section.
+
+## Saving and loading from the pause menu (AI-assisted)
+
+The pause menu's Save Game and Load Game pages now work through the VMU
+backend (vmu_save.c). Tested on the play ELF (vmm3): open the menu, save to
+slot 1, change state, load slot 1, with 14338/14338 checks. The totals page
+reads /100 cells, /2000 orbs and /112 flies.
+
+Menu text. The pages asked for text ids missing from the retail
+0COMMON.TXT and printed "UNKNOWN ID". make_game_text.py rebuilds the retail
+file from its 629 lines, byte-identical (the script checks the round trip
+before it writes), then adds 229 en-US lines that the PC menus use and
+rewords 11 memory-card lines to say VMU. 29488 bytes become 38512. The
+output goes on the disc as TEXT/0COMMON.TXT and is never committed: it is
+built from the retail file.
+
+Game counts. The totals came from `*game-counts*`, which is set by
+GAMECNT.DGO, and the port never loaded that file, so the totals were
+garbage. stage_common_art.py copies GAMECNT.DGO to the disc, and
+load_common_art (level_player.c) loads it and calls the relocate method of
+game-count-info (method 7), which sets `*game-counts*`.
+
+VMU worker stack. With the stack cut from 16 KB to 8 KB, a scan, a save and
+a load together used at most 2,280 bytes (dc_vmu_stack measures this). A save
+or load borrows about 20 KB of KOS heap for a moment: vmufs's internals
+(about 7.7 KB), the 3 KB file and the worker. KOS low water over the vmm3
+run went from 83.9 K to 91.7 K at frame 810.
+
+Read-ahead wait bound. The full dc text in the level suite (jak-dc-level.elf)
+hung at display frame 29 every time. Retail text, the rewording alone, the
+added lines alone and each half of the rewording all passed, and the full
+text passed on a build with one extra probe. So the hang depended on layout,
+not on the text. A RAM dump at the hang showed the read-ahead slot for
+'/cd/GEYSER/sectors/-81_66.drx' still READING with nothing held: requested 4,
+staged 2, taken 2, waited 6100. The reader thread had stopped after claiming
+the slot (somewhere in fs_open, fs_total, mallinfo or memalign), and
+dc_level_prefetch_take waited on it forever. The root cause is not found.
+
+dc_level_prefetch_take now waits at most TAKE_WAIT_MS = 500 ms for a read in
+progress. After that it counts `abandoned` and returns 0, and the draw opens
+the file itself (the same path as a miss). The slot stays the reader's, so a
+late read is staged and later dropped as stale. With the bound the suite
+passed, but the layout moved and the stall did not recur (waited 0,
+abandoned 0). A temporary 3 s sleep after claiming a slot exercised the bound:
+PASS 2800, abandoned 1, waited 55. On real hardware a 500 ms hitch beats a
+frozen game, but if the stall is in the KOS CD or malloc path, other callers
+may still be exposed.
+
+Gate (final_run65, play and level ELFs with the dc text on the disc):
+kernel 90/532, arena, jak and level PASS (2800). Robocave checks 7258/7258;
+its shot diff against rc63 is the same timing-noise box as rc64's.
+
+| level | frame ms (run63) | frame ms (run65) | low water (run65) |
+|---|---|---|---|
+| beach | 19.1 | 19.1 | 111312 |
+| jungle | 47.5 | 47.6 | 102152 |
+| misty | 34.6 | 34.6 | 110688 |
+| firecanyon | 19.2 | 19.2 | 111312 |
+| village2 | 36.8 | 36.8 | 111312 |
+| sunken | 48.8 | 49.0 | 111096 |
+| swamp | 24.2 | 24.2 | 111312 |
+| rolling | 18.4 | 18.4 | 111312 |
+| ogre | 21.1 | 21.1 | 111312 |
+| village3 | 39.6 | 39.4 | 111312 |
+| snow | 29.8 | 27.0 | 105008 |
+| robocave | 48.8 | 50.8 | 111312 |
+| lavatube | 21.8 | 21.9 | 111312 |
+| citadel | 41.2 | 41.1 | 111312 |
+| finalboss | 18.5 | 18.5 | 108904 |
+
+Low water is about 770 bytes lower everywhere: the GAMECNT data and the
+larger text file.
+Robocave's 2 ms (logic 31.3 to 33.4 ms) is not a cost of this code. The
+committed HEAD ELF takes 48.8 ms with neither new disc file and 50.8 ms with
+either one: retail text plus GAMECNT.DGO, which that ELF never opens, or the
+dc text without GAMECNT. Both change the disc's file layout, hence CD read
+timing, hence which frames the game clock takes (as in Snow). The shot
+against rc63 differs in the same way. Real hardware has its own CD timing, so
+this row says nothing about the console. Still, Robocave sits at 19.7 fps in
+Flycast, just under the 20 fps target, and has little margin.

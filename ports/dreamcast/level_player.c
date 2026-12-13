@@ -112,6 +112,20 @@ static void load_common_art(dc_goal_runtime *rt,uint32_t level){
     else{++dc_level_common_art.failed;rt->error=DC_GOAL_OK;}
     fclose(f);
   }
+  /* GAME.CGO's data object game-cnt (stage_common_art.py): its original
+   * relocate sets *game-counts* (the orbs and flies of each level), which the
+   * progress menu's totals and the completion percent read. */
+  {dc_goal_art_result r;uint32_t root=0,type=named(rt,"game-count-info"),fn=type?dc_goal_get_method(rt,type,7):0;
+   FILE *f=fopen("/cd/GAMECNT.DGO","rb");
+   if(!f)++dc_level_common_art.missing;
+   else{
+     if(fn && dc_goal_load_v4_single(rt,f,"GAMECNT.DGO","game-cnt","game-count-info",&root,&r) && word(rt,root-4)==type){
+       typedef uint64_t (*relocate_fn)(uint64_t,uint64_t);
+       ((relocate_fn)(uintptr_t)fn)(root,0);
+       if(rt->error==DC_GOAL_OK && named(rt,"*game-counts*")==root)++dc_level_common_art.loaded;else ++dc_level_common_art.failed;
+     }else ++dc_level_common_art.failed;
+     rt->error=DC_GOAL_OK;fclose(f);
+   }}
 }
 int dc_level_player(dc_goal_runtime *rt){
   typedef uint64_t (*two_fn)(uint64_t,uint64_t);
