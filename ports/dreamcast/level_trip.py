@@ -293,6 +293,8 @@ def main():
     parser.add_argument('--gdi-folder', type=Path, default=HERE / 'build/play-gdi',
                         help='the boot GDI folder (--gdi builds it there); another lets two runs proceed side by side')
     parser.add_argument('--timeout', type=float, default=900)
+    parser.add_argument('--image', default='',
+                        help="boot this instead of the GDI: a .cue or .cdi, or a drive letter such as D: (Flycast reads the disc through libcdio)")
     args = parser.parse_args()
 
     gdi = args.gdi_folder.resolve() / 'jak-arena.gdi'
@@ -355,7 +357,7 @@ def main():
     command = [str(exe), '-config', 'config:UseReios=yes', *flycast_profile.config(),
                '-config', 'config:Debug.SerialConsoleEnabled=no', '-config', 'config:LuaFileName=trip.lua',
                *(['-config', 'config:rend.EmulateFramebuffer=yes'] if args.shot else []),
-               '-config', 'audio:backend=' + ('sdl2' if args.audio else 'null'), '-config', 'log:LogToFile=yes', str(gdi)]
+               '-config', 'audio:backend=' + ('sdl2' if args.audio else 'null'), '-config', 'log:LogToFile=yes', args.image or str(gdi)]
     env = dict(os.environ, SDL_AUDIODRIVER='disk', SDL_AUDIO_DRIVER='disk') if args.audio else None
     # SDL's disk driver at its own real-time pace: with SDL_DISKAUDIODELAY=0 it
     # writes as fast as it can, 26 GB in one 7-minute run.
