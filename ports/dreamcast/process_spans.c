@@ -10,6 +10,9 @@ static dc_goal_process_span *registered_rows;
 static uint32_t registered_capacity,registered_owner;
 static dc_goal_process_span_hooks registered_hooks;
 static uint64_t next_generation;
+/* Counts the changes that can end or alter a row (AI-assisted): a witness
+ * that passed dc_goal_process_span_check still passes while it is unchanged. */
+uint32_t dc_goal_span_epoch=1;
 static uintptr_t address(const void *p){
  uintptr_t v=(uintptr_t)p;
 #ifdef __DREAMCAST__
@@ -65,6 +68,7 @@ static uint32_t lower_bound(uint32_t process){
  return lo;
 }
 static void drop(uint32_t at){
+ ++dc_goal_span_epoch;
  memmove(registered_rows+at,registered_rows+at+1,(size_t)(active->count-at-1)*sizeof *registered_rows);
  --active->count;memset(registered_rows+active->count,0,sizeof *registered_rows);
 }
@@ -84,7 +88,7 @@ int dc_goal_process_spans_init(dc_goal_process_spans *table,dc_goal_runtime *r,
  if(!copy.owner)return (DC_GOAL_NOTE_SITE(5),fail(r,DC_GOAL_BAD_ARGUMENT));
 #endif
  if(copy.owner){owner=copy.owner();if(!owner)return (DC_GOAL_NOTE_SITE(5),fail(r,DC_GOAL_BAD_ARGUMENT));}
- memset(table,0,sizeof *table);memset(rows,0,bytes);
+ memset(table,0,sizeof *table);memset(rows,0,bytes);++dc_goal_span_epoch;
  table->magic=SPANS_MAGIC;table->runtime=r;table->rows=rows;table->capacity=cap;table->owner=owner;table->hooks=copy;
  active=table;registered_runtime=r;registered_rows=rows;registered_capacity=cap;registered_owner=owner;registered_hooks=copy;
  return 1;
@@ -129,7 +133,7 @@ int dc_goal_process_span_note(dc_goal_runtime *r,uint32_t process,uint32_t bytes
   dc_goal_span_overlap_note(r,process,bytes,prev,registered_rows[at-1].bytes);
   dc_arena_jak_player_note_shrink(r,prev,registered_rows[at-1].bytes);
   if(length!=0xffffffffu&&length<=UINT32_MAX-112u&&length+112u<=process-prev&&next_generation!=UINT64_MAX){
-   registered_rows[at-1].bytes=length+112u;registered_rows[at-1].generation=++next_generation;
+   registered_rows[at-1].bytes=length+112u;registered_rows[at-1].generation=++next_generation;++dc_goal_span_epoch;
    ++dc_goal_span_overlap_probe.followed;
   }
  }
@@ -175,7 +179,7 @@ int dc_goal_process_span_retire(dc_goal_runtime *r,const dc_goal_process_span *w
  if(!witness||state(r)!=1)return (DC_GOAL_NOTE_SITE(5),fail(r,DC_GOAL_BAD_ARGUMENT));
  copy=*witness;
  if(!registered_hooks.quiescent(r)||!dc_goal_process_span_check(r,&copy))return (DC_GOAL_NOTE_SITE(5),fail(r,DC_GOAL_BAD_ARGUMENT));
- at=lower_bound(copy.process);
+ at=lower_bound(copy.process);++dc_goal_span_epoch;
  memmove(registered_rows+at,registered_rows+at+1,(size_t)(active->count-at-1)*sizeof *registered_rows);
  --active->count;memset(registered_rows+active->count,0,sizeof *registered_rows);return 1;
 }
@@ -187,7 +191,7 @@ int dc_goal_process_span_shrink(dc_goal_runtime *r,const dc_goal_process_span *w
  if(!dc_goal_process_span_check(r,&copy)||bytes<112||bytes>copy.bytes||next_generation==UINT64_MAX)
   return (DC_GOAL_NOTE_SITE(5),fail(r,DC_GOAL_BAD_ARGUMENT));
  at=lower_bound(copy.process);
- registered_rows[at].bytes=bytes;registered_rows[at].generation=++next_generation;
+ registered_rows[at].bytes=bytes;registered_rows[at].generation=++next_generation;++dc_goal_span_epoch;
  if(out)*out=registered_rows[at];
  return 1;
 }
@@ -195,7 +199,7 @@ int dc_goal_process_spans_detach(dc_goal_runtime *r){
  dc_goal_process_spans *table;dc_goal_process_span *rows;size_t bytes;
  int s=state(r);if(s==0)return 1;if(s<0)return 0;
  if(!registered_hooks.quiescent(r))return (DC_GOAL_NOTE_SITE(5),fail(r,DC_GOAL_BAD_ARGUMENT));
- table=active;rows=registered_rows;bytes=(size_t)registered_capacity*sizeof *rows;
+ table=active;rows=registered_rows;bytes=(size_t)registered_capacity*sizeof *rows;++dc_goal_span_epoch;
  active=NULL;registered_runtime=NULL;registered_rows=NULL;registered_capacity=registered_owner=0;
  memset(&registered_hooks,0,sizeof registered_hooks);memset(rows,0,bytes);memset(table,0,sizeof *table);return 1;
 }

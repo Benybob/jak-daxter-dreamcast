@@ -38,14 +38,25 @@ static int view_ok(const dc_goal_fiber *f) {
   f->image.stack_base==f->stack_base && f->image.stack_bytes==f->stack_bytes;
 }
 static int ownership_ok(const dc_goal_fiber *f) {
- int configured=dc_goal_process_spans_registered(f->runtime);
+ int configured;
+#ifdef DC_LEAN_RUNTIME
+ /* The play build (AI-assisted): checked since the last change that can end
+  * a row. Each check was a binary search of about 370 rows, one or more
+  * for every resume and hook. */
+ if(f->ownership_epoch==dc_goal_span_epoch)return 1;
+#endif
+ configured=dc_goal_process_spans_registered(f->runtime);
  if(configured<0)return 0;
  if(!f->ownership.generation && configured==0)return 1;
  if(!f->ownership.generation || configured!=1 || f->ownership.process!=f->process || f->ownership.bytes!=f->reservation){
   if(f->runtime->error==DC_GOAL_OK)f->runtime->error=DC_GOAL_BAD_ARGUMENT;
   return 0;
  }
- return dc_goal_process_span_check(f->runtime,&f->ownership);
+ if(!dc_goal_process_span_check(f->runtime,&f->ownership))return 0;
+#ifdef DC_LEAN_RUNTIME
+ ((dc_goal_fiber *)(uintptr_t)f)->ownership_epoch=dc_goal_span_epoch;
+#endif
+ return 1;
 }
 static int main_receipt_ok(const dc_goal_fiber *f) {
  uint32_t pid;const void *p;
@@ -151,6 +162,29 @@ int dc_goal_fiber_clear(dc_goal_fiber *f) {
  memset(f,0,sizeof *f);return 1;
 }
 dc_goal_fiber *dc_goal_fiber_current(void) {return current;}
+#if defined(DC_LEAN_RUNTIME) && defined(__DREAMCAST__)
+int dc_goal_fiber_init_hook(dc_goal_fiber *f,const dc_goal_fiber *main,uint32_t entry) {
+ struct dc_goal_native_regs *regs;
+ if(current || !f || f==main || main->magic!=FIBER_MAGIC || !view_ok(main) ||
+    (main->phase!=DC_FIBER_SUSPENDED && main->phase!=DC_FIBER_NEW))return 0;
+ f->runtime=main->runtime;f->process=main->process;f->reservation=main->reservation;f->thread=main->thread;
+ f->stack_base=main->stack_base;f->stack_bytes=main->stack_bytes;f->entry=entry;
+ f->root_expected_sp=0;f->root_live=0;f->value=0;f->resume_value=0;f->argument_count=0;
+ f->image=main->image;f->image.image_sp=0;f->image.image_bytes=0;f->image.saved=0;
+ f->peak_requested_image_bytes=0;f->platform_owner=main->platform_owner;f->native_irq_state=0;
+ f->main_import_self=0;f->main_import_pid=0;f->restart_pending=0;f->dead_on_return=0;
+ f->ownership=main->ownership;f->ownership_epoch=main->ownership_epoch;
+ /* a boot loads r8 to r14 and fr12 to fr15, which it does not read: zero, as
+  * init leaves them */
+ regs=&f->native_thread;*regs=(struct dc_goal_native_regs){0};
+ regs->sp=f->stack_base+f->stack_bytes;regs->pr=PC(dc_goal_context_boot_raw);
+ f->magic=FIBER_MAGIC;f->phase=DC_FIBER_NEW;return 1;
+}
+void dc_goal_fiber_end_hook(dc_goal_fiber *f) {
+ if(current==f)return;
+ f->magic=0;f->phase=DC_FIBER_EMPTY;f->runtime=NULL;f->image.valid=0;f->root_live=0;
+}
+#endif
 int dc_goal_fiber_ownership_check(const dc_goal_fiber *f,dc_goal_runtime *rt) {
  if(!rt || !f || !storage_ok(rt,f,sizeof *f) || f->magic!=FIBER_MAGIC || f->runtime!=rt)return bad(rt);
  return ownership_ok(f);

@@ -840,7 +840,7 @@ play_kernel_cases.o: kernel_boot_cases.c $(wildcard *.h)
 	$(KOS_CC) $(KOS_CFLAGS) $(CFLAGS) -DDC_KERNEL_DGO -DDC_LEVEL_LOGIC -DDC_ARENA_COEXIST -DDC_LEVEL_PLAY -I. -c kernel_boot_cases.c -o $@
 play_player.o: level_player.c $(wildcard *.h)
 	$(KOS_CC) $(KOS_CFLAGS) $(CFLAGS) -DDC_ARENA_JAK_PLAYER -DDC_LEVEL_PLAY -I. -c $< -o $@
-jak-dc-level-play.elf: kernel_boot_main.o play_kernel_cases.o res_native.o kernel_vf_fixture.o goal_dgo.o goal_dgo_zst.o level_romdisk_stage.o level_coexist.o level_draw.o level_prefetch.o level_ocean.o level_sprites.o level_hud.o level_models.o arena_slab.o arena_live_math.o arena_fly_instance_cells.o arena_fly_render_base.o arena_fly_render_block_cache.o arena_fly_render_indexed.o arena_fly_render_draw_window.o arena_fly_render_gpu.o arena_fly_render_cache.o arena_fly_render_package.o arena_fly_sector_inflate_stored.o render_world_view_scalar.o render_world_view_gate.o render_frustum.o instance_pass.o level_logic.o level_dgo_rpc.o level_str.o level_sound.o level_sfx.o level_music.o play_player.o level_goal_art.o play_goal_bridge.o play_process_spans.o level_goal_pad.o vmu_save.o play_goal_fiber.o play_goal_thread_stack.o play_pp_scope.o play_goal_runtime.o $(ZSTD_OBJS) build/kernel-dgo-romdisk.o $(filter-out goal_bridge.o process_spans.o goal_pad.o goal_fiber.o goal_thread_stack.o pp_scope.o goal_runtime.o,$(KERNEL_BOOT_LIBS)) build/mips2c-level/libdcmips2c.a
+jak-dc-level-play.elf: kernel_boot_main.o play_kernel_cases.o res_native.o kernel_vf_fixture.o goal_dgo.o goal_dgo_zst.o level_romdisk_stage.o level_coexist.o level_draw.o level_prefetch.o level_ocean.o level_sprites.o level_hud.o level_models.o arena_slab.o arena_live_math.o arena_fly_instance_cells.o arena_fly_render_base.o arena_fly_render_block_cache.o arena_fly_render_indexed.o arena_fly_render_draw_window.o arena_fly_render_gpu.o arena_fly_render_cache.o arena_fly_render_package.o arena_fly_sector_inflate_stored.o render_world_view_scalar.o render_world_view_gate.o render_frustum.o instance_pass.o level_logic.o level_dgo_rpc.o level_str.o level_sound.o level_sfx.o level_music.o play_player.o level_goal_art.o play_goal_bridge.o play_process_spans.o level_goal_pad.o vmu_save.o play_goal_fiber.o play_goal_thread_stack.o play_pp_scope.o play_goal_runtime.o play_goal_stack_call.o $(ZSTD_OBJS) build/kernel-dgo-romdisk.o $(filter-out goal_stack_call.o goal_bridge.o process_spans.o goal_pad.o goal_fiber.o goal_thread_stack.o pp_scope.o goal_runtime.o,$(KERNEL_BOOT_LIBS)) build/mips2c-level/libdcmips2c.a
 	kos-c++ -o $@ $^ -Wl,--section-start=.dc_stage=0x8cb00000 -Wl,--wrap=cdrom_read_toc -lm
 # VMU saves for the play ELF (AI-assisted).
 vmu_save.o: vmu_save.c goal_module.h goal_runtime.h
@@ -904,6 +904,8 @@ play_goal_thread_stack.o: goal_thread_stack.c $(wildcard *.h)
 play_goal_bridge.o: goal_bridge.c $(wildcard *.h)
 	$(KOS_CC) $(KOS_CFLAGS) $(CFLAGS) -DDC_ARENA_JAK_PLAYER -DDC_ARENA_COEXIST -DDC_LEAN_RUNTIME -I. -c $< -o $@
 play_goal_runtime.o: goal_runtime.c $(wildcard *.h)
+	$(KOS_CC) $(KOS_CFLAGS) $(CFLAGS) -DDC_LEAN_RUNTIME -I. -c $< -o $@
+play_goal_stack_call.o: goal_stack_call.c $(wildcard *.h)
 	$(KOS_CC) $(KOS_CFLAGS) $(CFLAGS) -DDC_LEAN_RUNTIME -I. -c $< -o $@
 play_pp_scope.o: pp_scope.c $(wildcard *.h)
 	$(KOS_CC) $(KOS_CFLAGS) $(CFLAGS) -DDC_LEAN_RUNTIME -I. -c $< -o $@

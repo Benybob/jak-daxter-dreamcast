@@ -86,8 +86,8 @@ static unsigned char *context_fields(dc_goal_runtime *rt,uint32_t context) {
   uint32_t type,symbol;
   dc_goal_type_fields *schema;unsigned char *fields;
   if(dc_goal_code_cache_enabled && context_memo.rt==rt && context_memo.context==context && context) {
-    uint32_t a,b;memcpy(&a,context_memo.cell,4);memcpy(&b,context_memo.tag,4);
-    if(a==context_memo.type && b==context_memo.type)return context_memo.fields;
+    if(dc_goal_load_word(context_memo.cell)==context_memo.type &&
+       dc_goal_load_word(context_memo.tag)==context_memo.type)return context_memo.fields;
   }
   context_memo.rt=NULL;
   symbol=dc_goal_find(rt,"kernel-context");
@@ -1806,6 +1806,58 @@ static void release_moved_fibers(dc_goal_runtime *rt,uint32_t process){
 volatile uint32_t dc_goal_trans_fibers,dc_goal_main_rearms;
 static dc_goal_fiber hook_fiber;
 static void rearm_main(dc_goal_runtime *rt,dc_goal_fiber *fiber,uint32_t trans);
+#ifdef DC_LEAN_RUNTIME
+/* The play build's process switch (AI-assisted). A frame resumes or hooks
+ * about 180 processes, and each looked the status names up, searched the span
+ * table, cleared and rebuilt the bound context and checked it again: about 4 ms
+ * of a Robot Cave frame outside the processes. Here a status symbol is
+ * found once, and the bind writes the words it leaves, with the kernel's
+ * current process (which already names the process) tested in place. */
+typedef struct {const dc_goal_runtime *rt;uint32_t symbol;} lean_name;
+static lean_name lean_running,lean_waiting;
+static uint32_t lean_symbol(dc_goal_runtime *rt,lean_name *n,const char *literal) {
+  if(n->rt!=rt){uint32_t s=dc_goal_intern_literal(rt,literal);if(!s)return 0;n->symbol=s;n->rt=rt;}
+  return n->symbol;
+}
+/* The bound context's fields when the kernel is running `process`, bound to
+ * it with top thread `thread` and status running; NULL otherwise. */
+static unsigned char *lean_bind(dc_goal_runtime *rt,uint32_t process,uint32_t reservation,uint32_t thread) {
+  static const dc_goal_runtime *known_rt;static uint32_t known;static unsigned char *known_fields;
+  uint32_t symbol,context=lean_kernel_context(rt,&symbol),status;unsigned char *fields,*p;
+  if(!context)return NULL;
+  if(known_rt==rt && known==context)fields=known_fields;
+  else {
+    if(!(fields=context_fields(rt,context)))return NULL;
+    known=context;known_fields=fields;known_rt=rt;
+  }
+  if(dc_goal_load_word(fields+20)!=process || refuse_live_scope(rt))return NULL;
+  if(!(status=lean_symbol(rt,&lean_running,"running")) || !(p=dc_goal_resolve(rt,process,48)))return NULL;
+  execution_context=context;
+  execution_heap.runtime=rt;execution_heap.process=process;execution_heap.allocation_bytes=reservation;
+  active_process_heap=execution_heap;lean_current_cell=fields+20;
+  dc_goal_store_word(p+44,thread);dc_goal_store_word(p+32,status);
+  rt->error=DC_GOAL_OK;return fields;
+}
+/* dc_goal_clear_process_context, then the kernel's current process again. */
+static void lean_unbind(dc_goal_runtime *rt,unsigned char *fields,uint32_t process) {
+  if(dc_goal_pp_scope_runtime_clear_allowed(rt)) {
+    execution_heap.runtime=NULL;execution_heap.process=0;execution_heap.allocation_bytes=0;
+    active_process_heap=execution_heap;execution_context=0;
+  }
+  dc_goal_store_word(fields+20,process);
+}
+/* Whether rearm_main could find a go pending (its first two tests): a next
+ * state that is not the state, and process-mask going. */
+static int lean_go_pending(dc_goal_runtime *rt,uint32_t process) {
+  const unsigned char *p=dc_goal_resolve(rt,process,76);uint32_t next;
+  if(!p){rt->error=DC_GOAL_OK;return 1;}  /* rearm_main decides */
+  next=dc_goal_load_word(p+72);
+  return next && next!=rt->s7 && next!=dc_goal_load_word(p+52) && (dc_goal_load_word(p+4)&0x400u);
+}
+#define GO_PENDING(rt,process) lean_go_pending(rt,process)
+#else
+#define GO_PENDING(rt,process) 1
+#endif
 #ifdef DC_ARENA_COEXIST
 /* Each process's run time, by its name (process +0, a GOAL string, or a
  * symbol), summed while on: level_draw.c clears it and turns it on where its
@@ -1824,7 +1876,7 @@ __attribute__((unused)) static uint32_t process_row(dc_goal_runtime *rt,uint32_t
   if(p)memcpy(&name,p,4);
   /* the row a name had last (AI-assisted): rows are only added or all cleared,
    * so a remembered row that still names it is the one the search finds */
-  {static uint8_t remembered[256];uint8_t *r=&remembered[(name>>3^name>>11)&255u];
+  {static uint8_t remembered[1024];uint8_t *r=&remembered[((name>>2)*2654435761u)>>22];
    if(*r<n && dc_goal_process_time.row[*r].name==name)return *r;
    for(i=0;i<n;++i)if(dc_goal_process_time.row[i].name==name){*r=(uint8_t)i;return i;}
    if(n<DC_PROCESS_TIME_ROWS && n<256u)*r=(uint8_t)n;}
@@ -1850,6 +1902,17 @@ __attribute__((unused)) static int focused(uint32_t row){
   return 1;
 }
 #endif
+#ifdef DC_LEAN_RUNTIME
+static int lean_status_waiting(dc_goal_runtime *rt,uint32_t process) {
+  uint32_t waiting=lean_symbol(rt,&lean_waiting,"waiting-to-run");
+  const unsigned char *p=waiting?dc_goal_resolve(rt,process+32u,4):NULL;
+  if(!p){rt->error=DC_GOAL_OK;return 0;}
+  return dc_goal_load_word(p)==waiting;
+}
+#define STATUS_WAITING(rt,process) lean_status_waiting(rt,process)
+#else
+#define STATUS_WAITING(rt,process) process_status_is(rt,process,"waiting-to-run")
+#endif
 static uint64_t thread_resume(uint64_t thread) {
   dc_goal_runtime *rt=active_runtime;
   dc_goal_fiber *fiber=NULL;
@@ -1862,7 +1925,7 @@ static uint64_t thread_resume(uint64_t thread) {
    * set-to-run while its fiber was suspended; import the armed image again so
    * this resume runs enter-state (rearm_main). */
   if(fiber && fiber->phase==DC_FIBER_SUSPENDED && fiber->main_import_self==(uintptr_t)fiber &&
-     !dc_goal_fiber_current() && !execution_context)
+     !dc_goal_fiber_current() && !execution_context && GO_PENDING(rt,fiber->process))
     rearm_main(rt,fiber,0);
   /* A dead process's imported fiber stays registered by thread address. When
    * dead-pool-heap carves a new process in the same memory, its armed main
@@ -1873,13 +1936,17 @@ static uint64_t thread_resume(uint64_t thread) {
      !dc_goal_fiber_current() && !execution_context &&
      (fiber->phase==DC_FIBER_DONE || fiber->phase==DC_FIBER_FAULT || fiber->phase==DC_FIBER_EMPTY ||
       (fiber->phase==DC_FIBER_SUSPENDED && fiber->process>=4u &&
-       process_status_is(rt,fiber->process,"waiting-to-run")))) {
+       STATUS_WAITING(rt,fiber->process)))) {
     dc_goal_unregister_thread_fiber(rt,fiber);memset(fiber,0,sizeof *fiber);fiber=NULL;
   }
   if(!fiber && thread<=UINT32_MAX && !dc_goal_fiber_current() && !execution_context)
     fiber=import_spawned(rt,(uint32_t)thread);
   if(!fiber || fiber->runtime!=rt || dc_goal_fiber_current() || execution_context)goto unsupported;
   if(!dc_goal_fiber_ownership_check(fiber,rt))return 0;
+#ifdef DC_LEAN_RUNTIME
+  (void)symbol;(void)context;current=fiber->process;
+  if(!(fields=lean_bind(rt,current,fiber->reservation,(uint32_t)thread)))goto unsupported;
+#else
   context=KERNEL_CONTEXT(rt,symbol);
   if(!context || !(fields=context_fields(rt,context)))goto unsupported;
   memcpy(&current,fields+20,4);
@@ -1891,6 +1958,7 @@ static uint64_t thread_resume(uint64_t thread) {
   }
   {uint32_t top=(uint32_t)thread;unsigned char *p=dc_goal_resolve(rt,fiber->process+44,4);if(p)memcpy(p,&top,4);}
   set_process_status(rt,fiber->process,"running");
+#endif
 #ifdef DC_ARENA_LIVE
   {int event;
    dc_arena_live_resume(rt,fiber->process,0);
@@ -1928,8 +1996,12 @@ static uint64_t thread_resume(uint64_t thread) {
 #ifndef DC_ARENA_LIVE
 #line 761
 #endif
+#ifdef DC_LEAN_RUNTIME
+  lean_unbind(rt,fields,current);
+#else
   {enum dc_goal_error error=rt->error;dc_goal_clear_process_context(rt);rt->error=error;}
   memcpy(fields+20,&current,4);
+#endif
   return 0;
 unsupported:
 #ifdef DC_ARENA_JAK_PLAYER
@@ -2083,6 +2155,10 @@ static uint64_t reset_and_call(uint64_t thread,uint64_t func) {
   if((uint32_t)thread>=base && (uint32_t)thread<top)base=((uint32_t)thread+124u+15u)&~15u;
   if(base>=top || top-base<4096u)goto unsupported;
   bytes=top-base;
+#ifdef DC_LEAN_RUNTIME
+  (void)symbol;(void)context;current=process;
+  if(!(fields=lean_bind(rt,process,fiber->reservation,(uint32_t)thread)))goto unsupported;
+#else
   context=KERNEL_CONTEXT(rt,symbol);
   if(!context || !(fields=context_fields(rt,context)))goto unsupported;
   memcpy(&current,fields+20,4);
@@ -2091,6 +2167,7 @@ static uint64_t reset_and_call(uint64_t thread,uint64_t func) {
   if(!dc_goal_bind_process_context(rt,process,fiber->reservation)){memcpy(fields+20,&current,4);return 0;}
   {uint32_t value=(uint32_t)thread;unsigned char *q=dc_goal_resolve(rt,process+44,4);if(q)memcpy(q,&value,4);}
   set_process_status(rt,process,"running");
+#endif
 #ifdef DC_ARENA_JAK_PLAYER
   jak_beat(DC_JAK_BEAT_RESET_BEFORE,process,(uint32_t)thread,(uint32_t)fiber->phase,(uint32_t)func);
 #endif
@@ -2111,6 +2188,19 @@ static uint64_t reset_and_call(uint64_t thread,uint64_t func) {
     enum dc_goal_error prior=rt->error;
     uint32_t entry=trans_trampoline(rt),main_thread=fiber->thread;unsigned char *q=dc_goal_resolve(rt,process+44,4);
     trans_process=process;trans_thread=(uint32_t)thread;trans_func=(uint32_t)func;
+#ifdef DC_LEAN_RUNTIME
+    /* no view is opened: the top thread stays the trans thread */
+    (void)main_thread;
+    if(entry && q && dc_goal_fiber_init_hook(&hook_fiber,fiber,entry)) {
+      int event=dc_goal_fiber_step(&hook_fiber,0,&out);
+      if(event==DC_FIBER_YIELDED && rt->error==DC_GOAL_OK)rt->error=DC_GOAL_UNSUPPORTED_TRANSFER; /* trans may not suspend */
+      if(event==DC_FIBER_COMPLETED && hook_fiber.phase==DC_FIBER_DONE)++dc_goal_trans_fibers;
+      trans_went=event==DC_FIBER_COMPLETED && rt->error==DC_GOAL_OK;
+      dc_goal_fiber_end_hook(&hook_fiber);
+    } else {
+#else
+    {
+#endif
     if(q)memcpy(q,&main_thread,4);  /* the view's thread while the fiber starts */
     if(entry && q && dc_goal_fiber_init(&hook_fiber,rt,process,fiber->reservation,main_thread,fiber->stack_base,fiber->stack_bytes,entry)) {
       int event=dc_goal_fiber_step(&hook_fiber,0,&out);
@@ -2122,7 +2212,7 @@ static uint64_t reset_and_call(uint64_t thread,uint64_t func) {
       dc_goal_fiber_clear(&hook_fiber);rt->error=prior;
       if(q)memcpy(q,&trans_thread,4);
       if(!dc_goal_call_on_stack(rt,(uint32_t)func,base,bytes,&out))out=0;
-    }
+    }}
   } else if(!dc_goal_call_on_stack(rt,(uint32_t)func,base,bytes,&out))out=0;
 #ifdef DC_ARENA_COEXIST
    if(start){uint32_t us=(uint32_t)(timer_us_gettime64()-start);
@@ -2132,9 +2222,13 @@ static uint64_t reset_and_call(uint64_t thread,uint64_t func) {
 #ifdef DC_ARENA_JAK_PLAYER
   jak_beat(DC_JAK_BEAT_RESET_AFTER,process,(uint32_t)thread,(uint32_t)fiber->phase,(uint32_t)func);
 #endif
+#ifdef DC_LEAN_RUNTIME
+  lean_unbind(rt,fields,current);
+#else
   {enum dc_goal_error error=rt->error;dc_goal_clear_process_context(rt);rt->error=error;}
   memcpy(fields+20,&current,4);
-  if(trans_went)rearm_main(rt,fiber,(uint32_t)thread);
+#endif
+  if(trans_went && GO_PENDING(rt,process))rearm_main(rt,fiber,(uint32_t)thread);
   return out;
 unsupported:
   if(rt->error==DC_GOAL_OK)rt->error=DC_GOAL_UNSUPPORTED_TRANSFER;

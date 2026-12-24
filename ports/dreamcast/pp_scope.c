@@ -431,6 +431,12 @@ int dc_goal_pp_scope_resolve(dc_goal_runtime *rt, uint32_t context,
 }
 
 int dc_goal_pp_scope_blocks_transfer(const dc_goal_runtime *rt) {
+#ifdef DC_LEAN_RUNTIME
+  /* The play build (AI-assisted): asked twice or more for every resume and
+   * hook; the registered stack was checked at boot. */
+  if (rt && active_stack && registration_runtime==rt && active_stack->runtime==rt &&
+      active_stack->magic==PP_SCOPE_MAGIC) return active_stack->depth > 0;
+#endif
   if (!rt || !active_stack || registration_runtime!=rt) return 0;
   if (!stack_usable(rt, active_stack)) return 1;
   if (active_stack->runtime != rt) return 1;
@@ -439,6 +445,12 @@ int dc_goal_pp_scope_blocks_transfer(const dc_goal_runtime *rt) {
 }
 
 int dc_goal_pp_scope_runtime_clear_allowed(const dc_goal_runtime *rt) {
+#ifdef DC_LEAN_RUNTIME
+  /* The play build (AI-assisted): asked twice or more for every resume and
+   * hook; the registered stack was checked at boot. */
+  if (rt && active_stack && registration_runtime==rt && active_stack->runtime==rt &&
+      active_stack->magic==PP_SCOPE_MAGIC) return active_stack->depth == 0;
+#endif
   if (!rt) return 0;
   if (!active_stack || registration_runtime!=rt) return 1;
   if (!stack_usable(rt, active_stack)) return 0;

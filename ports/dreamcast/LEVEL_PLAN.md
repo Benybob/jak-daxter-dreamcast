@@ -5727,3 +5727,66 @@ timing, hence which frames the game clock takes (as in Snow). The shot
 against rc63 differs in the same way. Real hardware has its own CD timing, so
 this row says nothing about the console. Still, Robocave sits at 19.7 fps in
 Flycast, just under the 20 fps target, and has little margin.
+
+## A lean process switch and one matrix per skin set (AI-assisted)
+
+Play ELF, frames 400 to 560, median ms in Flycast:
+
+| level | before: logic / draw / frame | after: logic / draw / frame |
+|---|---|---|
+| Robocave | 31.0 / 17.6 / 48.5 | 27.1 / 15.7 / 42.8 |
+| Sunken | 28.3 / 20.5 / 48.8 | 23.5 / 18.9 / 42.4 |
+| Jungle | 25.2 / 22.6 / 47.8 | 22.6 / 21.3 / 43.9 |
+
+"Before" is the previous commit plus the fix to the timing code below, so the
+fix is not counted as a gain. Robocave alone is weak evidence: the previous
+commit gives 48.8 or 50.8 ms there depending on which files are on the disc
+(the game clock counts vblanks taken, and the run settles on one of two paths).
+The three levels moving together, and the logic and draw parts each moving in
+all three, are what the claim rests on. None of this is measured on a console.
+
+**Timing code.** `process_row`'s table of remembered names was 256 entries and
+missed often in levels with many processes, about 0.5 ms a frame charged to the
+game. It has 1024 entries and a multiplicative hash. A normal run does not pay
+for it either way.
+
+**Process switch** (`DC_LEAN_RUNTIME`, the play ELF only; the test ELFs keep
+every check). About 11% of a Robocave frame was spent between processes: symbol
+lookups by name, span checks, context binding and one-word memcpys that
+`-fno-builtin` leaves as calls. The lean build caches the status symbols,
+repeats a fiber's ownership check only when a process span changed
+(`dc_goal_span_epoch`), sets up trans and post hooks without a whole fiber init,
+and remembers validated post-hook entries until the code registry or the stack
+changes.
+
+**Skinning.** `make_skin_models.py` orders a model's vertices by joints and
+weights (Jak: 1839 distinct vertices, 258 sets; the water models: one set) and
+marks a vertex whose set is the one before's (`same` = 2). `skin_all` loads one
+matrix a set, a joint's own or a blend of two or three, with the projection
+folded in per joint, and each vertex is one `ftrv` in place of three to nine
+`fipr`. A model wholly inside the guard band sends its strips with no test but
+the continuation bit. The matrices take 4 KB more than the rows did. The order
+costs nothing in the data cache by a simulation of the SH-4's 16 KB
+direct-mapped cache (skin and strip passes: -5% to +7% misses a model, Jak even).
+
+- Bundles must be made again: `make_skin_models.py --group MODELS.DSK...` in
+  place, or staging. An old bundle still loads and draws, slower. The same
+  triangles, strips and textures were checked in all 20 bundles.
+- One matrix a set alone gained nothing in Jungle: the rope bridges have two
+  vertices a set. Folding the projection per joint and tightening the loops did.
+- The first build of `skin_all` drew garbage 0.4 ms faster: GCC removed the
+  store of the projected vertices, an `asm` whose only output was its own
+  pointer. It is `volatile` now. The screenshot caught it; all 7258 checks had
+  passed.
+- A tighter off-screen test for models is not worth writing: none of the models
+  skinned in Jungle, Sunken or Robocave was wholly outside the view, and 2.1% of
+  Citadel's vertices were.
+
+**Memory.** The low water in Robocave went from 111 KB to 103 KB free and Snow,
+the lowest of the 15 levels, from 105 KB to 97 KB: 6 KB of that is static data
+(4 KB of matrices, the timing table, the hook memo).
+
+**Checked.** All suites pass; all 15 levels run with no mismatches, each no
+slower than the previous commit's run. Frame 500 of Sunken, Robocave and Jungle
+was compared by eye with the older renderer: the same scene and models, with
+only creatures, particles and a slight camera shift between them.

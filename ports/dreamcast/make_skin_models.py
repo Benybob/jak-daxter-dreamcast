@@ -119,16 +119,33 @@ def mark_continuations(indices, batches):
     return out
 
 
-def group_order(skins):
-    """A vertex order with equal skins (position, joints, weights) adjacent
-    (AI-assisted): each group at its first member's place, members in their
-    order. Returns the order and whether each vertex follows an equal one."""
+def canonical(joints, weights):
+    """One spelling of a vertex's joints and weights (AI-assisted): a joint
+    once, heaviest first, then by number, and an unused place names the first
+    joint. The third weight is 255 less the other two."""
+    total = {}
+    for joint, weight in zip(joints, (*weights, 255-sum(weights))):
+        if weight:
+            total[joint] = total.get(joint, 0)+weight
+    pairs = sorted(total.items(), key=lambda p: (-p[1], p[0]))
+    names = [p[0] for p in pairs]+[pairs[0][0]]*(3-len(pairs))
+    values = [p[1] for p in pairs]+[0]*(3-len(pairs))
+    return names, values[:2]
+
+
+def group_order(positions, sets):
+    """A vertex order with equal joints and weights adjacent, and within them
+    equal positions (AI-assisted): each group at its first member's place,
+    members in their order. Returns the order and each vertex's mark: 1 when
+    its position, joints and weights are the vertex before's, 2 when only its
+    joints and weights are, 0 when it starts a set."""
     groups = {}
-    for k, key in enumerate(skins):
-        groups.setdefault(key, []).append(k)
-    order = [k for members in groups.values() for k in members]
-    follows = [k > 0 and skins[order[k]] == skins[order[k-1]] for k in range(len(order))]
-    return order, follows
+    for k, (position, key) in enumerate(zip(positions, sets)):
+        groups.setdefault(key, {}).setdefault(position, []).append(k)
+    order = [k for group in groups.values() for members in group.values() for k in members]
+    marks = [0 if k == 0 or sets[order[k]] != sets[order[k-1]] else
+             1 if positions[order[k]] == positions[order[k-1]] else 2 for k in range(len(order))]
+    return order, marks
 
 
 def group(path):
@@ -142,11 +159,14 @@ def group(path):
         _, _, joints, verts, nidx, nbatch = struct.unpack_from('<4s5I', data, offset)
         vb = offset+48+48*joints
         records = [bytearray(data[vb+20*k:vb+20*k+20]) for k in range(verts)]
-        order, follows = group_order([bytes(r[0:6]+r[10:15]) for r in records])
+        for r in records:
+            j, w = canonical(r[10:13], r[13:15])
+            r[10:15] = bytes((*j, *w))
+        order, marks = group_order([bytes(r[0:6]) for r in records], [bytes(r[10:15]) for r in records])
         where = {old: new for new, old in enumerate(order)}
         for new, old in enumerate(order):
             r = records[old]
-            r[15] = 1 if follows[new] else 0
+            r[15] = marks[new]
             data[vb+20*new:vb+20*new+20] = r
         ix = vb+20*verts
         flat = [where[i & 0x7fff] for i in struct.unpack_from(f'<{nidx}H', data, ix)]
@@ -431,7 +451,7 @@ def model(path):
         flags = 1 if mode == 'MASK' else 2 if mode == 'BLEND' else 0
         first = len(indices)
         for original in raw:
-            j, w = top3(joints[original], weights[original])
+            j, w = canonical(*top3(joints[original], weights[original]))
             c = np.clip(np.rint(colour[original]*factor*255), 0, 255).astype(int)
             argb = int(c[3]) << 24 | int(c[0]) << 16 | int(c[1]) << 8 | int(c[2])
             p = tuple(float(v) for v in pos[original])
@@ -445,7 +465,7 @@ def model(path):
         batches.append((first, len(raw), slot, flags))
     if not 0 < len(vertices) <= MAX_VERTICES:
         raise ValueError(f'{path.name}: vertex budget {len(vertices)}')
-    order, follows = group_order([(v[0], v[3], v[4]) for v in vertices])
+    order, marks = group_order([v[0] for v in vertices], [(v[3], v[4]) for v in vertices])
     where = {old: new for new, old in enumerate(order)}
     vertices = [vertices[k] for k in order]
     indices = [where[i] for i in indices]
@@ -467,7 +487,7 @@ def model(path):
     out += rows.astype('<f4').tobytes()
     for k, (_, _, argb, j, w) in enumerate(vertices):
         # a follower's quantized position equals its leader's: the same float position
-        out += struct.pack('<5h3B2BBI', *q[k], *uvq[k], *j, *w, 1 if follows[k] else 0, argb)
+        out += struct.pack('<5h3B2BBI', *q[k], *uvq[k], *j, *w, marks[k], argb)
     out += struct.pack(f'<{len(indices)}H', *mark_continuations(indices, batches))
     if len(out) % 4:
         out += b'\0'*(4-len(out) % 4)

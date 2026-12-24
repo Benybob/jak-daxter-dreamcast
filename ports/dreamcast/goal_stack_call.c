@@ -17,6 +17,31 @@ int dc_goal_call_on_stack(dc_goal_runtime *rt,uint32_t entry,uint32_t stack_base
  uintptr_t result_address,stack_address;
  if(!rt || !out || stack_call_active || stack_bytes<4096u ||
     (stack_base&15u) || (stack_bytes&15u) || stack_bytes>UINT32_MAX-stack_base) return bad(rt);
+#if defined(DC_LEAN_RUNTIME) && defined(__DREAMCAST__)
+ /* The play build (AI-assisted): a function that passed every check below on
+  * this stack passes them again while no code is registered or rolled back.
+  * About 90 post hooks a frame call through here, the same few each time. */
+ {static struct {const dc_goal_runtime *rt;uint32_t head,count,base,bytes,entry[64];} seen;
+  uint32_t *slot=&seen.entry[(entry>>4)&63u];dc_goal_kos_stack os_stack;uint64_t value;
+  if(seen.rt!=rt || seen.head!=rt->code_registry_head || seen.count!=rt->code_registry_count ||
+     seen.base!=stack_base || seen.bytes!=stack_bytes) {
+   unsigned i;for(i=0;i<64u;++i)seen.entry[i]=0;
+   seen.rt=rt;seen.head=rt->code_registry_head;seen.count=rt->code_registry_count;
+   seen.base=stack_base;seen.bytes=stack_bytes;
+  }
+  if(entry && *slot==entry) {
+   if(!dc_goal_kos_stack_enter(&os_stack,stack_base,stack_bytes))return bad(rt);
+   stack_call_active=1;rt->error=DC_GOAL_OK;
+   value=dc_goal_stack_call_raw(entry,stack_base+stack_bytes,os_stack.root_sr);
+   stack_call_active=0;
+   if(!dc_goal_kos_stack_leave(&os_stack))return bad(rt);
+   if(rt->error!=DC_GOAL_OK) return 0;
+   *out=value;return 1;
+  }
+  if(!dc_goal_code_entry(rt,entry,&code)) return 0;
+  if(dc_goal_resolve(rt,stack_base,stack_bytes) && !overlap(stack_base,stack_bytes,code.entry,code.bytes))*slot=entry;
+ }
+#endif
  if(!dc_goal_code_entry(rt,entry,&code)) return 0;
  memory=dc_goal_resolve(rt,stack_base,stack_bytes);
  if(!memory) return 0;

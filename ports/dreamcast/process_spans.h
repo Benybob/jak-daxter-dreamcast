@@ -34,6 +34,7 @@ int dc_goal_process_span_note(dc_goal_runtime *,uint32_t process,uint32_t bytes,
 /* Output is valid disjoint C storage (current working-stack scratch is valid).
  * Lookup alone changes no GOAL word or execution/allocation binding. */
 int dc_goal_process_span_lookup(dc_goal_runtime *,uint32_t process,dc_goal_process_span *out);
+extern uint32_t dc_goal_span_epoch; /* changes when a row may have ended (AI-assisted) */
 int dc_goal_process_span_check(dc_goal_runtime *,const dc_goal_process_span *witness);
 /* Retirement forgets authority, NOT a physical free or a pool-return operation.
  * It requires the current exact generation and global runtime quiescence. Core

@@ -10,6 +10,9 @@ enum dc_goal_fiber_event {DC_FIBER_FAIL,DC_FIBER_YIELDED,DC_FIBER_COMPLETED};
 typedef struct {
  uint32_t magic;enum dc_goal_fiber_phase phase;dc_goal_runtime *runtime;
  uint32_t process,reservation,thread,stack_base,stack_bytes,entry,root_expected_sp,root_live;
+ /* dc_goal_span_epoch when the play build last checked `ownership`; init
+  * leaves 0, never an epoch (AI-assisted). Fills the alignment gap. */
+ uint32_t ownership_epoch;
  uint64_t value,resume_value;
  unsigned argument_count;uint64_t arguments[8];
  struct dc_goal_native_regs root,native_thread;
@@ -79,4 +82,11 @@ int dc_goal_fiber_ownership_check(const dc_goal_fiber *,dc_goal_runtime *);
  * goal_main_start adds the canonical original header/argument checks. */
 int dc_goal_fiber_main_completed(dc_goal_fiber *,dc_goal_runtime *);
 dc_goal_fiber *dc_goal_fiber_current(void);
+#ifdef DC_LEAN_RUNTIME
+/* The play build's trans hook (AI-assisted): a NEW fiber on the working stack
+ * of `main`, a checked fiber that is not running, with its identity and view
+ * copied instead of checked again. end releases it. */
+int dc_goal_fiber_init_hook(dc_goal_fiber *,const dc_goal_fiber *main,uint32_t entry);
+void dc_goal_fiber_end_hook(dc_goal_fiber *);
+#endif
 #endif
