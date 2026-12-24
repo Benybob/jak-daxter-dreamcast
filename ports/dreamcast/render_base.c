@@ -201,20 +201,6 @@ int dc_render_base_draw(const dc_render_base_bank *bank,const dc_render_base_fra
  * clipper's own empty answer. The rest take the clipper as before. Vertices
  * and headers go straight to the TA through the store queues. Draw windows
  * (frame->draw) only; anything else is dc_render_base_draw. */
-static inline __attribute__((always_inline)) uint32_t base_outside(float x,float y,float z) {
- uint32_t mask=z<DC_SCENE_NEAR;unsigned plane;
- if(!dc_float_within(x,4000000.f)||!dc_float_within(y,4000000.f)||!dc_float_within(z,4000000.f))return 0;
- for(plane=1;plane<5;++plane){float a,b2;
-  switch(plane){
-  case 1:a=390.f*x;b2=320.f*z;break;
-  case 2:a=-390.f*x;b2=320.f*z;break;
-  case 3:a=-390.f*y;b2=260.f*z;break;
-  default:a=390.f*y;b2=220.f*z;break;
-  }
-  if(a+b2< -((__builtin_fabsf(a)+__builtin_fabsf(b2))*(4.f*1.1920928955078125e-7f)))mask|=1u<<plane;
- }
- return mask;
-}
 static inline void base_header(pvr_dr_state_t *state,const void *header) {
  uint32_t *out=(uint32_t *)(void *)pvr_dr_target(*state);const uint32_t *in=header;unsigned i;
  for(i=0;i<8;++i)out[i]=in[i];
@@ -230,37 +216,41 @@ int dc_render_base_draw_fast(const dc_render_base_bank *bank,const dc_render_bas
  pvr_dr_init(&dr);
  for(material=0;material<bank->count;++material) {
   const int single=!(bank->materials[material].flags&DOUBLE_SIDED);
+  uint32_t whole=0,by_plane=0,culled=0;pvr_dr_state_t t;  /* in registers (AI-assisted); added up after the faces */
   if(bank->materials[material].list!=(uint32_t)list||frame->first[material]==frame->first[material+1])continue;
-  base_header(&dr,&bank->headers[material]);
+  base_header(&dr,&bank->headers[material]);t=dr;
+  stats->faces+=frame->first[material+1]-frame->first[material];
   for(index=frame->first[material];index<frame->first[material+1];++index) {
    const uint16_t *shared=frame->draw->faces[frame->order[index]].v;
    const dc_view_vertex *screen=frame->draw->screen;const unsigned char *vertices=frame->draw->vertices;
-   ++stats->faces;
-   /* each corner's screen position and 1/z from prepare (AI-assisted), z 0
-    * unless it was in front and inside the guard band: the same values the
-    * per-corner projection here made */
+   /* each corner's screen position and 1/z from prepare (AI-assisted), or, for
+    * one behind the near plane or outside the guard band, a word with its sign
+    * set and the planes it is clearly outside of: the signs say in one test
+    * whether all three are inside, and three outside one plane share its bit */
    const dc_view_vertex *s0=&screen[shared[0]],*s1=&screen[shared[1]],*s2=&screen[shared[2]];
-   const float px[3]={s0->x,s1->x,s2->x},py[3]={s0->y,s1->y,s2->y},pz[3]={s0->z,s1->z,s2->z};
-   const unsigned inside=(pz[0]>0)+(pz[1]>0)+(pz[2]>0);
+   const union {float f;uint32_t u;} z0={s0->z},z1={s1->z},z2={s2->z};
+   const uint32_t common=z0.u&z1.u&z2.u;
+   if(common>>31&&common&31u){++culled;++by_plane;continue;}
+   if(!((z0.u|z1.u|z2.u)>>31)){
+   const float px[3]={s0->x,s1->x,s2->x},py[3]={s0->y,s1->y,s2->y},pz[3]={z0.f,z1.f,z2.f};
    /* a NaN px or py (the guard band tests pass it) makes the area NaN, so
     * area==area sends such a face to the clipper path below, as before */
-   {const float area=(px[1]-px[0])*(py[2]-py[0])-(py[1]-py[0])*(px[2]-px[0]);
-   if(inside==3&&area==area){
-    if(area==0||(single&&area<0)){++stats->culled;continue;}
+   const float area=(px[1]-px[0])*(py[2]-py[0])-(py[1]-py[0])*(px[2]-px[0]);
+   if(area==area){
+    if(area==0||(single&&area<0)){++culled;continue;}
     /* u, v and the colour as words (AI-assisted): the window's vertices are
      * word aligned (checked above, 24-byte records) and little-endian as
      * read32 reads them; read32's four byte loads were a call each. */
     _Pragma("GCC unroll 3")for(j=0;j<3;++j){const uint32_t *p=(const uint32_t *)__builtin_assume_aligned(vertices+(size_t)shared[j]*DC_RENDER_DRAW_VERTEX_BYTES,4);
-     uint32_t *d=(uint32_t *)(void *)pvr_dr_target(dr);
+     uint32_t *d=(uint32_t *)(void *)pvr_dr_target(t);
      d[0]=j==2?PVR_CMD_VERTEX_EOL:PVR_CMD_VERTEX;
      {union {float f;uint32_t u;} x={px[j]},y={py[j]},z={pz[j]};d[1]=x.u;d[2]=y.u;d[3]=z.u;}  /* word stores: memcpy here was three library calls a vertex (-fno-builtin) */
      d[4]=p[3];d[5]=p[4];d[6]=p[5];d[7]=0;pvr_dr_commit(d);}
-    ++stats->triangles;++dc_render_base_fast[0];
+    ++whole;
     continue;
    }}
    const dc_view_vertex a=dc_render_draw_window_view(frame->draw,shared[0]),b=dc_render_draw_window_view(frame->draw,shared[1]),
                          c=dc_render_draw_window_view(frame->draw,shared[2]);
-    if(base_outside(a.x,a.y,a.z)&base_outside(b.x,b.y,b.z)&base_outside(c.x,c.y,c.z)&31u){++stats->culled;++dc_render_base_fast[1];continue;}
    ++dc_render_base_fast[2];
    {dc_clip_vertex input[3],poly[8];dc_projected_vertex projected[8];int n,fan;unsigned front=0;
     for(j=0;j<3;++j){const unsigned char *p=vertices+(size_t)shared[j]*DC_RENDER_DRAW_VERTEX_BYTES;dc_view_vertex v=j==0?a:j==1?b:c;
@@ -276,12 +266,13 @@ int dc_render_base_draw_fast(const dc_render_base_bank *bank,const dc_render_bas
      unsigned ids[3]={0,(unsigned)fan,(unsigned)fan+1};dc_projected_vertex a=projected[0],b=projected[fan],c=projected[fan+1];
      float area=(b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x);
      if(area==0||(single&&area<0)){++stats->culled;continue;}
-     for(j=0;j<3;++j){unsigned k=ids[j];pvr_vertex_t *v=pvr_dr_target(dr);
+     for(j=0;j<3;++j){unsigned k=ids[j];pvr_vertex_t *v=pvr_dr_target(t);
       v->flags=j==2?PVR_CMD_VERTEX_EOL:PVR_CMD_VERTEX;v->x=projected[k].x;v->y=projected[k].y;v->z=projected[k].z;
       v->u=poly[k].u;v->v=poly[k].v;v->argb=poly[k].argb;v->oargb=0;pvr_dr_commit(v);}
      ++stats->triangles;
     }}
   }
+  dr=t;stats->triangles+=whole;stats->culled+=culled;dc_render_base_fast[0]+=whole;dc_render_base_fast[1]+=by_plane;
  }
  return 1;
 }

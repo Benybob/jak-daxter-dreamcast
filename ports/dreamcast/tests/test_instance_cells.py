@@ -73,7 +73,8 @@ class Owner(ctypes.Structure):
                 ('cell_count', ctypes.c_uint32), ('cell', ctypes.c_double), ('root', ctypes.c_char * 192),
                 ('cells', (ctypes.c_int32 * 5) * 256), ('palette', ctypes.c_void_p),
                 ('lighting', ctypes.c_void_p), ('lighting_capacity', ctypes.c_uint32),
-                ('lighting_used', ctypes.c_uint32), ('tables', ctypes.c_void_p)]
+                ('lighting_used', ctypes.c_uint32), ('tables', ctypes.c_void_p),
+                ('pack', ctypes.c_void_p), ('pack_count', ctypes.c_uint32)]
 
 
 @unittest.skipUnless(shutil.which('gcc'), 'gcc is required for the C oracle')

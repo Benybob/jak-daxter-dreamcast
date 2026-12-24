@@ -286,6 +286,41 @@ static inline void emit_triangle(pvr_dr_state_t *state,const struct vertex_cache
  emit_cached(state,c0,PVR_CMD_VERTEX);emit_cached(state,c1,PVR_CMD_VERTEX);emit_cached(state,c2,PVR_CMD_VERTEX_EOL);
 #endif
 }
+/* Every triangle of a geometry whose vertices are all in the cache and inside
+ * (AI-assisted): emit_triangle's moves in one loop, with FPSCR.SZ set once
+ * around it (KOS saves and sets FPSCR at every interrupt), the entry's address
+ * from its index in two instructions, and one store-queue address that only
+ * goes up. Bit 5 still picks the queue and the bits above it stay in the TA's
+ * 8 MB of address: a batch is at most 32768 triangles, 6 MB. */
+static inline __attribute__((always_inline)) void emit_triangles(pvr_dr_state_t *state,const uint16_t *ix,uint32_t left){
+#if defined(__sh__) && defined(__SH_FPU_DOUBLE__)
+ while(left){uint32_t n=left<32768u?left:32768u,a,b,c;char *e=(char *)(void *)pvr_dr_target(*state)+32;
+  left-=n;
+  *state^=(3u*n-1u)<<5&32u;  /* as 3n targets leave it */
+  __asm__ volatile(
+   "fschg\n"
+   "1:\n\t"
+   "mov.w @%[ix]+,%[a]\n\tmov.w @%[ix]+,%[b]\n\t"
+   "shld %[s],%[a]\n\tmov.w @%[ix]+,%[c]\n\t"
+   "shld %[s],%[b]\n\tadd %[v],%[a]\n\t"
+   "shld %[s],%[c]\n\tadd %[v],%[b]\n\t"
+   "fmov @%[a]+,dr0\n\tadd %[v],%[c]\n\t"
+   "fmov @%[a]+,dr2\n\tfmov @%[a]+,dr4\n\tfmov @%[a],dr6\n\t"
+   "fmov dr6,@-%[e]\n\tfmov dr4,@-%[e]\n\tfmov dr2,@-%[e]\n\tfmov dr0,@-%[e]\n\tpref @%[e]\n\tadd #64,%[e]\n\t"
+   "fmov @%[b]+,dr0\n\tfmov @%[b]+,dr2\n\tfmov @%[b]+,dr4\n\tfmov @%[b],dr6\n\t"
+   "fmov dr6,@-%[e]\n\tfmov dr4,@-%[e]\n\tfmov dr2,@-%[e]\n\tfmov dr0,@-%[e]\n\tpref @%[e]\n\tadd #64,%[e]\n\t"
+   "fmov @%[c]+,dr0\n\tfmov @%[c]+,dr2\n\tfmov @%[c]+,dr4\n\tfmov @%[c],dr6\n\t"
+   "fmov dr6,@-%[e]\n\tfmov dr4,@-%[e]\n\tfmov dr2,@-%[e]\n\tfmov dr0,@-%[e]\n\t"
+   "mov.l %[eol],@%[e]\n\tdt %[n]\n\tpref @%[e]\n\t"
+   "bf.s 1b\n\tadd #64,%[e]\n\t"
+   "fschg"
+   :[ix]"+r"(ix),[n]"+r"(n),[e]"+r"(e),[a]"=&r"(a),[b]"=&r"(b),[c]"=&r"(c)
+   :[s]"r"(5),[v]"r"(vertex_cache),[eol]"r"((uint32_t)PVR_CMD_VERTEX_EOL)
+   :"fr0","fr1","fr2","fr3","fr4","fr5","fr6","fr7","t","memory");}
+#else
+ for(;left;--left,ix+=3)emit_triangle(state,&vertex_cache[ix[0]],&vertex_cache[ix[1]],&vertex_cache[ix[2]]);
+#endif
+}
 /* inside: in front of the near plane and within the guard band around the
  * viewport (the PVR clips those triangles to the screen itself). */
 /* The planes a vertex is clearly outside of, by dc_render_clip_viewport's own
@@ -380,8 +415,11 @@ static int draw(const dc_instance_package *pkg,const dc_instance_camera *cam,flo
    if(pkg->quant){static matrix_t mq __attribute__((aligned(32)));const float *q=pkg->quant[g];unsigned c,r;
     for(c=0;c<3;++c)for(r=0;r<4;++r)mq[c][r]=mv[c][r]*q[3];
     for(r=0;r<4;++r)mq[3][r]=mv[0][r]*q[0]+mv[1][r]*q[1]+mv[2][r]*q[2]+mv[3][r];
-    mat_load(&mq);
     if(whole&&p->verts<=VERTEX_CACHE){
+     /* the viewport folded in (AI-assisted): px = 320+390x/z = (390x+320z)/z
+      * and py = 260-390y/z alike, so a vertex is its ftrv, 1/z and two products */
+     for(c=0;c<4;++c){mq[c][0]=390.f*mq[c][0]+320.f*mq[c][2];mq[c][1]=260.f*mq[c][2]-390.f*mq[c][1];}
+     mat_load(&mq);
      /* every vertex inside: the cached path's entries without its tests, and
       * every triangle as its all-inside case (AI-assisted) */
      const dc_instance_cvertex *const cs=pkg->cverts+p->first_vert;const uint32_t nv=p->verts;
@@ -391,19 +429,24 @@ static int draw(const dc_instance_package *pkg,const dc_instance_camera *cam,flo
       ++dc_instance_whole[1];
       for(k=0;k<nv;++k){float x=cs[k].x,y=cs[k].y,z=cs[k].z;int inside=0;
        mat_trans_single3_nodiv(x,y,z);
-       if(!(z<DC_SCENE_NEAR)&&z<4e6f){const float inv=1.f/z,px=320.f+390.f*x*inv,py=260.f-390.f*y*inv;
+       if(!(z<DC_SCENE_NEAR)&&z<4e6f){const float inv=1.f/z,px=x*inv,py=y*inv;
         inside=!(px< -1024.f)&&!(px>1664.f)&&!(py< -1024.f)&&!(py>1504.f);}
        bad|=!inside;}
       dc_instance_whole[2]+=bad;}
      ++dc_instance_whole[0];
-     for(k=0;k<nv;++k){struct vertex_cache *c=&vertex_cache[k];const dc_instance_cvertex *s=&cs[k];
-      float x=s->x,y=s->y,z=s->z,inv,px,py;
-      mat_trans_single3_nodiv(x,y,z);
-      inv=1.f/z;px=320.f+390.f*x*inv;py=260.f-390.f*y*inv;
+     if(textured&&!lighting){  /* the common case in a loop of its own */
+      const dc_instance_cvertex *s=cs;struct vertex_cache *c=vertex_cache;
+      for(k=nv;k;--k,++s,++c){float x=s->x,y=s->y,z=s->z,inv;
+       mat_trans_single3_nodiv(x,y,z);inv=1.f/z;
+       {const float u=s->u*(1.f/2048.f),v=s->v*(1.f/2048.f);const uint32_t argb=s->argb;
+        cache_put(c,x*inv,y*inv,inv,u,v,argb);}}
+     }else for(k=0;k<nv;++k){struct vertex_cache *c=&vertex_cache[k];const dc_instance_cvertex *s=&cs[k];
+      float x=s->x,y=s->y,z=s->z,inv;
+      mat_trans_single3_nodiv(x,y,z);inv=1.f/z;
       {const uint32_t argb=lighting?dc_instance_palette_colour(pkg,lighting,table,g,k):s->argb;
        float u=0,v=0;
        if(textured){u=s->u*(1.f/2048.f);v=s->v*(1.f/2048.f);}
-       cache_put(c,px,py,inv,u,v,argb);}
+       cache_put(c,x*inv,y*inv,inv,u,v,argb);}
      }
      /* the store-queue toggle in a register copy and one loop per sidedness
       * (AI-assisted): dr's address goes to pvr_dr_init, so GCC kept it, and
@@ -417,13 +460,14 @@ static int draw(const dc_instance_package *pkg,const dc_instance_camera *cam,flo
         emit_triangle(&t,c0,c1,c2);++submitted;
        }
       }else{
-       for(;ix<end;ix+=3)emit_triangle(&t,&vertex_cache[ix[0]],&vertex_cache[ix[1]],&vertex_cache[ix[2]]);
        submitted=(ni+2u)/3u;
+       emit_triangles(&t,ix,submitted);
       }
       dr=t;}
      st->triangles+=ni/3u;st->culled+=culled;st->submitted+=submitted;st->back_faces+=back_faces;
      continue;
     }
+    mat_load(&mq);
     if(p->verts<=VERTEX_CACHE){
      /* the transform and the cache entry in one pass (AI-assisted): the view
       * position stays in registers instead of a store and a reload per vertex

@@ -31,11 +31,12 @@ static inline dc_view_vertex dc_render_draw_window_view(const dc_render_draw_win
 const char *dc_render_draw_window_make(dc_render_draw_window *,uint32_t face_cap,
     uint32_t vertex_cap,uint32_t remap_cap);
 void dc_render_draw_window_free(dc_render_draw_window *);
-/* Scalar floats, the matrix of render_world_view.c's scalar build. Each shared
+/* The matrix of render_world_view.c's scalar build. Each shared
  * vertex is projected once (AI-assisted): screen x, y and 1/z, as the draw's
- * fast path computed them per face corner, with z 0 unless the vertex is in
- * front (z >= near and < 4e6) and inside the guard band (x -1024..1664, y
- * -1024..1504, a NaN passing as it did); faces that need view positions get
+ * fast path computed them per face corner. A vertex not in front (z >= near
+ * and < 4e6) or outside the guard band (x -1024..1664, y -1024..1504, a NaN
+ * passing as it did) has instead a z word of the sign bit and the planes it is
+ * clearly outside of (bits 0-4), never above zero as a float; faces that need view positions get
  * them from dc_render_draw_window_view. Returns 1, or 0 on a bad camera with view unwritten.
  * Any failure, and any rebuild of the window, leaves it unprepared, and a frame
  * over an unprepared window refuses to draw. */

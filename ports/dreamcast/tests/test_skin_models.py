@@ -164,11 +164,18 @@ class SkinModelTest(unittest.TestCase):
         self.assertEqual(marked, [0, 1, 2 | 0x8000, 1, 2, 3, 2, 3, 4])
 
     def test_group_order_puts_equal_skins_together(self):
-        # vertices 0 and 2 share a skin, 1 and 3 another: each group at its
-        # first member's place, followers marked
-        order, follows = msm.group_order(["a", "b", "a", "b", "c"])
-        self.assertEqual(order, [0, 2, 1, 3, 4])
-        self.assertEqual(follows, [False, True, False, True, False])
+        # vertices 0, 2 and 5 share a set, 0 and 5 their position too: each set
+        # at its first member's place, 0 starts one, 1 repeats the vertex
+        # before, 2 only its set
+        sets = ["a", "b", "a", "b", "c", "a"]
+        order, marks = msm.group_order([10, 11, 12, 11, 13, 10], sets)
+        self.assertEqual(order, [0, 5, 2, 1, 3, 4])
+        self.assertEqual(marks, [0, 1, 2, 0, 1, 0])
+
+    def test_canonical_spells_equal_skins_the_same(self):
+        self.assertEqual(msm.canonical((3, 7, 0), (55, 200)), ([7, 3, 7], [200, 55]))
+        self.assertEqual(msm.canonical((7, 3, 9), (200, 55)), ([7, 3, 7], [200, 55]))
+        self.assertEqual(msm.canonical((4, 4, 4), (100, 100)), ([4, 4, 4], [255, 0]))
 
 
 if __name__ == "__main__":

@@ -5790,3 +5790,99 @@ the lowest of the 15 levels, from 105 KB to 97 KB: 6 KB of that is static data
 slower than the previous commit's run. Frame 500 of Sunken, Robocave and Jungle
 was compared by eye with the older renderer: the same scene and models, with
 only creatures, particles and a slight camera shift between them.
+
+## The renderers' arithmetic once a vertex (AI-assisted)
+
+Play ELF, frames 400 to 560, median ms in Flycast, against the section above:
+
+| level | before: logic / draw / frame | after: logic / draw / frame |
+|---|---|---|
+| Robocave | 27.1 / 15.7 / 42.8 | 27.1 / 14.2 / 41.3 |
+| Sunken | 23.5 / 18.9 / 42.4 | 24.5 / 14.6 / 39.2 |
+| Jungle | 22.6 / 21.3 / 43.9 | 22.7 / 18.1 / 40.8 |
+
+All of it is drawing. Logic is unchanged code; Sunken's extra ms is its timing
+path (its other builds here gave 23.5). Not measured on a console. No change
+uses heap.
+
+**Terrain: planes once a vertex** (render_draw_window.c, render_base.c).
+Two thirds of the terrain pass in Sunken was the outside-the-view test, made
+again for every corner of every face. Prepare now makes it once a vertex and
+leaves the answer where it wrote a zero 1/z: the sign bit and the planes. A
+face is then decided by an AND and an OR of three words. An earlier note ruled
+this out for wanting a byte of heap a vertex; it wants none. Terrain 6.2 to
+2.9 ms in Sunken.
+
+**The viewport folded into the matrix** (terrain prepare, wholly inside
+instances; the models had it already). 320+390x/z is (390x+320z)/z, so a vertex
+is one `ftrv`, a divide and two products. The same numbers before the divide
+are the plane tests: X, 640z-X, Y and 480z-Y below zero. Prepare 3.6 (with the
+old test moved into it) to 1.2 ms.
+
+**No model vertex skinned twice.** A vertex outside the guard band was skinned
+again for its plane test, and again for each triangle that went to the
+clipper. Its first result is kept, and the view position taken back out of it.
+Jungle's rope bridge is most of that: 1.5 ms.
+
+**Store-queue addresses that only go up** (instances, models, sprites). Bit 5
+picks the queue and the TA takes any address in its 8 MB, so a vertex needs one
+add and not a toggle, an or, an add and a move. The double-sided instance
+triangle is one asm loop, 43 instructions for 61, with `fschg` once around it
+(KOS saves and resets FPSCR at an interrupt). About 0.6 to 0.9 ms with the fold.
+
+**Sprites**: two half axes on the screen instead of four corners turned and
+projected, and a sprite off the screen or with no alpha is not sent: 0.7 ms in
+Jungle.
+
+**Tried and dropped:** `-fbuiltin` for the play-only objects: +0.2, -0.4 and
++0.1 ms for 2 KB. Changing a flag in the Makefile does not rebuild an object:
+the first try timed the old ELF again.
+
+**Tests.** `test_skin_models` had been left failing by the section above (new
+`group_order` arguments), and `test_instance_palette` crashed: the ctypes copy
+of `dc_instance_cells` in `test_instance_cells.py` lacked its pack fields. Run
+the tests from `ports/dreamcast`, with `tests` on `PYTHONPATH`.
+
+## Two threads in KOS's /cd driver: the hang and its lock (AI-assisted)
+
+The section above's build hung in the Village 2 warp, at draw frame 161, the
+same way every time; the build before it did not. The gate's summary did not
+say so: it counted levels without a counter mismatch, and a stalled level has
+none. final2.sh now fails unless every level is done with all its checks, and
+`level_trip.py --stall-ram` writes RAM at a stall.
+
+RAM dumps 100 s apart had the main thread in fs_iso9660's find_object, looking
+for sectors/21_-95.drx. It had asked for directory sector 45021 and was reading
+45038, at an odd offset, where a field of length 0 never let its loop move on.
+Both sectors in memory matched the disc. The cause: `bread_cache` returns a
+slot's number after letting go of its lock, and find_object, iso_read and
+iso_readdir go through that slot afterwards. An open or read on another thread
+(here the read-ahead) moves the slots. So a search can miss a file, or never
+end, and a small read can return another file's bytes. It is a race: the
+drawing change only moved its timing. It is KOS 2.2.1's code, not Flycast's, so
+a console has it too. The read-ahead that never came back (Read-ahead wait
+bound, above) fits the same fault, but no dump of that one shows it.
+
+`cd_lock.c` makes the driver's open, read, readdir and stat whole, one thread
+at a time, by replacing them in the /cd handler before main. KOS is not
+changed. `dc_cd_lock` counts collisions (`--dump dc_cd_lock 12`): that warp
+had 3 in 8956 calls.
+
+Stress: a thread reopening and rereading three files without a pause during the
+Village 2 warp. With the lock 120352 rereads, 136 collisions, no failed open,
+no wrong byte, 7258/7258. The same build without it had not finished in 900 s.
+
+Also here: two batch limits in the section above were twice what 8 MB of
+store-queue address holds at 64 bytes a vertex (32768 triangles, 131056
+vertices now). No level's batch is known to come near either.
+
+Gate on this build (final_run68): kernel 90/532, arena, Jak and level PASS, all
+15 levels done with no mismatch. Median frame ms, 400 to 560: beach 16.1,
+jungle 41.0, misty 27.6, firecanyon 16.2, village2 30.2, sunken 39.2, swamp
+20.4, rolling 15.3, ogre 17.2, village3 25.7, snow 25.4, robocave 41.3,
+lavatube 18.7, citadel 31.5, finalboss 15.2. Lowest heap 96624 bytes (snow).
+Village 3 was 34.2 before the section above: terrain 8.6 to 1.24 ms, with the
+same triangles. The lock costs no measurable frame time.
+
+Seen, not changed: Geyser Rock to Village 2 spends 51 s in one logic frame,
+in the build before too, with a DGO of 1.15 MB.

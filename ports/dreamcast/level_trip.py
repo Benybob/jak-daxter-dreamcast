@@ -57,6 +57,7 @@ local PRESSES=PRESS_LIST
 local function rf(a) return string.unpack('<f',string.pack('<I4',flycast.memory.read32(a))) end
 local GOAL,GOTOF,STOPF,STALL=GOAL_NAME,GOTO_FRAME,STOP_FRAME,STALL_VBLANKS
 local DUMPS=DUMP_LIST
+local STALLRAM=STALL_RAM
 local TIMEFROM,TIMEADDR=TIME_FROM,TIME_ADDR
 local FOCUS,FOCUSADDR=FOCUS_NAME,FOCUS_ADDR
 local CALLERS,CALLERSADDR=CALLER_RANGES,CALLERS_ADDR
@@ -87,6 +88,15 @@ local function save(why)
   for _,d in ipairs(DUMPS) do
     local m=assert(io.open(OUT..'/'..d[1]..'.bin','wb'))
     for i=0,d[3]-1 do m:write(string.char(flycast.memory.read8(d[2]+i))) end
+    m:close()
+  end
+  if STALLRAM and why:sub(1,5)=='stall' then
+    local m=assert(io.open(OUT..'/ram.bin','wb'))
+    for page=0,4095 do
+      local row={}
+      for i=0,1023 do row[i+1]=string.pack('<I4',flycast.memory.read32(0x8c000000+page*4096+i*4)) end
+      m:write(table.concat(row))
+    end
     m:close()
   end
   local t=assert(io.open(OUT..'/done.txt','w')); t:write(why); t:close()
@@ -269,7 +279,9 @@ def main():
     parser.add_argument('--goal', default='', help='continue point name, e.g. maincave-start')
     parser.add_argument('--goto-frame', type=int, default=150)
     parser.add_argument('--stop-frame', type=int, default=900)
-    parser.add_argument('--stall', type=int, default=3000, help='vblanks without a new game frame')
+    parser.add_argument('--stall', type=int, default=9000,
+                        help='vblanks without a new game frame (a level load is one frame: 51 s, 3060, for Geyser Rock to Rock Village)')
+    parser.add_argument('--stall-ram', action='store_true', help='on a stall, write the 16 MB of RAM to ram.bin')
     parser.add_argument('--walk', help='X,Z: steer Jak toward this point (metres) after the goto')
     parser.add_argument('--trace', action='append', default=[], metavar='SYMBOL[:OFFSET]',
                         help='write this word to trace.txt at every new game frame')
@@ -334,7 +346,7 @@ def main():
            .replace('WALK_POINT', '{%s}' % args.walk if args.walk else 'nil')
            .replace('PRESS_LIST', '{' + ','.join('{%d,%d,%d}' % tuple(int(v, 0) for v in (p.split(':') + ['4'])[:3]) for p in args.press) + '}')
            .replace('GOAL_NAME', json.dumps(args.goal)).replace('GOTO_FRAME', str(args.goto_frame))
-           .replace('STOP_FRAME', str(args.stop_frame)).replace('STALL_VBLANKS', str(args.stall))
+           .replace('STALL_RAM', 'true' if args.stall_ram else 'false').replace('STOP_FRAME', str(args.stop_frame)).replace('STALL_VBLANKS', str(args.stall))
            .replace('END_CHORD', str(END_CHORD))
            .replace('TIME_FROM', str(args.time_from))
            .replace('FOCUS_NAME', json.dumps(args.focus[:19]))

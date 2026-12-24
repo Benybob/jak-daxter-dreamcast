@@ -43,6 +43,25 @@ void dc_render_draw_window_free(dc_render_draw_window *window) {
  FREE(window->faces);FREE(window->vertices);FREE(window->screen);FREE(window->order);FREE(window->remap);
  memset(window,0,sizeof(*window));
 }
+#ifdef _arch_dreamcast
+#include <dc/matrix.h>
+#endif
+/* The planes a vertex is clearly outside of (AI-assisted), from its view
+ * position with the viewport folded in: X = 390x+320z, Y = 260z-390y, z. Three
+ * corners outside one plane are a face dc_render_clip_viewport returns empty,
+ * and its tests, 390x+320z < -(|390x|+|320z|)*4 epsilon and alike, are the
+ * signs of X, 640z-X, Y and 480z-Y; the margin is over twice the clipper's,
+ * for the rounding of the folded terms. Too large for the clipper, or a NaN:
+ * no plane. */
+static inline uint32_t raw_planes(float x,float y,float z) {
+ const float size=__builtin_fabsf(x)+__builtin_fabsf(y)+700.f*__builtin_fabsf(z),margin=size*-1.2e-6f;uint32_t mask;
+ if(!(size<4000000.f))return 0;
+ mask=x<margin;
+ mask|=(uint32_t)(640.f*z-x<margin)<<1;
+ mask|=(uint32_t)(y<margin)<<2;
+ mask|=(uint32_t)(480.f*z-y<margin)<<3;
+ return mask<<1|(z<DC_SCENE_NEAR);
+}
 int dc_render_draw_window_prepare(dc_render_draw_window *window,const dc_render_camera *camera) {
  uint32_t i;float cy,sy,cp,sp,m[12];const float scale=DC_RENDER_WORLD_SCALE;const unsigned char *point;
  if(!window)return 0;
@@ -60,24 +79,33 @@ int dc_render_draw_window_prepare(dc_render_draw_window *window,const dc_render_
  window->tx=camera->target.x;window->ty=camera->target.y;window->tz=camera->target.z;
  /* the target in locals: the view stores could alias the camera (AI-assisted) */
  const float tx=camera->target.x,ty=camera->target.y,tz=camera->target.z;
- for(i=0;i<window->vertex_count;++i,point+=DC_RENDER_DRAW_VERTEX_BYTES) {
-  float p[3],x,y,z,vx,vy,vz,px=0,py=0,pz=0;dc_view_vertex *out=&window->screen[i];
-  /* three word loads (AI-assisted): the vertex buffer is malloc'd and its
-   * records are 24 bytes, so word aligned; the copy was a memcpy call a
-   * vertex under -fno-builtin */
-  {const float *f=(const float *)(const void *)point;p[0]=f[0];p[1]=f[1];p[2]=f[2];}
-  x=p[0]-tx;y=p[1]-ty;z=p[2]-tz;
-  /* m[1], m[3] and m[7] are zero (AI-assisted): their terms, a product with
-   * zero or a zero, add a signed zero to a finite value, which changes no
-   * bits unless the sum is itself zero, and then only that zero's sign,
-   * which projection and culling ignore. Four operations a vertex fewer. */
-  vx=m[0]*x+m[2]*z;vy=m[4]*x+m[5]*y+m[6]*z;vz=m[8]*x+m[9]*y+m[10]*z+m[11];
-  /* projected here once (AI-assisted), as render_base.c's fast path did for
-   * each face corner: the same tests and arithmetic */
-  if(!(vz<DC_SCENE_NEAR)&&vz<4e6f){const float inv=1.f/vz;px=320.f+390.f*vx*inv;py=260.f-390.f*vy*inv;
-   if(!(px< -1024.f)&&!(px>1664.f)&&!(py< -1024.f)&&!(py>1504.f))pz=inv;}
-  out->x=px;out->y=py;out->z=pz;
- }
+ /* The view matrix with the viewport folded in (AI-assisted), a column a row
+  * as XMTRX takes it: 320+390x/z is (390x+320z)/z, so a vertex is the
+  * subtraction, one ftrv, 1/z and two products. The target is taken off
+  * first, as before, so the products stay small. */
+ float fold[4][4] __attribute__((aligned(32)));
+ for(i=0;i<4;++i){const float vx=m[i],vy=m[4+i],vz=m[8+i];
+  fold[i][0]=390.f*vx+320.f*vz;fold[i][1]=260.f*vz-390.f*vy;fold[i][2]=vz;fold[i][3]=0.f;}
+#ifdef _arch_dreamcast
+ mat_load((const matrix_t *)&fold);
+#endif
+ {dc_view_vertex *out=window->screen;const uint32_t count=window->vertex_count;
+ for(i=0;i<count;++i,point+=DC_RENDER_DRAW_VERTEX_BYTES,++out) {
+  /* word loads (AI-assisted): the vertex buffer is malloc'd and its records
+   * are 24 bytes, so word aligned */
+  const float *f=(const float *)(const void *)point;const float x=f[0]-tx,y=f[1]-ty,z=f[2]-tz;float qx,qy,qz;
+#ifdef _arch_dreamcast
+  {register float a __asm__("fr0")=x,b __asm__("fr1")=y,c __asm__("fr2")=z,d __asm__("fr3")=1.f;
+   __asm__ volatile("ftrv xmtrx,fv0":"+f"(a),"+f"(b),"+f"(c),"+f"(d));qx=a;qy=b;qz=c;}
+#else
+  qx=fold[0][0]*x+fold[1][0]*y+fold[2][0]*z+fold[3][0];
+  qy=fold[0][1]*x+fold[1][1]*y+fold[2][1]*z+fold[3][1];
+  qz=fold[0][2]*x+fold[1][2]*y+fold[2][2]*z+fold[3][2];
+#endif
+  if(!(qz<DC_SCENE_NEAR)&&qz<4e6f){const float inv=1.f/qz,px=qx*inv,py=qy*inv;
+   if(!(px< -1024.f)&&!(px>1664.f)&&!(py< -1024.f)&&!(py>1504.f)){out->x=px;out->y=py;out->z=inv;continue;}}
+  {union {uint32_t u;float f;} mark;mark.u=UINT32_C(0x80000000)|raw_planes(qx,qy,qz);out->x=0;out->y=0;out->z=mark.f;}
+ }}
  window->prepared=1;return 1;
 }
 void dc_render_draw_window_face(const dc_render_draw_window *window,uint32_t index,unsigned char *out) {

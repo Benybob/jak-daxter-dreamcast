@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "scene_projection.h"
+#include "sq_vertex.h"
 
 enum {SLOTS=2048,MAX_TEXTURES=128,CPUINFO=144,VECDATA=48,ADGIF=80,VALID=128};
 /* Group 0 of the 2d system holds 30 blocks of 64 particles; updating them all
@@ -228,9 +229,16 @@ int dc_level_sprites_draw(dc_goal_runtime *rt,const dc_instance_camera *cam){
     k2=((alpha>>2)&3u)==2u;  /* b = 0: additive */
     if(!drawn && (dc_level_sprite_metrics.frames&31u)==0u){memcpy((void *)dc_level_sprite_metrics.sample,s,48);dc_level_sprite_metrics.sample_texture=(uint32_t)(t-textures);
       dc_level_sprite_metrics.sample_alpha=alpha;memcpy((void *)dc_level_sprite_metrics.sample_view,o,12);}
-    {const void *h=&t->hdr[k2];if(h!=current){emit(h);current=h;}}
-    {float r=s[8]*2.f,g=s[9]*2.f,bl=s[10]*2.f,a=s[11]*2.f,inv=1.f/o[2];uint32_t argb;int j;  /* 128 full, as the GS */
-     static const float cx[4]={-1,1,-1,1},cy[4]={1,1,-1,-1},u[4]={0,1,0,1},v[4]={0,0,1,1};
+    ++drawn;if((unsigned)(t-textures)<64u)++dc_level_sprite_metrics.shown[t-textures];
+    /* the quad's two half axes on the screen (AI-assisted): a corner is the
+     * centre plus or minus each, where every corner was turned and projected */
+    {const float inv=1.f/o[2],f=390.f*inv,px=320.f+f*o[0],py=260.f-f*o[1],
+       ax=f*half_x*cs,ay=f*half_x*sn,bx=f*half_y*sn,by=f*half_y*cs;
+     const float ex=__builtin_fabsf(ax)+__builtin_fabsf(bx),ey=__builtin_fabsf(ay)+__builtin_fabsf(by);
+     float r=s[8]*2.f,g=s[9]*2.f,bl=s[10]*2.f,a=s[11]*2.f;uint32_t argb,end;const void *h=&t->hdr[k2];  /* 128 full, as the GS */
+     /* off the screen, or with no alpha, which both blends multiply by */
+     if(px+ex<0.f || px-ex>640.f || py+ey<0.f || py-ey>480.f || a<1.f)continue;
+     if(h!=current){emit(h);current=h;}
      if(r>255.f){r=255.f;}
      if(g>255.f){g=255.f;}
      if(bl>255.f){bl=255.f;}
@@ -238,13 +246,12 @@ int dc_level_sprites_draw(dc_goal_runtime *rt,const dc_instance_camera *cam){
      if(r<0){r=0;}
      if(g<0){g=0;}
      if(bl<0){bl=0;}
-     if(a<0){a=0;}
-     argb=(uint32_t)a<<24|(uint32_t)r<<16|(uint32_t)g<<8|(uint32_t)bl;
-     for(j=0;j<4;++j){pvr_vertex_t *p=pvr_dr_target(dr);
-       float dx=cx[j]*half_x,dy=cy[j]*half_y,vx=o[0]+dx*cs-dy*sn,vy=o[1]+dx*sn+dy*cs;
-       p->flags=j==3?PVR_CMD_VERTEX_EOL:PVR_CMD_VERTEX;p->x=320.f+390.f*vx*inv;p->y=260.f-390.f*vy*inv;p->z=inv;
-       p->u=u[j];p->v=v[j];p->argb=argb;p->oargb=0;pvr_dr_commit(p);}}
-    ++drawn;if((unsigned)(t-textures)<64u)++dc_level_sprite_metrics.shown[t-textures];
+     argb=(uint32_t)(int)a<<24|(uint32_t)(int)r<<16|(uint32_t)(int)g<<8|(uint32_t)(int)bl;
+     end=(MEM_AREA_SQ_BASE|(dr^32u))+32u;  /* four vertices leave the toggle as it was */
+     end=sq_vertex_next(end,PVR_CMD_VERTEX,px-ax-bx,py+ay-by,inv,0.f,0.f,argb);
+     end=sq_vertex_next(end,PVR_CMD_VERTEX,px+ax-bx,py-ay-by,inv,1.f,0.f,argb);
+     end=sq_vertex_next(end,PVR_CMD_VERTEX,px-ax+bx,py+ay+by,inv,0.f,1.f,argb);
+     sq_vertex_next(end,PVR_CMD_VERTEX_EOL,px+ax+bx,py-ay+by,inv,1.f,1.f,argb);}
   }}
   dc_level_sprite_metrics.drawn+=drawn;dc_level_sprite_metrics.last_drawn=drawn;
   if(drawn>dc_level_sprite_metrics.max_drawn)dc_level_sprite_metrics.max_drawn=drawn;

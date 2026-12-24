@@ -20,6 +20,7 @@ void *sbrk(ptrdiff_t); /* hidden from unistd.h by -std=c99 */
 #include <zlib.h>
 #include "render_frustum.h"
 #include "scene_projection.h"
+#include "sq_vertex.h"
 
 enum {MAX_MODELS=80,MAX_KEPT=32,MAX_JOINTS=255,MAX_BATCHES=64,MAX_TEXTURES=64,MAX_CSPACES=256,
       MAX_VERTICES=32768,MAX_TEXTURE_BYTES=1024*1024*2,WALK_NODES=1024,WALK_DEPTH=64};
@@ -66,8 +67,8 @@ static unsigned model_count;
 static kept frame_kept[MAX_KEPT];
 static unsigned kept_count;
 /* Per vertex of the model being drawn: the screen position (x, y, 1/z) when the
- * vertex is in front of the near plane and within the guard band, else the
- * view position; and flags. One skin, one viewport test and one divide per
+ * vertex is in front of the near plane and within the guard band, else what V
+ * makes of it (320z+390x, 260z-390y, z); and flags. One skin, one viewport test and one divide per
  * vertex serve every triangle that uses it (as instance_pass.c). */
 enum {VERTEX_GUARD=0x80,VERTEX_DONE=0x40};  /* else the low five bits are the planes it is clearly outside */
 static float (*scratch)[3];
@@ -601,31 +602,23 @@ static int joints(dc_goal_runtime *rt,model *m,uint32_t proc,const float b[10],c
  return 1;
 }
 
-/* A vertex's view position, for the clipper and the plane tests: the weighted
- * sum of its joints' transforms, the projection taken back out. */
-static __attribute__((noinline)) void skin(const model *m,uint32_t i,float o[3]){
- const dsk_vertex *v=&m->v[i];unsigned k,r;float s[3]={0,0,0};
- /* signed weights: an unsigned int to float conversion goes through double
-  * precision (two FPSCR writes) on the SH-4 (AI-assisted) */
- const int w[3]={v->weight[0],v->weight[1],255-v->weight[0]-v->weight[1]};
- const float x=v->x,y=v->y,z=v->z;  /* centre and scale are in V (joints) */
- for(k=0;k<3;++k){const float (*q)[4]=(const float (*)[4])V[v->joint[k]];const float f=w[k]*(1.f/255.f);
-  if(!w[k])continue;
-  for(r=0;r<3;++r)s[r]+=f*(x*q[0][r]+y*q[1][r]+z*q[2][r]+q[3][r]);}
- o[0]=(s[0]-320.f*s[2])*(1.f/390.f);o[1]=(260.f*s[2]-s[1])*(1.f/390.f);o[2]=s[2];
+/* A vertex's view position for the clipper, from its scratch entry with the
+ * projection taken back out (AI-assisted; it was skinned again). */
+static inline void view_position(uint32_t i,float o[3]){
+ const float *s=scratch[i];float x=s[0],y=s[1],z=s[2];
+ if(vertex_flags[i]&VERTEX_GUARD){z=1.f/z;x*=z;y*=z;}
+ o[0]=(x-320.f*z)*(1.f/390.f);o[1]=(260.f*z-y)*(1.f/390.f);o[2]=z;
 }
-/* The planes a view position is clearly outside of, by dc_render_clip_viewport's
- * own single-precision test (instance_pass.c clearly_outside). */
-/* One plane's test: a + b clearly below zero. */
-static inline unsigned plane_out(float a,float b2,unsigned bit){
- return a+b2< -((__builtin_fabsf(a)+__builtin_fabsf(b2))*(4.f*1.1920928955078125e-7f))?bit:0u;
-}
-static unsigned outside_planes(float x,float y,float z){
- /* the four planes written out (AI-assisted): the loop's switch picked each
-  * plane's terms at run time; 390x, 320z and 390y serve two planes each */
- const float ax=390.f*x,ay=390.f*y,z320=320.f*z;
- if(!dc_float_within(x,4000000.f)||!dc_float_within(y,4000000.f)||!dc_float_within(z,4000000.f))return 0;
- return (unsigned)(z<DC_SCENE_NEAR)|plane_out(ax,z320,2u)|plane_out(-ax,z320,4u)|plane_out(-ay,260.f*z,8u)|plane_out(ay,220.f*z,16u);
+/* The planes a vertex is clearly outside of (AI-assisted): three corners
+ * outside one plane are a triangle dc_render_clip_viewport returns empty. Its
+ * tests, 390x+320z < -(|390x|+|320z|)*4 epsilon and alike, are the signs of x,
+ * 640z-x, y and 480z-y as V makes them; the margin is over twice the clipper's,
+ * for the rounding of taking the projection back out. Too large for the
+ * clipper, or a NaN: no plane. */
+static __attribute__((noinline)) unsigned raw_planes(float x,float y,float z){
+ const float size=__builtin_fabsf(x)+__builtin_fabsf(y)+700.f*__builtin_fabsf(z),margin=size*-1.2e-6f;
+ if(!(size<4000000.f))return VERTEX_DONE;
+ return VERTEX_DONE|(unsigned)(z<DC_SCENE_NEAR)|(x<margin?2u:0u)|(640.f*z-x<margin?4u:0u)|(y<margin?8u:0u)|(480.f*z-y<margin?16u:0u);
 }
 /* The matrix of one set of joints and weights to XMTRX (AI-assisted): one
  * joint's as it is, or two or three blended once for all the set's vertices
@@ -652,15 +645,12 @@ static __attribute__((noinline)) void skin_matrix(const dsk_vertex *v){
     :[a]"+r"(a),[b]"+r"(b),[c]"+r"(c),[d]"+r"(d):[w0]"f"(w0),"f"(w1),[w2]"f"(w2):"fr4","fr5","fr6","fr7","fr8","fr9","memory");}}
  mat_load((const matrix_t *)&mx);
 }
-/* The planes of a vertex outside the guard band, from its view position. */
-static __attribute__((noinline)) unsigned far_flags(const model *m,uint32_t i){
- float o[3];skin(m,i,o);return outside_planes(o[0],o[1],o[2])|VERTEX_DONE;
-}
 /* Every vertex of the model through XMTRX, tested and, inside the guard band,
  * projected (AI-assisted). A vertex marked 1 (same) stores the one before's
  * result, still in registers. (The store is volatile: GCC drops it as
  * dead otherwise.) The band, x -1024 to 1664 and y -1024 to 1504,
- * is tested as distances from its middle. True when all are inside it. */
+ * is tested as distances from its middle; a vertex outside it is stored as V
+ * makes it. True when all are inside. */
 static __attribute__((noinline)) int skin_all(const model *m){
  const dsk_vertex *v=m->v,*const end=v+m->verts;float *s=scratch[0];uint8_t *fl=vertex_flags;
  unsigned all=VERTEX_GUARD,f=0;float px=0.f,py=0.f,inv=0.f;
@@ -671,11 +661,12 @@ static __attribute__((noinline)) int skin_all(const model *m){
    {register float x __asm__("fr0")=v->x,y __asm__("fr1")=v->y,z __asm__("fr2")=v->z,w __asm__("fr3")=1.f;
     __asm__ volatile("ftrv xmtrx,fv0":"+f"(x),"+f"(y),"+f"(z),"+f"(w));
     px=x;py=y;inv=z;}
+   f=0;
    if(inv>DC_SCENE_NEAR && 4e6f>inv){
-    inv=1.f/inv;px*=inv;py*=inv;
-    f=VERTEX_GUARD|VERTEX_DONE;
-    if(__builtin_fabsf(px-320.f)>1344.f || __builtin_fabsf(py-240.f)>1264.f)f=far_flags(m,(uint32_t)(v-m->v));
-   }else f=far_flags(m,(uint32_t)(v-m->v));
+    const float i=1.f/inv,sx=px*i,sy=py*i;
+    if(!(__builtin_fabsf(sx-320.f)>1344.f) && !(__builtin_fabsf(sy-240.f)>1264.f)){px=sx;py=sy;inv=i;f=VERTEX_GUARD|VERTEX_DONE;}
+   }
+   if(!f)f=raw_planes(px,py,inv);
    all&=f;
   }
   s+=3;
@@ -694,19 +685,6 @@ static inline void header_out(pvr_dr_state_t *state,const void *header){
  pvr_dr_commit(out);
 }
 
-/* One vertex to the store queue (AI-assisted): on the SH-4, eight
- * pre-decrement stores from the entry's end and its flush, where GCC built
- * each float field's address with a move and an add. */
-static inline __attribute__((always_inline)) void sq_vertex(uint32_t sq,uint32_t flags,float x,float y,float z,float u,float v,uint32_t argb){
-#if defined(__SH4__)||defined(__SH4_SINGLE__)||defined(__SH4_SINGLE_ONLY__)
- uint32_t *e=(uint32_t *)(sq+32u);
- __asm__ volatile("mov.l %1,@-%0\n\tmov.l %2,@-%0\n\tfmov.s %3,@-%0\n\tfmov.s %4,@-%0\n\tfmov.s %5,@-%0\n\tfmov.s %6,@-%0\n\tfmov.s %7,@-%0\n\tmov.l %8,@-%0\n\tpref @%0"
-  :"+&r"(e):"r"(0u),"r"(argb),"f"(v),"f"(u),"f"(z),"f"(y),"f"(x),"r"(flags):"memory");
-#else
- pvr_vertex_t *pv=(pvr_vertex_t *)sq;
- pv->flags=flags;pv->x=x;pv->y=y;pv->z=z;pv->u=u;pv->v=v;pv->argb=argb;pv->oargb=0;pvr_dr_commit(pv);
-#endif
-}
 int dc_level_models_draw(dc_goal_runtime *rt,const dc_instance_camera *cam,int list){
  enum dc_goal_error prior=rt->error;int li=list_index(list);float b[10];unsigned e;uint32_t tris=0;
  pvr_dr_state_t dr;  /* a local: the store-queue toggle stays in a register */
@@ -758,12 +736,12 @@ int dc_level_models_draw(dc_goal_runtime *rt,const dc_instance_camera *cam,int l
 #define EMIT(ID,EOL) do{const unsigned id_=(ID);const float *s=screen[id_];const dsk_vertex *v=&verts[id_];sd^=32u;sq_vertex(MEM_AREA_SQ_BASE|sd,(EOL)?PVR_CMD_VERTEX_EOL:PVR_CMD_VERTEX,s[0],s[1],s[2],v->u*uv,v->v*uv,tinted?tint(v->argb,kp->mult):v->argb);}while(0)
    /* A model wholly inside the guard band, untinted (AI-assisted): its strips
     * with no test but the continuation bit. */
-   if(skinned_inside && !tinted){
-    const uint16_t *q=first,*const qe=first+count;uint32_t sd=dr;
+   if(skinned_inside && !tinted && count<0x1fff0u){
+    const uint16_t *q=first,*const qe=first+count;uint32_t end=(MEM_AREA_SQ_BASE|(dr^32u))+32u;
 #define EMIT_INSIDE(ID,FLAGS) do{const uint32_t at_=(ID)*4u;const float *s_=(const float *)(const void *)((const char *)screen+at_+at_+at_); \
  const dsk_vertex *v_=(const dsk_vertex *)(const void *)((const char *)verts+at_+at_*4u);float x_,y_,z_; \
  __asm__("fmov @%0+,%1\n\tfmov @%0+,%2\n\tfmov @%0,%3":"+r"(s_),"=&f"(x_),"=&f"(y_),"=&f"(z_)::"memory"); \
- sd^=32u;sq_vertex(MEM_AREA_SQ_BASE|sd,(FLAGS),x_,y_,z_,v_->u*uv,v_->v*uv,v_->argb);}while(0)
+ end=sq_vertex_next(end,(FLAGS),x_,y_,z_,v_->u*uv,v_->v*uv,v_->argb);}while(0)
     while(q!=qe){
      int c;
      EMIT_INSIDE((uint32_t)q[0],PVR_CMD_VERTEX);EMIT_INSIDE((uint32_t)q[1],PVR_CMD_VERTEX);
@@ -772,7 +750,7 @@ int dc_level_models_draw(dc_goal_runtime *rt,const dc_instance_camera *cam,int l
      EMIT_INSIDE((uint32_t)c,PVR_CMD_VERTEX_EOL);
     }
 #undef EMIT_INSIDE
-    dr=sd;tris+=count/3u;continue;
+    dr=end&32u;tris+=count/3u;continue;  /* the last one's queue */
    }
    for(k=0;k<count;k+=3){
     const uint16_t *ix=first+k;dc_clip_vertex input[3],poly[DC_RENDER_CLIP_CAP];
@@ -803,7 +781,7 @@ int dc_level_models_draw(dc_goal_runtime *rt,const dc_instance_camera *cam,int l
     if(f0&f1&f2&31u)continue;}  /* wholly outside one plane: the clipper returns it empty */
     /* crosses the near plane or leaves the guard band: the clipper, from view positions */
     _Pragma("GCC unroll 4")for(j=0;j<3;++j){float s[3];const unsigned id=j==2?i2:ix[j];const dsk_vertex *v=&m->v[id];
-     skin(m,id,s);
+     view_position(id,s);
      input[j]=(dc_clip_vertex){s[0],s[1],s[2],textured?v->u*(1.f/1024.f):0.f,textured?v->v*(1.f/1024.f):0.f,kp->tinted?tint(v->argb,kp->mult):v->argb};}
     n=dc_render_clip_viewport(input,poly);
     if(n<0){++dc_level_model_metrics.invalid;
