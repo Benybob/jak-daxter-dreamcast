@@ -5884,5 +5884,59 @@ lavatube 18.7, citadel 31.5, finalboss 15.2. Lowest heap 96624 bytes (snow).
 Village 3 was 34.2 before the section above: terrain 8.6 to 1.24 ms, with the
 same triangles. The lock costs no measurable frame time.
 
-Seen, not changed: Geyser Rock to Village 2 spends 51 s in one logic frame,
-in the build before too, with a DGO of 1.15 MB.
+Seen, not changed here: one logic frame of 51 s, first written down as the
+Village 2 warp's. It is the boot's, Jak's art; the warp's is 14.5 s (next
+section).
+
+## Loading: one disc command for many sectors (AI-assisted)
+
+Play ELF in Flycast, the frames a load stops the game for:
+
+| load | before | after |
+|---|---|---|
+| boot into Geyser Rock (2 logic frames) | 51.0 + 7.9 s | 2.3 + 0.9 s |
+| first models drawn after it (1 draw) | 2.4 s | 0.3 s |
+| warp to Village 2 (1 logic frame) | 14.5 s | 2.5 s |
+| Village 2's next long frame | 3.4 s | 0.7 s |
+
+A log of every disc command had the boot at 4083 commands and 68 s, 3770 of
+them for one sector, each 16.6 ms whatever its length: KOS sees a command end
+at a vertical blank when the drive's interrupt has not said so before. After:
+260 commands, 5.0 s.
+
+- **Read-ahead** (cd_lock.c, `--wrap=cdrom_read_sectors_ex`). KOS sends one
+  command a sector for any read that is small or not 32-byte aligned, so for
+  all of stdio. A short command that goes on where an earlier one ended now
+  reads up to 16 sectors of the file. The 32 KB is the KOS heap's, 16 or 8 KB
+  when it is short (none under 48 KB free besides), and goes back when its
+  last sector is used, the file is closed, or 100 ms pass without a use.
+  Without that last rule a file left open held it for good. A model that finds
+  no room in the heap has the window freed before its geometry goes to VRAM.
+- **Art files read once** (goal_art.c). Validation read each pointer word back
+  from the disc: 2761 sectors for JAKART.DGO's 989. The data is now loaded
+  where it will stay and validated there; a refused file gives the memory back.
+- **Method installs** (goal_runtime.c). Each scanned the 16384 symbols twice
+  with checked reads, a third of the CPU time in a level load. Two plain loads
+  now pass over a symbol that holds no type, and the types found are written
+  without a second scan.
+
+Read-ahead sizes, boot's two frames before the method change: 8 sectors 6.1 s,
+16 4.5 s, 32 4.5 s.
+
+The price is a lower heap while a load reads: low water 65000 bytes in Jungle
+and 65536 in Sunken, about 80000 in most levels, from about 100000. Village 2,
+Citadel and Snow load the same models with as many in VRAM as before.
+
+Gate (final_run70): kernel 90/532, arena, Jak and level PASS, all 15 levels done
+with no mismatch, frame times as in the section above (Sunken 38.2, Snow 26.1).
+Frame 500 in Village 2 is pixel for pixel the old one; Jungle's differs in its
+stars.
+
+Checked on the emulated console: a thread making 716 random runs of small reads
+(6.6 MB) against direct reads during the Village 2 warp, no wrong byte.
+`test_jak_art` had not compiled since `read_words` was added; it does again and
+passes. `test_arena_jak_player`'s boot-tail check fails with the old loader too.
+
+How much of this a console gains is not known: its BIOS may end a command at
+the drive's interrupt, not the blank. It still sends a fifteenth of the
+commands, and no longer goes back over the art files.

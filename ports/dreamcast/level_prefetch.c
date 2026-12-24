@@ -70,8 +70,10 @@ static void *read_ahead(void *unused){
  }
  return NULL;
 }
+void dc_cd_ahead_frame(void) __attribute__((weak));  /* cd_lock.c */
 void dc_level_prefetch_frame(void){
  unsigned i;
+ if(dc_cd_ahead_frame)dc_cd_ahead_frame();
  mutex_lock(&lock);
  ++frame;
  for(i=0;i<SLOTS;++i)if(slots[i].state==READY&&frame-slots[i].stamp>STALE_FRAMES){drop(&slots[i]);++dc_level_prefetch.stale;}

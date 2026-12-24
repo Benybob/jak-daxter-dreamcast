@@ -88,6 +88,7 @@ static int site(FILE *f,const art_row *row,const unsigned char *data,uint32_t at
 /* A word store: data may be VRAM (the extension), which takes no byte writes;
  * sites are 4-aligned (site()). */
 static void put(unsigned char *data,uint32_t at,uint32_t value){*(volatile uint32_t *)(void *)(data+at)=value;}
+#ifdef DC_ARENA_JAK_PLAYER
 /* Reads bytes of the file at offset at into out with 32-bit stores only, through
  * a stack buffer: out may be VRAM. bytes is a multiple of 4. */
 static int read_words(FILE *f,uint32_t at,unsigned char *out,uint32_t bytes){
@@ -101,13 +102,16 @@ static int read_words(FILE *f,uint32_t at,unsigned char *out,uint32_t bytes){
   }
   return 1;
 }
+#endif
 /* Art objects of a DGO that go to the VRAM extension when it has room (a level
  * ELF sets this for Jak's art: 1.3 MB of RAM for a second level, VRAM 4.4 MB
  * free once the PS2 DMA buffers shrank). Read-only after login. */
 int dc_goal_art_to_extension;
 volatile uint32_t dc_goal_art_extension_bytes;
-/* Validation pass uses source words through FILE; the apply pass uses the
- * arena payload. The compact original link table is the only malloc buffer.
+/* The data is read once, to where it will stay. The validation pass reads its
+ * words there (source) and the apply pass changes them: read back from the disc
+ * a word at a time, validation took each art file's sectors twice more, most of
+ * a 46 s load of Jak's. A file refused gives its memory back. The compact original link table is the only malloc buffer.
  * All types must already be defined by native GAME.CGO. New resource symbols
  * are interned only in the apply pass, with the normal native symbol identity. */
 /* forward: a type binding to a type no module has defined yet interns a forward
@@ -248,11 +252,11 @@ int dc_goal_load_v4_single(dc_goal_runtime *rt,FILE *f,const char *dgo_name,cons
   if(fseek(f,(long)at,SEEK_SET) || fgetc(f)!=EOF || ferror(f))return fail(rt,DC_GOAL_BAD_MODULE);
   if(!dc_goal_art_admit(rt,row.size,result))return 0;
   result->objects=1;
-  if(!links(rt,f,&row,NULL,0,result,root_type,1,NULL))return 0;
-  base=dc_goal_alloc(rt,row.size);if(!base)return 0;
+  at=rt->used;base=dc_goal_alloc(rt,row.size);if(!base)return 0;
   data=dc_goal_resolve(rt,base,row.size);
-  if(!data || !read_at(f,row.data,data,row.size) || !links(rt,f,&row,data,base,result,root_type,1,NULL))
-    return fail(rt,DC_GOAL_BAD_MODULE);
+  if(!data || !read_at(f,row.data,data,row.size) || !links(rt,f,&row,NULL,0,result,root_type,1,data)){
+    rt->used=at;return fail(rt,DC_GOAL_BAD_MODULE);}
+  if(!links(rt,f,&row,data,base,result,root_type,1,NULL))return fail(rt,DC_GOAL_BAD_MODULE);
   result->linked=1;result->art[0]=base+4;*root=base+4;
   return 1;
 }
@@ -316,20 +320,28 @@ int dc_goal_load_art_dgo(dc_goal_runtime *rt,FILE *f,uint32_t expected_payload,d
    if(!arena_total){memset(&admitted,0,sizeof admitted);admitted.before=rt->used;admitted.capacity=rt->capacity;}
    admitted.payload=total;
    *result=admitted;result->objects=count;
-   for(i=0;i<count;++i)if(!links(rt,f,&rows[i],NULL,0,result,"art-group",0,NULL))return 0;
    ART_PROBE(2);
    base=arena_total?dc_goal_alloc(rt,arena_total):0;
    resident=resident_total?dc_goal_alloc_resident(rt,resident_total):0;
    extension=extension_total?dc_goal_alloc_extension(rt,extension_total):0;
    if((arena_total && !base) || (resident_total && !resident) || (extension_total && !extension))return 0;
+   {uint32_t at[3];at[0]=base;at[1]=resident;at[2]=extension;
+    for(i=0;i<count;++i){
+      unsigned char *data=dc_goal_resolve(rt,at[placed[i]],rows[i].size);
+      if(!data || !(placed[i]==2?read_words(f,rows[i].data,data,rows[i].size):read_at(f,rows[i].data,data,rows[i].size)) ||
+         !links(rt,f,&rows[i],NULL,0,result,"art-group",0,data)){
+        rt->used-=(arena_total+15u)&~15u;rt->resident_used-=(resident_total+15u)&~15u;
+        rt->extension_used-=(extension_total+15u)&~15u;
+        return fail(rt,DC_GOAL_BAD_MODULE);}
+      at[placed[i]]+=rows[i].size;
+    }}
    dc_goal_art_extension_bytes+=extension_total;
   }
   ART_PROBE(3);
   for(i=0;i<count;++i){
     uint32_t *at_base=placed[i]==2?&extension:placed[i]?&resident:&base;
     unsigned char *data=dc_goal_resolve(rt,*at_base,rows[i].size);
-    if(!data || !(placed[i]==2?read_words(f,rows[i].data,data,rows[i].size):read_at(f,rows[i].data,data,rows[i].size)) ||
-       !links(rt,f,&rows[i],data,*at_base,result,"art-group",0,NULL))
+    if(!data || !links(rt,f,&rows[i],data,*at_base,result,"art-group",0,NULL))
       return fail(rt,DC_GOAL_BAD_MODULE);
     result->art[i]=*at_base+4;++result->linked;*at_base+=rows[i].size;
   }
@@ -337,13 +349,17 @@ int dc_goal_load_art_dgo(dc_goal_runtime *rt,FILE *f,uint32_t expected_payload,d
   /* Admit the entire pair before reading link tables or modifying symbols. */
   if(!dc_goal_art_admit(rt,total,&admitted)){*result=admitted;return 0;}
   *result=admitted;result->objects=2;
-  for(i=0;i<2;++i)if(!links(rt,f,&rows[i],NULL,0,result,"art-group",0,NULL))return 0;
   ART_PROBE(2);
-  base=dc_goal_alloc(rt,total);if(!base)return 0;
+  at=rt->used;base=dc_goal_alloc(rt,total);if(!base)return 0;
+  for(i=0,total=base;i<2;total+=rows[i].size,++i){
+    unsigned char *data=dc_goal_resolve(rt,total,rows[i].size);
+    if(!data || !read_at(f,rows[i].data,data,rows[i].size) ||
+       !links(rt,f,&rows[i],NULL,0,result,"art-group",0,data)){rt->used=at;return fail(rt,DC_GOAL_BAD_MODULE);}
+  }
   ART_PROBE(3);
   for(i=0;i<2;++i){
     unsigned char *data=dc_goal_resolve(rt,base,rows[i].size);
-    if(!data || !read_at(f,rows[i].data,data,rows[i].size) || !links(rt,f,&rows[i],data,base,result,"art-group",0,NULL))
+    if(!data || !links(rt,f,&rows[i],data,base,result,"art-group",0,NULL))
       return fail(rt,DC_GOAL_BAD_MODULE);
     result->art[i]=base+4;++result->linked;base+=rows[i].size;
   }
@@ -390,12 +406,11 @@ int dc_goal_load_tpage_dir(dc_goal_runtime *rt,FILE *f,uint32_t expected_payload
   if(fseek(f,(long)at,SEEK_SET) || fgetc(f)!=EOF || ferror(f))return fail(rt,DC_GOAL_BAD_MODULE);
   if(total!=expected_payload)return fail(rt,DC_GOAL_BAD_MODULE);
   if(!dc_goal_art_admit(rt,total,&result))return 0;
-  if(!links(rt,f,&row,NULL,0,&result,"texture-page-dir",0,NULL))return 0;
-  base=dc_goal_alloc(rt,total);if(!base)return 0;
+  at=rt->used;base=dc_goal_alloc(rt,total);if(!base)return 0;
   data=dc_goal_resolve(rt,base,row.size);
   if(!data || !read_at(f,row.data,data,row.size) ||
-     !links(rt,f,&row,data,base,&result,"texture-page-dir",0,NULL))
-    return fail(rt,DC_GOAL_BAD_MODULE);
+     !links(rt,f,&row,NULL,0,&result,"texture-page-dir",0,data)){rt->used=at;return fail(rt,DC_GOAL_BAD_MODULE);}
+  if(!links(rt,f,&row,data,base,&result,"texture-page-dir",0,NULL))return fail(rt,DC_GOAL_BAD_MODULE);
   if(!relocate(rt,base+4,context) || rt->error!=DC_GOAL_OK)return fail(rt,DC_GOAL_BAD_FUNCTION);
   return 1;
 }

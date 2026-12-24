@@ -586,8 +586,9 @@ uint32_t dc_goal_new_type(dc_goal_runtime *rt,uint32_t symbol,uint32_t parent,ui
 
 uint32_t dc_goal_method_set(dc_goal_runtime *rt,uint32_t type,uint32_t index,
                             uint32_t method,int propagate) {
+  enum { FOUND=48 };
   dc_goal_type_fields *fields;
-  uint32_t previous,pass,i;
+  uint32_t previous,pass,i,found=0,types[FOUND];
   if (!rt) return 0;
   rt->error=DC_GOAL_OK;
   fields=type_fields(rt,type);
@@ -612,10 +613,23 @@ uint32_t dc_goal_method_set(dc_goal_runtime *rt,uint32_t type,uint32_t index,
   }
   if (propagate) for (pass=0;pass<2;++pass) {
     /* Validate the full update before mutating. No allocations or scheduling
-     * occur between passes. Only installed symbol-bound types participate. */
+     * occur between passes. Only installed symbol-bound types participate.
+     * A level's code sets hundreds of methods as it loads, so (AI-assisted) a
+     * symbol whose value cannot be a type is passed over with two plain loads,
+     * and the second pass writes the types the first one found. */
+    const unsigned char *rows=arena_span(rt,rt->table,DC_GOAL_SYMBOL_BYTES);
+    if (pass && found<=FOUND) {
+      for (i=0;i<found;++i) write32(rt,types[i]+16u+index*4u,method);
+      break;
+    }
     for (i=0;i<DC_GOAL_MAX_SYMBOLS-32u;++i) {
       uint32_t symbol=rt->table+i*8u+4u,candidate,tag;
       dc_goal_type_fields *child;
+      if (rows) {
+        candidate=dc_goal_load_word(rows+i*8u+4u);
+        if ((candidate&15u)!=4u || candidate==type || candidate<rt->base+4u || candidate-rt->base>rt->used ||
+            dc_goal_load_word(rt->memory+(candidate-4u-rt->base))!=rt->type_type) continue;
+      }
       if (!symbol_address(rt,symbol)) continue;
       if (!read32(rt,symbol,&candidate)) return 0;
       if (candidate==type || (candidate&15u)!=4u || candidate<rt->base+4u ||
@@ -629,6 +643,7 @@ uint32_t dc_goal_method_set(dc_goal_runtime *rt,uint32_t type,uint32_t index,
         continue;
       }
       if (pass) write32(rt,candidate+16u+index*4u,method);
+      else {if (found<FOUND) types[found]=candidate;++found;}
     }
   }
   write32(rt,type+16u+index*4u,method);

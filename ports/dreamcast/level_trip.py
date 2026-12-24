@@ -280,7 +280,7 @@ def main():
     parser.add_argument('--goto-frame', type=int, default=150)
     parser.add_argument('--stop-frame', type=int, default=900)
     parser.add_argument('--stall', type=int, default=9000,
-                        help='vblanks without a new game frame (a level load is one frame: 51 s, 3060, for Geyser Rock to Rock Village)')
+                        help='vblanks without a new game frame (a level load is one frame: 2 to 3 s; at boot it was 51 s, 3060, before the disc read-ahead)')
     parser.add_argument('--stall-ram', action='store_true', help='on a stall, write the 16 MB of RAM to ram.bin')
     parser.add_argument('--walk', help='X,Z: steer Jak toward this point (metres) after the goto')
     parser.add_argument('--trace', action='append', default=[], metavar='SYMBOL[:OFFSET]',

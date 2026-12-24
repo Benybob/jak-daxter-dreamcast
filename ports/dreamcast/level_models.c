@@ -189,6 +189,7 @@ volatile char dc_level_model_invalid_name[64];volatile uint32_t dc_level_model_i
 volatile uint32_t dc_level_model_fail_vram;  /* VRAM free when it failed */
 volatile uint32_t dc_level_model_fail_heap;  /* KOS heap free (all runs) when it failed */
 #define FAIL do{dc_level_model_fail_line=__LINE__;goto fail;}while(0)
+void dc_cd_ahead_release(void) __attribute__((weak));  /* cd_lock.c */
 static int load(model *m){
  uint32_t head[12],crc=0,geometry,rest,i,texture_count,texture_bytes;
  unsigned char *g=NULL,*pixels=NULL;int pixels_slab=0,ks=-1,vram=0;pvr_ptr_t slots[MAX_TEXTURES];uint32_t sizes[MAX_TEXTURES][4];
@@ -209,7 +210,10 @@ static int load(model *m){
   * VRAM: the CPU reads it uncached when skinning, slower but drawn. */
  ks=kept_slot(m->name);
  if(ks>=0 && kept_geometry[ks] && kept_bytes[ks]>=geometry){g=kept_geometry[ks];kept_geometry[ks]=NULL;}
- else if(heap_free()<geometry+MODEL_HEAP_FLOOR || !(g=malloc(geometry))){
+ /* the disc read-ahead (cd_lock.c) may hold up to 32 KB just now, from this
+  * model's own header: it goes first, not the geometry to VRAM for good */
+ else if((heap_free()<geometry+MODEL_HEAP_FLOOR || !(g=malloc(geometry))) &&
+         (dc_cd_ahead_release?dc_cd_ahead_release():(void)0,heap_free()<geometry+MODEL_HEAP_FLOOR || !(g=malloc(geometry)))){
   if(!(g=pvr_mem_malloc(geometry))){dc_level_model_floor_refusals++;return 0;}  /* deferred, not failed: state stays 0 */
   vram=1;++dc_level_model_metrics.vram_geometry;
  }
